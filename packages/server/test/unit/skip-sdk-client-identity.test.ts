@@ -115,10 +115,13 @@ describe('SkipSDK client identity', () => {
         vi.clearAllMocks();
     });
 
-    it('declares that it forwards artifact directives', async () => {
+    it('declares that it forwards artifact directives and supports One Contract TSX', async () => {
         const request = await sendOneRequest();
 
-        expect(request.clientCapabilities).toEqual([SkipClientCapability.ArtifactDirective]);
+        expect(request.clientCapabilities).toEqual([
+            SkipClientCapability.ArtifactDirective,
+            SkipClientCapability.OneContractTsx,
+        ]);
     });
 
     it('sends its own package version', async () => {

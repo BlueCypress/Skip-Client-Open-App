@@ -269,6 +269,13 @@ export class SkipAPIRequest {
 export const SkipClientCapability = {
     /** The client forwards a response's `artifactRequest` to MJ as an `artifactDirective`. */
     ArtifactDirective: 'artifactDirective',
+    /**
+     * The calling host supports MemberJunction One Contract interactive components
+     * (typed TSX `language: 'tsx'` with `erasableSyntaxOnly`, Wave 0 + Wave 1 MJ UI
+     * Primitives on `props.primitives`, and allowlisted Remote Operations via
+     * `utilities.ops.Execute`).
+     */
+    OneContractTsx: 'oneContractTsx',
 } as const;
 
 export type SkipClientCapability = typeof SkipClientCapability[keyof typeof SkipClientCapability];
