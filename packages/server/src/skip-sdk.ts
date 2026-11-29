@@ -66,7 +66,10 @@ type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
 /** Features this SDK acts on, sent to Skip as `clientCapabilities`. */
-const CLIENT_CAPABILITIES: string[] = [SkipClientCapability.ArtifactDirective];
+const CLIENT_CAPABILITIES: string[] = [
+    SkipClientCapability.ArtifactDirective,
+    SkipClientCapability.OneContractTsx,
+];
 
 /**
  * Configuration options for Skip SDK
