@@ -62,6 +62,53 @@ interface EntityBuildResult {
 /** The MJGlobal event stream, as returned by `MJGlobal.Instance.GetEventListener()`. */
 type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 
+/** Structural shape of an MJ 6.3+ `EntityIndexFieldInfo` as read from `EntityInfo.Indexes[].Fields[]`. */
+interface RawEntityIndexField {
+    EntityFieldID?: string | null;
+    Expression?: string | null;
+    Sequence?: number;
+    Role?: string;
+    SortDirection?: string;
+}
+
+/** Structural shape of an MJ 6.3+ `EntityIndexInfo` as read from `EntityInfo.Indexes[]`. */
+interface RawEntityIndex {
+    Name: string;
+    IndexType?: string;
+    IsUnique?: boolean;
+    IsPrimaryKey?: boolean;
+    IsClustered?: boolean;
+    FilterDefinition?: string | null;
+    HasExpressions?: boolean;
+    Status?: string;
+    Fields?: ReadonlyArray<RawEntityIndexField>;
+}
+
+/** Plain-JSON index representation serialized onto Skip entities when `entityIndexes` is active. */
+interface SerializedEntityIndex {
+    Name: string;
+    IndexType?: string;
+    IsUnique: boolean;
+    IsPrimaryKey: boolean;
+    IsClustered: boolean;
+    FilterDefinition: string | null;
+    HasFilter: boolean;
+    HasExpressions: boolean;
+    Fields: Array<{
+        EntityFieldID: string | null;
+        Expression: string | null;
+        Sequence: number;
+        Role: string;
+        SortDirection: string;
+    }>;
+}
+
+/** Structural extension of `IMetadataProvider` for MJ 6.3+ lazy entity index loading. */
+interface IndexCapableProvider extends IMetadataProvider {
+    EntityIndexesLoaded?: boolean;
+    EnsureEntityIndexesLoaded?: (contextUser?: UserInfo) => Promise<boolean | void>;
+}
+
 /** This package's version, sent to Skip as `skipSDKVersion`. */
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
@@ -321,6 +368,19 @@ export class SkipSDK {
      * CodeGen, which means a schema change and an MJAPI restart, and the restart clears this cache.
      */
     private static readonly SCOPE_METADATA_ENTITIES: ReadonlySet<string> = new Set(['mj: entities', 'mj: entity fields']);
+
+    /**
+     * Lazy-loaded index metadata entities (lowercased). Writes to these rows do not necessarily
+     * swap `AllMetadata`, so any save/delete/remote-invalidation clears the cached entity payload
+     * immediately so the next request rebuilds with fresh indexes.
+     */
+    private static readonly INDEX_METADATA_ENTITIES: ReadonlySet<string> = new Set([
+        'mj: entity indices',
+        'mj: entity index fields',
+    ]);
+
+    /** Tracks whether the cached `__entityCache` was built with `entityIndexes` included. */
+    private static __entityCacheIncludesIndexes: boolean = false;
 
     /**
      * The MJGlobal event stream currently subscribed to. Compared by identity, not a boolean,
@@ -651,7 +711,7 @@ export class SkipSDK {
             callingServerAPIKey: baseRequest.callingServerAPIKey,
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
-            clientCapabilities: [...CLIENT_CAPABILITIES],
+            clientCapabilities: baseRequest.clientCapabilities ?? [...CLIENT_CAPABILITIES],
             skipSDKVersion: SKIP_SDK_VERSION
         };
 
@@ -672,7 +732,8 @@ export class SkipSDK {
         includeCallbackAuth: boolean,
         additionalTokenInfo: any = {}
     ): Promise<Partial<SkipAPIRequest>> {
-        const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
+        const indexesLoaded = includeEntities ? await this.ensureEntityIndexesLoaded(contextUser) : false;
+        const entities = includeEntities ? this.buildEntities(forceEntityRefresh, indexesLoaded) : [];
         const queries = includeQueries ? this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
@@ -695,6 +756,10 @@ export class SkipSDK {
             // else: provisioningComplete=true, key exists in DB, Skip already has it — omit callingServerAPIKey
         }
 
+        const clientCapabilities = indexesLoaded
+            ? [...CLIENT_CAPABILITIES, SkipClientCapability.EntityIndexes]
+            : [...CLIENT_CAPABILITIES];
+
         return {
             entities,
             queries,
@@ -704,6 +769,7 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            clientCapabilities,
         };
     }
 
@@ -751,12 +817,36 @@ export class SkipSDK {
      *
      * Originally copied from AskSkipResolver.BuildSkipEntities.
      */
-    private buildEntities(forceRefresh: boolean): EntityInfo[] {
+    /**
+     * Loads lazy MJ entity index metadata before building the Skip entity catalog (#60).
+     * Never throws: if the host lacks index support or the load fails, logs the reason and
+     * returns `false` so the request proceeds without the `entityIndexes` capability.
+     */
+    private async ensureEntityIndexesLoaded(contextUser: UserInfo): Promise<boolean> {
+        const provider = this.Provider as IndexCapableProvider | undefined;
+        if (!provider || typeof provider.EnsureEntityIndexesLoaded !== 'function') {
+            return false;
+        }
+        try {
+            const loaded = await provider.EnsureEntityIndexesLoaded(contextUser);
+            const isLoaded = (loaded === undefined || loaded === true) && provider.EntityIndexesLoaded === true;
+            if (!isLoaded) {
+                LogError('[SkipSDK] Entity index metadata failed to load — sending Skip request without entityIndexes capability');
+            }
+            return isLoaded;
+        }
+        catch (err) {
+            LogError(`[SkipSDK] EnsureEntityIndexesLoaded error — sending Skip request without entityIndexes capability: ${err}`);
+            return false;
+        }
+    }
+
+    private buildEntities(forceRefresh: boolean, includeIndexes: boolean = false): EntityInfo[] {
         SkipSDK.ensureMetadataEventSubscription();
         SkipSDK.applyPendingScopeChange();
 
         const cached = SkipSDK.__entityCache;
-        if (cached && !forceRefresh) {
+        if (cached && !forceRefresh && SkipSDK.__entityCacheIncludesIndexes === includeIndexes) {
             return cached;
         }
         const provider = this.Provider;
@@ -770,9 +860,10 @@ export class SkipSDK {
             : `${Math.round((Date.now() - SkipSDK.__lastRefreshTime) / 1000)}s since last build`;
         LogStatus(`[SkipSDK] Building Skip entities cache (${cached ? 'forced refresh' : 'no cached payload'}, ${sinceLast})`);
 
-        const result = this.refreshSkipEntities(provider);
+        const result = this.refreshSkipEntities(provider, includeIndexes);
         SkipSDK.__lastRefreshTime = Date.now();
         SkipSDK.__entityCache = result.cacheable ? result.entities : null;
+        SkipSDK.__entityCacheIncludesIndexes = result.cacheable ? includeIndexes : false;
         return result.entities;
     }
 
@@ -811,7 +902,15 @@ export class SkipSDK {
             return;
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
-        if (!entityName || !SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
+        if (!entityName) {
+            return;
+        }
+        if (SkipSDK.INDEX_METADATA_ENTITIES.has(entityName)) {
+            SkipSDK.__entityCache = null;
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip entities cache for index metadata refresh`);
+            return;
+        }
+        if (!SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
             return;
         }
         // Always the latest write: if MJ already refreshed after an earlier write, the next
@@ -1311,7 +1410,7 @@ export class SkipSDK {
      * payload in place. An entity that fails to build is dropped and logged; that failure is
      * deterministic, so retrying it on every request would only repeat the work.
      */
-    private refreshSkipEntities(provider: IMetadataProvider): EntityBuildResult {
+    private refreshSkipEntities(provider: IMetadataProvider, includeIndexes: boolean = false): EntityBuildResult {
         try {
             if (provider.Entities.length === 0) {
                 LogError('[SkipSDK.refreshSkipEntities] The provider has no entity metadata loaded yet — not caching the empty result');
@@ -1321,7 +1420,7 @@ export class SkipSDK {
 
             // buildEntityForSkip returns null on failure — those must not reach the
             // cached payload, where they would serialize as literal nulls for Skip.
-            const built = entities.map((e) => this.buildEntityForSkip(e));
+            const built = entities.map((e) => this.buildEntityForSkip(e, includeIndexes));
             const result = built.filter((entity): entity is EntityInfo => entity !== null);
             const droppedNames = entities.filter((_, i) => built[i] === null).map((e) => e.Name);
             if (droppedNames.length > 0) {
@@ -1383,28 +1482,98 @@ export class SkipSDK {
      * CHECK constraints, or from value lists in additionalSchemaInfo — and are passed through
      * untouched. The SDK does not query the database for possible values.
      */
-    private buildEntityForSkip(e: EntityInfo): EntityInfo | null {
+    private buildEntityForSkip(e: EntityInfo, includeIndexes: boolean = false): EntityInfo | null {
         try {
             // Filter fields by scope (only include fields visible to AI)
-            const fields = e.Fields
-                .filter((f) => {
-                    const scopes = f.ScopeDefault?.split(',').map((s) => s.trim().toLowerCase());
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai');
-                })
-                .map((f) => ({ ...f.toJSON(), EntityFieldValues: f.EntityFieldValues }));
+            const visibleSourceFields = e.Fields.filter((f) => {
+                const scopes = f.ScopeDefault?.split(',').map((s) => s.trim().toLowerCase());
+                return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai');
+            });
+            const fields = visibleSourceFields.map((f) => ({ ...f.toJSON(), EntityFieldValues: f.EntityFieldValues }));
 
             // Clone the entity via toJSON, then swap in the filtered fields and Skip-specific
             // Active-only organic keys. Any future EntityInfo properties flow through automatically.
-            return new EntityInfo({
+            const built = new EntityInfo({
                 ...e.toJSON(),
                 Fields: fields,
                 OrganicKeys: e.OrganicKeys.filter(ok => ok.Status === 'Active'),
             });
+
+            if (includeIndexes) {
+                const rawIndexes = ((e as unknown as { Indexes?: ReadonlyArray<RawEntityIndex> }).Indexes) ?? [];
+                const visibleFieldIds = new Set(
+                    visibleSourceFields
+                        .map((f) => (f.ID ?? '').trim().toLowerCase())
+                        .filter((id) => id.length > 0),
+                );
+                const allFieldsVisible = visibleSourceFields.length === e.Fields.length;
+                const filteredIndexes = this.filterEntityIndexesForSkip(rawIndexes, visibleFieldIds, allFieldsVisible);
+
+                // Attach Indexes explicitly and include in toJSON() so serialization works on both
+                // MJ 6.2.x and MJ 6.3.x (where EntityInfo.toJSON omits lazily-loaded _loadedIndexes).
+                const baseToJSON = built.toJSON.bind(built);
+                (built as unknown as Record<string, unknown>).Indexes = filteredIndexes;
+                (built as unknown as { toJSON: () => Record<string, unknown> }).toJSON = () => ({
+                    ...baseToJSON(),
+                    Indexes: filteredIndexes,
+                });
+            }
+
+            return built;
         }
         catch (err) {
             LogError(`[SkipSDK] buildEntityForSkip error: ${err}`);
             return null;
         }
+    }
+
+    /**
+     * Filters entity indexes for Skip (#60):
+     * - Active indexes only (drops Proposed / Rejected).
+     * - Drops any index referencing a field removed by AI-scope filtering.
+     * - Unless every field on the entity is visible, redacts FilterDefinition and Expression
+     *   text (which could name hidden columns) while keeping HasFilter / HasExpressions flags.
+     */
+    private filterEntityIndexesForSkip(
+        rawIndexes: ReadonlyArray<RawEntityIndex>,
+        visibleFieldIds: ReadonlySet<string>,
+        allFieldsVisible: boolean,
+    ): SerializedEntityIndex[] {
+        const result: SerializedEntityIndex[] = [];
+        for (const idx of rawIndexes) {
+            if (!idx?.Name) continue;
+            if (idx.Status && idx.Status.trim().toLowerCase() !== 'active') continue;
+
+            const rawFields = idx.Fields ?? [];
+            const referencesHiddenField = rawFields.some((f) => {
+                if (!f.EntityFieldID) return false;
+                return !visibleFieldIds.has(f.EntityFieldID.trim().toLowerCase());
+            });
+            if (referencesHiddenField) continue;
+
+            const filterText = idx.FilterDefinition?.trim() || null;
+            const hasFilter = Boolean(filterText);
+            const hasExpressions = idx.HasExpressions === true || rawFields.some((f) => Boolean(f.Expression?.trim()));
+
+            result.push({
+                Name: idx.Name,
+                ...(idx.IndexType ? { IndexType: idx.IndexType } : {}),
+                IsUnique: idx.IsUnique === true,
+                IsPrimaryKey: idx.IsPrimaryKey === true,
+                IsClustered: idx.IsClustered === true,
+                FilterDefinition: allFieldsVisible ? filterText : null,
+                HasFilter: hasFilter,
+                HasExpressions: hasExpressions,
+                Fields: rawFields.map((f) => ({
+                    EntityFieldID: f.EntityFieldID ?? null,
+                    Expression: allFieldsVisible ? (f.Expression?.trim() || null) : null,
+                    Sequence: f.Sequence ?? 0,
+                    Role: f.Role ?? 'Key',
+                    SortDirection: f.SortDirection ?? 'ASC',
+                })),
+            });
+        }
+        return result;
     }
 
     /**
