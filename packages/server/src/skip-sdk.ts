@@ -41,7 +41,8 @@ import { buildSkipCallbackURL, getSkipConfig, getDbType, resolveSkipApiKey, DEFA
 import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
-import { BuildExposedQueries } from './query-catalog.js';
+import { ResolveExposedQueries } from './query-catalog.js';
+import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
@@ -673,7 +674,7 @@ export class SkipSDK {
         additionalTokenInfo: any = {}
     ): Promise<Partial<SkipAPIRequest>> {
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
-        const queries = includeQueries ? this.buildQueries() : [];
+        const queries = includeQueries ? await this.buildQueries(contextUser) : [];
         const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
@@ -849,9 +850,19 @@ export class SkipSDK {
      * (`exposedQueryCategories`, by default ground truth and the MJ feature categories). Skip fetches any other query
      * it needs with the GetSkipCatalogItems callback.
      */
-    private buildQueries(): SkipQueryInfo[] {
-        const roots = getSkipConfig().exposedQueryCategories ?? SKIP_EXPOSED_QUERY_CATEGORIES;
-        return BuildExposedQueries(QueryEngine.Instance, roots);
+    private async buildQueries(contextUser: UserInfo): Promise<SkipQueryInfo[]> {
+        let systemUser: UserInfo | undefined = contextUser;
+        try {
+            systemUser = UserCache.Instance.GetSystemUser() ?? contextUser;
+        } catch {
+            // Unit tests without UserCache fall back to contextUser
+        }
+        return ResolveExposedQueries(
+            QueryEngine.Instance,
+            systemUser,
+            getSkipConfig().exposedQueryCategories,
+            SKIP_EXPOSED_QUERY_CATEGORIES,
+        );
     }
 
     /**
