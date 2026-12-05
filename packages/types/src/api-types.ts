@@ -311,9 +311,36 @@ export interface SkipPromotionContext {
 export type SkipCanonConceptType = 'Policy' | 'Metric' | 'Process' | 'Role' | 'Domain' | 'Term' | (string & {});
 
 /**
- * Shipped `MJ: Graph Concepts` statuses (per MJ #6675 Decision 5).
+ * Shipped `MJ: Graph Concepts` statuses (per MJ #6675 Decision 5 & Canon Wave 8 D40).
  */
-export type SkipCanonConceptStatus = 'Draft' | 'Proposed' | 'Approved' | 'Deprecated' | (string & {});
+export type SkipCanonConceptStatus =
+    | 'Draft'
+    | 'Proposed'
+    | 'Provisional'
+    | 'Approved'
+    | 'Deprecated'
+    | 'Rejected'
+    | (string & {});
+
+/** Explicit Canon resolution outcome surfaced to Skip per Decision D40 / Wave 8 Slice 8.3. */
+export type SkipCanonResolutionStatus =
+    | 'Matched'
+    | 'NO_MATCH'
+    | 'AMBIGUOUS_CONCEPT'
+    | 'ACCESS_DENIED';
+
+/** Disambiguation candidate surfaced when CanonContextResolver reports `AMBIGUOUS_CONCEPT`. */
+export interface SkipCanonAmbiguousCandidate {
+    term: string;
+    conceptId: string;
+    name: string;
+    graphId: string;
+    graphName: string;
+    status?: SkipCanonConceptStatus | null;
+    statusLabel?: string;
+    score: number;
+    citationToken: string;
+}
 
 /** Summary of a governed concept in the client's `"MJ Canon"` graph. */
 export interface SkipCanonConceptSummary {
@@ -322,6 +349,10 @@ export interface SkipCanonConceptSummary {
     displayName?: string | null;
     conceptType: SkipCanonConceptType;
     status: SkipCanonConceptStatus;
+    /** Explicit D40 governance label (`[Approved Canon]`, `[Provisional Canon — Unratified]`, `[Proposed — Not Canon]`). */
+    statusLabel?: string;
+    /** Canonical inline wiki citation token (`[[MJ: Graph Concepts|ID|Name]]`). */
+    citationToken?: string;
     definition: string;
     antiDefinition?: string | null;
     synonyms?: string[];
@@ -370,6 +401,18 @@ export interface SkipCanonMetadata {
     alternateBaseViews?: SkipCanonAlternateBaseViewSummary[];
     /** Deterministic collapsed Markdown domain document rendered by CanonGraphEngine. */
     domainDocument?: string;
+    /** Explicit D40 resolution outcome from `CanonContextResolver` (`BuildSkipCanonContextPayload`). */
+    resolutionStatus?: SkipCanonResolutionStatus;
+    /** Disambiguation candidates when `resolutionStatus === 'AMBIGUOUS_CONCEPT'`. */
+    ambiguousCandidates?: SkipCanonAmbiguousCandidate[];
+    /** Prompt text guiding Skip to ask the user to disambiguate when `AMBIGUOUS_CONCEPT`. */
+    disambiguationPrompt?: string | null;
+    /** Prompt guidance when `resolutionStatus === 'NO_MATCH'`. */
+    noMatchGuidance?: string | null;
+    /** Pre-rendered status-labelled Markdown section produced by `BuildSkipCanonContextPayload`. */
+    renderedPromptNote?: string;
+    /** True when resolved per-question via MJ Core's `CanonContextResolver` (Decision D40). */
+    resolvedViaContextResolver?: boolean;
 }
 
 /** Optional features a Skip SDK declares in {@link SkipAPIRequest.clientCapabilities}. */

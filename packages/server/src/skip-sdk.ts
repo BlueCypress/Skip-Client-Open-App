@@ -29,6 +29,8 @@ import {
     SkipCanonConceptSummary,
     SkipCanonEdgeSummary,
     SkipCanonAlternateBaseViewSummary,
+    SkipCanonAmbiguousCandidate,
+    SkipCanonResolutionStatus,
     SkipRoutingHint,
     SkipPromotionContext,
     SKIP_EXPOSED_QUERY_CATEGORIES,
@@ -653,6 +655,7 @@ export class SkipSDK {
         } = options;
 
         // Build base request with metadata
+        const userQuestion = this.extractLatestUserQuestion(messages);
         const baseRequest = await this.buildBaseRequest(
             contextUser,
             dataSource,
@@ -663,7 +666,8 @@ export class SkipSDK {
             forceEntityRefresh,
             includeCallbackAuth,
             { conversationId, requestPhase },
-            includeCanon
+            includeCanon,
+            userQuestion
         );
 
         // Build artifacts for this conversation
@@ -700,6 +704,19 @@ export class SkipSDK {
     }
 
     /**
+     * Extract the most recent non-empty user message for per-question CanonContextResolver routing (D40).
+     */
+    private extractLatestUserQuestion(messages: SkipMessage[]): string {
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const msg = messages[i];
+            if (msg && msg.role === 'user' && typeof msg.content === 'string' && msg.content.trim().length > 0) {
+                return msg.content.trim();
+            }
+        }
+        return '';
+    }
+
+    /**
      * Build base request with metadata, API keys, and callback auth
      */
     private async buildBaseRequest(
@@ -712,14 +729,16 @@ export class SkipSDK {
         forceEntityRefresh: boolean,
         includeCallbackAuth: boolean,
         additionalTokenInfo: any = {},
-        includeCanon: boolean = true
+        includeCanon: boolean = true,
+        userQuestion?: string
     ): Promise<Partial<SkipAPIRequest>> {
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
         const queries = includeQueries ? this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
-        // Per MJ #6675 Decision 3: governed Canon and client agent notes are sent separately;
+        // Per MJ #6675 Decision 3 & Canon Wave 8 D40: governed Canon is resolved through
+        // CanonContextResolver (when available) and sent separately from client agent notes;
         // un-promoted notes are never auto-synthesized into Canon on the client.
-        const canon = includeCanon ? await this.buildCanon(contextUser, forceEntityRefresh) : undefined;
+        const canon = includeCanon ? await this.buildCanon(contextUser, forceEntityRefresh, userQuestion) : undefined;
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -901,18 +920,216 @@ export class SkipSDK {
     }
 
     /**
-     * Builds governed Canon metadata from MemberJunction's `"MJ Canon"` semantic graph
-     * (`GraphEngine` / `CanonGraphEngine` on MJ `next` + `RunView` as `contextUser`).
+     * Maps a Canon concept status to Skip's explicit D40 governance prompt tag.
+     */
+    private formatCanonStatusLabel(status: string): string {
+        switch (status) {
+            case 'Approved':
+                return '[Approved Canon]';
+            case 'Provisional':
+                return '[Provisional Canon — Unratified]';
+            case 'Proposed':
+                return '[Proposed — Not Canon]';
+            default:
+                return '[Other Status]';
+        }
+    }
+
+    /**
+     * Routes per-question Canon lookup through MJ Core's `BuildSkipCanonContextPayload`
+     * (`CanonContextResolver.Resolve`, Decision D40 / Wave 8 Slice 8.3).
      *
-     * Uses shipped concept statuses (`Approved`, `Draft`, `Proposed`, `Deprecated`), shipped
-     * concept types (`Policy`, `Metric`, `Process`, `Role`, `Domain`, `Term`), and seeded
-     * edge type names (`RelatedTo`, `Preferred Over`, `Defines`, `Measures`, `Describes`,
-     * `Implements`, etc.). Never auto-synthesizes Canon from un-promoted agent notes.
+     * Returns `null` when the host MJ version does not yet export `BuildSkipCanonContextPayload`
+     * or when no user question is present, allowing {@link buildCanon} to fall back gracefully.
+     * Results are caller- and question-scoped and are NEVER stored in the static cache.
+     */
+    private async resolveCanonViaContextResolver(
+        contextUser: UserInfo,
+        userQuestion: string,
+    ): Promise<SkipCanonMetadata | null> {
+        const trimmedQuestion = userQuestion.trim();
+        if (!trimmedQuestion) {
+            return null;
+        }
+
+        interface CanonSkipBridgeConceptEntry {
+            ConceptID: string;
+            CitationToken: string;
+            Name: string;
+            ConceptType: string;
+            Status: string;
+            StatusLabel: string;
+            GraphID: string;
+            GraphName: string;
+            Description: string | null;
+            Specification: string | null;
+            Synonyms: readonly string[];
+            AuthorityTier: string | null;
+        }
+        interface CanonSkipBridgeAmbiguousEntry {
+            Term: string;
+            ConceptID: string;
+            Name: string;
+            GraphID: string;
+            GraphName: string;
+            Status: string | null;
+            Score: number;
+            CitationToken: string;
+        }
+        interface CanonSkipBridgePayload {
+            ResolutionStatus: SkipCanonResolutionStatus;
+            Concepts: readonly CanonSkipBridgeConceptEntry[];
+            AmbiguousCandidates: readonly CanonSkipBridgeAmbiguousEntry[];
+            DisambiguationPrompt: string | null;
+            NoMatchGuidance: string | null;
+            RenderedPromptNote: string;
+        }
+        interface CanonSkipBridgeModule {
+            BuildSkipCanonContextPayload?: (
+                input: { Question: string; IncludeProposed?: boolean },
+                contextUser: UserInfo,
+                provider: IMetadataProvider,
+            ) => Promise<CanonSkipBridgePayload>;
+        }
+
+        let bridgeFn: CanonSkipBridgeModule['BuildSkipCanonContextPayload'];
+        try {
+            // Dynamic import: `@memberjunction/ai-agents` is a host peerDependency; older MJ
+            // hosts may not yet export `BuildSkipCanonContextPayload`, so we probe lazily.
+            const aiAgents = (await import('@memberjunction/ai-agents')) as unknown as CanonSkipBridgeModule;
+            bridgeFn = aiAgents.BuildSkipCanonContextPayload;
+        } catch {
+            return null;
+        }
+
+        if (typeof bridgeFn !== 'function') {
+            return null;
+        }
+
+        const resolved = await bridgeFn(
+            {
+                Question: trimmedQuestion,
+                IncludeProposed: true,
+            },
+            contextUser,
+            this.Provider,
+        );
+
+        const concepts: SkipCanonConceptSummary[] = resolved.Concepts.map((c) => ({
+            id: c.ConceptID,
+            name: c.Name,
+            displayName: null,
+            conceptType: c.ConceptType || 'Term',
+            status: c.Status,
+            statusLabel: c.StatusLabel || this.formatCanonStatusLabel(c.Status),
+            citationToken: c.CitationToken,
+            definition: [c.Description, c.Specification].filter((s): s is string => Boolean(s && s.trim())).join(' — '),
+            antiDefinition: null,
+            synonyms: c.Synonyms.length > 0 ? [...c.Synonyms] : undefined,
+            authorityTier: c.AuthorityTier ?? null,
+            ownerEntityName: null,
+            precedenceRank: 0,
+            confidenceScore: null,
+        }));
+
+        const ambiguousCandidates: SkipCanonAmbiguousCandidate[] = resolved.AmbiguousCandidates.map((c) => ({
+            term: c.Term,
+            conceptId: c.ConceptID,
+            name: c.Name,
+            graphId: c.GraphID,
+            graphName: c.GraphName,
+            status: c.Status,
+            statusLabel: c.Status ? this.formatCanonStatusLabel(c.Status) : undefined,
+            score: c.Score,
+            citationToken: c.CitationToken,
+        }));
+
+        let alternateBaseViews: SkipCanonAlternateBaseViewSummary[] = [];
+        const hasAbvEntity = Boolean(
+            this.Provider?.Entities?.some((e) => e.Name === 'MJ: Entity Alternate Base Views'),
+        );
+        if (hasAbvEntity && resolved.ResolutionStatus !== 'ACCESS_DENIED') {
+            try {
+                const rv = new RunView();
+                const abvsRes = await rv.RunView(
+                    {
+                        EntityName: 'MJ: Entity Alternate Base Views',
+                        ExtraFilter: "Status = 'Active'",
+                        ResultType: 'simple',
+                    },
+                    contextUser,
+                );
+                if (abvsRes?.Success && Array.isArray(abvsRes.Results)) {
+                    const entitiesById = new Map<string, string>(
+                        (this.Provider?.Entities ?? []).map((e) => [e.ID.toLowerCase(), e.Name]),
+                    );
+                    alternateBaseViews = (abvsRes.Results as Array<Record<string, unknown>>).map((abv) => {
+                        const entityID = String(abv.EntityID ?? '');
+                        return {
+                            id: String(abv.ID ?? ''),
+                            entityID,
+                            entityName: abv.Entity
+                                ? String(abv.Entity)
+                                : entitiesById.get(entityID.toLowerCase()),
+                            name: String(abv.Name ?? ''),
+                            viewName: String(abv.ViewName ?? ''),
+                            viewSchema: String(abv.ViewSchema ?? 'dbo'),
+                            description: (abv.Description ?? null) as string | null,
+                            filterSummary: String(abv.FilterSummary ?? ''),
+                            priority: typeof abv.Priority === 'number' ? abv.Priority : Number(abv.Priority ?? 100),
+                            isDefaultForAI: Boolean(abv.IsDefaultForAI),
+                            status: String(abv.Status ?? 'Active'),
+                        };
+                    });
+                }
+            } catch {
+                // Best-effort ABV enrichment
+            }
+        }
+
+        return {
+            concepts,
+            edges: [],
+            ...(alternateBaseViews.length > 0 ? { alternateBaseViews } : {}),
+            resolutionStatus: resolved.ResolutionStatus,
+            ...(ambiguousCandidates.length > 0 ? { ambiguousCandidates } : {}),
+            ...(resolved.DisambiguationPrompt ? { disambiguationPrompt: resolved.DisambiguationPrompt } : {}),
+            ...(resolved.NoMatchGuidance ? { noMatchGuidance: resolved.NoMatchGuidance } : {}),
+            ...(resolved.RenderedPromptNote ? { renderedPromptNote: resolved.RenderedPromptNote } : {}),
+            resolvedViaContextResolver: true,
+        };
+    }
+
+    /**
+     * Builds governed Canon metadata from MemberJunction's `"MJ Canon"` semantic graph.
+     *
+     * Per Decision D40 (Wave 8 Slice 8.3), when a user question is present and the host MJ
+     * runtime exports `BuildSkipCanonContextPayload` (`@memberjunction/ai-agents`), Canon is
+     * routed strictly through `CanonContextResolver.Resolve` — inheriting per-graph `Use`
+     * enforcement (A36), visibility filtering, explicit status labels (`[Approved Canon]`,
+     * `[Provisional Canon — Unratified]`, `[Proposed — Not Canon]`), and explicit `NO_MATCH`,
+     * `AMBIGUOUS_CONCEPT`, and `ACCESS_DENIED` outcomes without cross-user static caching.
+     *
+     * Falls back to `GraphEngine` / `CanonGraphEngine` + `RunView` only on older MJ hosts
+     * without `BuildSkipCanonContextPayload` or when no user question was provided.
+     * Never auto-synthesizes Canon from un-promoted agent notes.
      */
     private async buildCanon(
         contextUser: UserInfo,
         forceRefresh: boolean = false,
+        userQuestion?: string,
     ): Promise<SkipCanonMetadata | undefined> {
+        if (userQuestion && userQuestion.trim().length > 0) {
+            try {
+                const resolvedPayload = await this.resolveCanonViaContextResolver(contextUser, userQuestion);
+                if (resolvedPayload) {
+                    return resolvedPayload;
+                }
+            } catch (error) {
+                LogError(`[SkipSDK] CanonContextResolver lookup failed; falling back: ${error}`);
+            }
+        }
+
         if (SkipSDK.__canonMetadataCache && !forceRefresh) {
             return SkipSDK.__canonMetadataCache;
         }
@@ -1011,6 +1228,7 @@ export class SkipSDK {
                     displayName: (c.DisplayName as string | null | undefined) ?? null,
                     conceptType: String(c.ConceptType ?? 'Term'),
                     status: String(c.Status ?? 'Approved'),
+                    statusLabel: this.formatCanonStatusLabel(String(c.Status ?? 'Approved')),
                     definition: String(c.Description ?? c.Definition ?? ''),
                     antiDefinition: (c.AntiDefinition as string | null | undefined) ?? null,
                     synonyms: synonyms.length > 0 ? synonyms : undefined,
