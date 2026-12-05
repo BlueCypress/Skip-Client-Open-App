@@ -42,6 +42,8 @@ import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
 import { BuildExposedQueries } from './query-catalog.js';
+import { LoadSkipClientSettings } from './skip-settings.js';
+import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
@@ -652,7 +654,8 @@ export class SkipSDK {
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
-            skipSDKVersion: SKIP_SDK_VERSION
+            skipSDKVersion: SKIP_SDK_VERSION,
+            dataSharingLevel: baseRequest.dataSharingLevel
         };
 
         return request;
@@ -672,9 +675,12 @@ export class SkipSDK {
         includeCallbackAuth: boolean,
         additionalTokenInfo: any = {}
     ): Promise<Partial<SkipAPIRequest>> {
+        const clientSettings = await LoadSkipClientSettings(this.resolveSystemUser(contextUser));
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
         const queries = includeQueries ? this.buildQueries() : [];
-        const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
+        const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
+            ? await this.buildAgentNotes(contextUser)
+            : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -704,7 +710,17 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            dataSharingLevel: clientSettings.DataSharingLevel,
         };
+    }
+
+    /** Resolves the MJ system user for reading admin-only `skip_client` tables, falling back to `contextUser` in unit tests. */
+    private resolveSystemUser(contextUser: UserInfo): UserInfo {
+        try {
+            return UserCache.Instance.GetSystemUser() ?? contextUser;
+        } catch {
+            return contextUser;
+        }
     }
 
     /**
