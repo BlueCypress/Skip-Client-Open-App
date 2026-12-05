@@ -1,0 +1,243 @@
+/**
+ * @fileoverview Unit tests for SkipSDK CanonContextResolver integration (Decision D40 / Wave 8 Slice 8.3).
+ *
+ * Verifies that `SkipSDK`:
+ * 1. Routes per-question Canon lookup strictly through `BuildSkipCanonContextPayload`
+ *    (`@memberjunction/ai-agents`), preserving explicit status labels (`[Approved Canon]`,
+ *    `[Provisional Canon — Unratified]`, `[Proposed — Not Canon]`) and `citationToken`.
+ * 2. Surfaces explicit `NO_MATCH`, `AMBIGUOUS_CONCEPT`, and `ACCESS_DENIED` outcomes.
+ * 3. Never caches caller- or question-scoped resolver payloads across distinct requests.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+    buildSkipCanonContextPayload: vi.fn(),
+    runView: vi.fn().mockResolvedValue({ Success: true, Results: [] }),
+}));
+
+vi.mock('../../src/skip-callback-key-provisioner.js', () => ({
+    getSkipCallbackKey: vi.fn().mockResolvedValue(null),
+    resetCallbackKeyProvisioning: vi.fn().mockResolvedValue(undefined),
+    confirmCallbackKeyDelivered: vi.fn(),
+    discardUnconfirmedCallbackKey: vi.fn().mockResolvedValue(false),
+}));
+
+vi.mock('@askskip/core', () => ({
+    getSkipConfig: () => ({
+        skipURL: 'https://test.askskip.ai',
+        apiKey: 'test-api-key',
+        baseUrl: 'http://localhost',
+        graphqlPort: 4000,
+        graphqlRootPath: '/',
+        entitiesToSend: { excludeSchemas: [], includeEntitiesFromExcludedSchemas: [] },
+    }),
+    getDbType: () => 'sqlserver',
+    resolveSkipApiKey: vi.fn().mockResolvedValue('test-api-key'),
+    buildSkipCallbackURL: () => 'http://localhost:4000/',
+    DEFAULT_EVAL_RUN_AGENT_TIMEOUT_MS: 30000,
+}));
+
+vi.mock('@memberjunction/core', () => ({
+    LogStatus: vi.fn(),
+    LogError: vi.fn(),
+    Metadata: Object.assign(vi.fn(), { Provider: { Entities: [], AllMetadata: {} } }),
+    BaseEntity: { BaseEventCode: 'BaseEntityEvent' },
+    RunView: class MockRunView {
+        RunView = mocks.runView;
+        RunViews = vi.fn().mockResolvedValue([]);
+    },
+    RunQuery: vi.fn(),
+    EntityInfo: class MockEntityInfo {
+        constructor(init: object) {
+            Object.assign(this, init);
+        }
+    },
+}));
+
+vi.mock('@memberjunction/core-entities', () => ({
+    QueryEngine: {
+        Instance: {
+            Queries: [],
+            Categories: [],
+            QueryEntities: [],
+            GetQueryFields: () => [],
+            GetQueryParameters: () => [],
+        },
+    },
+}));
+
+vi.mock('@memberjunction/ai-agents', () => ({
+    BuildSkipCanonContextPayload: mocks.buildSkipCanonContextPayload,
+}));
+
+vi.mock('@memberjunction/aiengine', () => ({
+    AIEngine: { Instance: { Config: vi.fn(), GetAgentByName: vi.fn().mockReturnValue(null) } },
+}));
+
+vi.mock('@memberjunction/global', () => ({
+    CopyScalarsAndArrays: <T>(x: T) => x,
+    UUIDsEqual: (a: string, b: string) => a === b,
+    MJGlobal: {
+        Instance: {
+            GetEventListener: () => ({ subscribe: () => ({ unsubscribe: () => undefined }) }),
+        },
+    },
+    MJEventType: { ComponentEvent: 'ComponentEvent' },
+}));
+
+vi.mock('@memberjunction/server', () => ({
+    configInfo: { baseUrl: 'http://localhost', publicUrl: '', graphqlPort: 4000, graphqlRootPath: '/' },
+}));
+
+vi.mock('mssql', () => ({}));
+
+import type { UserInfo } from '@memberjunction/core';
+import type { SkipCanonMetadata } from '@askskip/types';
+import { SkipSDK } from '../../src/skip-sdk.js';
+
+interface CanonInternals {
+    buildCanon(contextUser: UserInfo, forceRefresh?: boolean, userQuestion?: string): Promise<SkipCanonMetadata | undefined>;
+    extractLatestUserQuestion(messages: Array<{ role: string; content: string }>): string;
+}
+
+const userA = { ID: 'user-a', Email: 'a@example.com' } as UserInfo;
+const userB = { ID: 'user-b', Email: 'b@example.com' } as UserInfo;
+
+describe('SkipSDK CanonContextResolver integration (D40 / Slice 8.3)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        SkipSDK.InvalidateCanonCache();
+    });
+
+    it('extracts the latest non-empty user message as the Canon resolver question', () => {
+        const sdk = new SkipSDK() as unknown as CanonInternals;
+        expect(
+            sdk.extractLatestUserQuestion([
+                { role: 'user', content: 'First question' },
+                { role: 'assistant', content: 'Answer' },
+                { role: 'user', content: '   How is Net Revenue Retention calculated?  ' },
+            ]),
+        ).toBe('How is Net Revenue Retention calculated?');
+    });
+
+    it('routes through BuildSkipCanonContextPayload with explicit status labels and does not cache across callers', async () => {
+        mocks.buildSkipCanonContextPayload
+            .mockResolvedValueOnce({
+                ResolutionStatus: 'Matched',
+                Concepts: [
+                    {
+                        ConceptID: 'c-1',
+                        CitationToken: '[[MJ: Graph Concepts|c-1|Net Revenue Retention]]',
+                        Name: 'Net Revenue Retention',
+                        ConceptType: 'Metric',
+                        Status: 'Approved',
+                        StatusLabel: '[Approved Canon]',
+                        GraphID: 'g-1',
+                        GraphName: 'Finance Canon',
+                        Description: 'Retained + expansion revenue / starting ARR.',
+                        Specification: null,
+                        Synonyms: ['NRR'],
+                        AuthorityTier: 'Board Policy',
+                    },
+                    {
+                        ConceptID: 'c-2',
+                        CitationToken: '[[MJ: Graph Concepts|c-2|Expansion ARR]]',
+                        Name: 'Expansion ARR',
+                        ConceptType: 'Metric',
+                        Status: 'Provisional',
+                        StatusLabel: '[Provisional Canon — Unratified]',
+                        GraphID: 'g-1',
+                        GraphName: 'Finance Canon',
+                        Description: 'Upsell ARR.',
+                        Specification: null,
+                        Synonyms: [],
+                        AuthorityTier: null,
+                    },
+                ],
+                AmbiguousCandidates: [],
+                DisambiguationPrompt: null,
+                NoMatchGuidance: null,
+                RenderedPromptNote: '## MJ Canon Context (Authoritative Definitions)\n- **Net Revenue Retention** [Approved Canon]',
+            })
+            .mockResolvedValueOnce({
+                ResolutionStatus: 'ACCESS_DENIED',
+                Concepts: [],
+                AmbiguousCandidates: [],
+                DisambiguationPrompt: null,
+                NoMatchGuidance: null,
+                RenderedPromptNote: '## MJ Canon Context (Access Denied)',
+            });
+
+        const sdk = new SkipSDK() as unknown as CanonInternals;
+
+        const first = await sdk.buildCanon(userA, false, 'How is NRR calculated?');
+        expect(first?.resolvedViaContextResolver).toBe(true);
+        expect(first?.resolutionStatus).toBe('Matched');
+        expect(first?.concepts).toHaveLength(2);
+        expect(first?.concepts[0].statusLabel).toBe('[Approved Canon]');
+        expect(first?.concepts[0].citationToken).toBe('[[MJ: Graph Concepts|c-1|Net Revenue Retention]]');
+        expect(first?.concepts[1].statusLabel).toBe('[Provisional Canon — Unratified]');
+        expect(first?.renderedPromptNote).toContain('[Approved Canon]');
+
+        // Second call for a different caller must NOT receive userA's cached payload
+        const second = await sdk.buildCanon(userB, false, 'How is NRR calculated?');
+        expect(second?.resolutionStatus).toBe('ACCESS_DENIED');
+        expect(second?.concepts).toHaveLength(0);
+        expect(mocks.buildSkipCanonContextPayload).toHaveBeenCalledTimes(2);
+    });
+
+    it('surfaces AMBIGUOUS_CONCEPT and NO_MATCH explicitly', async () => {
+        mocks.buildSkipCanonContextPayload
+            .mockResolvedValueOnce({
+                ResolutionStatus: 'AMBIGUOUS_CONCEPT',
+                Concepts: [],
+                AmbiguousCandidates: [
+                    {
+                        Term: 'active member',
+                        ConceptID: 'c-fin',
+                        Name: 'Active Member (Finance)',
+                        GraphID: 'g-fin',
+                        GraphName: 'Finance Canon',
+                        Status: 'Approved',
+                        Score: 0.91,
+                        CitationToken: '[[MJ: Graph Concepts|c-fin|Active Member (Finance)]]',
+                    },
+                    {
+                        Term: 'active member',
+                        ConceptID: 'c-mem',
+                        Name: 'Active Member (Membership)',
+                        GraphID: 'g-mem',
+                        GraphName: 'Membership Canon',
+                        Status: 'Provisional',
+                        Score: 0.89,
+                        CitationToken: '[[MJ: Graph Concepts|c-mem|Active Member (Membership)]]',
+                    },
+                ],
+                DisambiguationPrompt: 'Multiple Canon concepts matched your question. Which concept did you mean?',
+                NoMatchGuidance: null,
+                RenderedPromptNote: '## MJ Canon Context — AMBIGUOUS_CONCEPT',
+            })
+            .mockResolvedValueOnce({
+                ResolutionStatus: 'NO_MATCH',
+                Concepts: [],
+                AmbiguousCandidates: [],
+                DisambiguationPrompt: null,
+                NoMatchGuidance: 'No matching Canon concepts were found for this question.',
+                RenderedPromptNote: '## MJ Canon Context — NO_MATCH',
+            });
+
+        const sdk = new SkipSDK() as unknown as CanonInternals;
+
+        const ambiguous = await sdk.buildCanon(userA, false, 'How many active members?');
+        expect(ambiguous?.resolutionStatus).toBe('AMBIGUOUS_CONCEPT');
+        expect(ambiguous?.ambiguousCandidates).toHaveLength(2);
+        expect(ambiguous?.ambiguousCandidates?.[0].statusLabel).toBe('[Approved Canon]');
+        expect(ambiguous?.ambiguousCandidates?.[1].statusLabel).toBe('[Provisional Canon — Unratified]');
+        expect(ambiguous?.disambiguationPrompt).toContain('Which concept did you mean?');
+
+        const noMatch = await sdk.buildCanon(userA, false, 'What is Foobarbaz?');
+        expect(noMatch?.resolutionStatus).toBe('NO_MATCH');
+        expect(noMatch?.noMatchGuidance).toContain('No matching Canon concepts');
+    });
+});
