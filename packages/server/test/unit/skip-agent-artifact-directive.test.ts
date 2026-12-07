@@ -62,14 +62,28 @@ describe('mapArtifactRequestToDirective', () => {
         expect(mapArtifactRequestToDirective(VERSION)).toEqual({ behavior: 'version-source', targetArtifactId: 'art-A', name: 'AI Operations Dashboard', description: 'v3' });
     });
 
-    it('returns undefined for no request', () => {
+    it('returns undefined for no request and nothing to name the artifact with', () => {
         expect(mapArtifactRequestToDirective(undefined)).toBeUndefined();
+        expect(mapArtifactRequestToDirective(undefined, {})).toBeUndefined();
     });
 
-    it('invents no name or description when Skip sends none, so MJ names the artifact from its content', () => {
+    it('invents no name or description when neither Skip nor the component has one, so MJ names the artifact from its content', () => {
         const directive = mapArtifactRequestToDirective({ action: 'new_artifact' });
         expect(directive?.name).toBeUndefined();
         expect(directive?.description).toBeUndefined();
+    });
+
+    it('takes a name and description Skip left out from the component: its title, else its name', () => {
+        const component = { name: 'TopMembers', title: 'Top Members', description: 'Members ranked by revenue' };
+        expect(mapArtifactRequestToDirective({ action: 'new_artifact' }, component)).toEqual({ behavior: 'create-new', name: 'Top Members', description: 'Members ranked by revenue' });
+        expect(mapArtifactRequestToDirective({ action: 'new_artifact' }, { name: 'TopMembers' })?.name).toBe('TopMembers');
+        expect(mapArtifactRequestToDirective(VERSION, component)).toEqual({ behavior: 'version-source', targetArtifactId: 'art-A', name: 'AI Operations Dashboard', description: 'v3' });
+    });
+
+    it('names the artifact without targeting one when Skip sent no request: MJ still chooses what to version', () => {
+        const directive = mapArtifactRequestToDirective(undefined, { name: 'TopMembers', title: 'Top Members', description: 'Members ranked by revenue' });
+        expect(directive).toEqual({ behavior: 'version-source', name: 'Top Members', description: 'Members ranked by revenue' });
+        expect(directive?.targetArtifactId).toBeUndefined();
     });
 });
 
@@ -80,9 +94,9 @@ describe('SkipProxyAgent artifact directive forwarding', () => {
         expect(step.artifactDirective).toEqual({ behavior: 'create-new', name: 'Entity Catalog Explorer', description: 'Schema explorer' });
     });
 
-    it('handleAnalysisComplete leaves artifactDirective undefined when Skip sent none (legacy behavior)', () => {
+    it('handleAnalysisComplete names the artifact from the chosen component when Skip sent no request, targeting nothing', () => {
         const step = agent().handleAnalysisComplete(analysisComplete({}));
-        expect('artifactDirective' in step).toBe(false);
+        expect(step.artifactDirective).toEqual({ behavior: 'version-source', name: 'Entity Catalog Explorer' });
     });
 
     it('handleClarifyingQuestion forwards the directive alongside the draft payload', () => {
@@ -97,8 +111,13 @@ describe('SkipProxyAgent artifact directive forwarding', () => {
         expect(step.artifactDirective).toMatchObject({ behavior: 'version-source', targetArtifactId: 'art-A' });
     });
 
-    it('handleClarifyingQuestion leaves artifactDirective absent when Skip sent none (legacy behavior)', () => {
+    it('handleClarifyingQuestion names the artifact from the draft when Skip sent no request', () => {
         const step = agent().handleClarifyingQuestion(clarifying({}));
+        expect(step.artifactDirective).toEqual({ behavior: 'version-source', name: 'EntityCatalogExplorer' });
+    });
+
+    it('handleClarifyingQuestion leaves artifactDirective absent when neither Skip nor the draft names anything', () => {
+        const step = agent().handleClarifyingQuestion(clarifying({ payload: { functionalRequirements: 'F'.repeat(60) } } as Partial<SkipAPIClarifyingQuestionResponse>));
         expect('artifactDirective' in step).toBe(false);
     });
 });
