@@ -10,7 +10,8 @@
   "workspaces": [
     "packages/types",
     "packages/core",
-    "packages/server"
+    "packages/server",
+    "packages/ng-client"
   ],
   "scripts": {
     "change": "changeset",

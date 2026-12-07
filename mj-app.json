@@ -27,6 +27,12 @@
         "role": "bootstrap",
         "startupExport": "registerSkip"
       }
+    ],
+    "client": [
+      {
+        "name": "@askskip/ng-client",
+        "role": "ui"
+      }
     ]
   },
   "configuration": {

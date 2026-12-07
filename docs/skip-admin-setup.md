@@ -1,0 +1,33 @@
+# Skip Admin Setup & Bootstrapping
+
+The **Skip Admin** application lets authorized administrators configure Skip AI data access, role permissions, exposed query categories, and client settings without editing `skip.config.cjs` or restarting MJAPI.
+
+## Bootstrapping the First Skip Administrator
+
+The **`Skip Administrator`** role is **never assigned automatically at install time**.
+
+1. Sign in to MemberJunction Explorer as a user with permission to manage users and roles (e.g., an MJ Administrator).
+2. Open **Admin → Users** and select the user who should administer Skip.
+3. Add the **`Skip Administrator`** role to their **User Roles** (it is a supplementary role, held alongside their normal MJ roles such as `UI`).
+4. On next sign-in or metadata refresh, the user sees the **Skip Admin** application in MJ Explorer.
+
+## Minimum Grants & Security Model
+
+| Surface | `Skip Administrator` Grant | Other Roles (`UI`, `Developer`, `Integration`) |
+| :--- | :--- | :--- |
+| `skip_client.*` entities | Full CRUD (`CanCreate`, `CanRead`, `CanUpdate`, `CanDelete`) | **None** (default CodeGen grants explicitly revoked by migration) |
+| **Skip Admin** MJ Application | `CanAccess = 1`, `CanAdmin = 0` | **None** (`DefaultForNewUser = 0`) |
+| MJ core tables (`Query`, `AIAgentPermission`, `UserRole`) | None granted by this role — pages rely on the user's existing MJ roles | Unchanged |
+| Using Skip chat | Not implied (controlled by agent role permissions) | Controlled by agent role permissions |
+
+Server-side code (`@askskip/server`) reads `skip_client.*` tables as the **MJ system user** with a short-TTL cache so non-admin users never need direct read permissions on `skip_client` tables.
+
+## Client Package Architecture (`@askskip/ng-client`)
+
+This Open App uses a **single Angular client package (`@askskip/ng-client`)** registered under `mj-app.json` (`packages.client`) with decoupled feature directories and subpath exports:
+
+- `src/shared/` — shared constants, role checks, and UI primitives
+- `src/admin/` (`@askskip/ng-client/admin`) — the **Skip Admin** application (`Data Access`, `Access`, `Queries`, `Settings`)
+- `src/chat/` (`@askskip/ng-client/chat`, reserved) — future enterprise Skip Chat app built on MJ Chat
+
+Keeping one package with clean subpath exports matches MJ Explorer's dynamic client package loader while allowing `admin` and `chat` to evolve independently (or split into separate packages later if needed).
