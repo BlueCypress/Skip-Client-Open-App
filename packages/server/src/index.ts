@@ -27,6 +27,7 @@ export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
+export * from './skip-local-settings.js';
 export * from './generated/generated.js';
 
 /**

@@ -20,7 +20,7 @@ import { LogError, Metadata, RunView, type UserInfo } from '@memberjunction/core
 import { SkipDataSharingLevel } from '@askskip/types';
 import { FindSkipServiceUser } from './skip-service-user.js';
 
-export type SkipClientSettingType = 'enum' | 'boolean';
+export type SkipClientSettingType = 'enum' | 'boolean' | 'number';
 
 export interface SkipClientSettingDefinition<T = unknown> {
     readonly Key: string;
@@ -28,11 +28,30 @@ export interface SkipClientSettingDefinition<T = unknown> {
     readonly Default: T;
     readonly Description: string;
     readonly AllowedValues?: readonly string[];
+    readonly Min?: number;
+    readonly Max?: number;
 }
+
+export const SKIP_LOCAL_MAX_ROWS_BOUNDS = {
+    Min: 1,
+    Max: 500,
+    Default: 100,
+} as const;
+
+export const SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS = {
+    Min: 50,
+    Max: 250,
+    Default: 250,
+} as const;
 
 export const SKIP_CLIENT_SETTING_KEYS = {
     DataSharingLevel: 'dataSharingLevel',
     IncludeAgentNotes: 'includeAgentNotes',
+    EnableSkipLocal: 'enableSkipLocal',
+    AllowRunAdHocQuery: 'allowRunAdHocQuery',
+    AllowExecuteCode: 'allowExecuteCode',
+    SkipLocalMaxRows: 'skipLocalMaxRows',
+    SkipLocalColumnMaxLength: 'skipLocalColumnMaxLength',
 } as const;
 
 export const SKIP_CLIENT_SETTING_DEFINITIONS: readonly SkipClientSettingDefinition[] = [
@@ -53,11 +72,50 @@ export const SKIP_CLIENT_SETTING_DEFINITIONS: readonly SkipClientSettingDefiniti
         Default: true,
         Description: 'Whether to include organization agent notes in Skip requests.',
     },
+    {
+        Key: SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal,
+        Type: 'boolean',
+        Default: false,
+        Description: 'Opt-in master toggle for Skip Local sub-agents (off by default on every install and upgrade).',
+    },
+    {
+        Key: SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery,
+        Type: 'boolean',
+        Default: false,
+        Description: 'Allows Skip Local sub-agents to run ad-hoc SQL queries (off by default; enabling Skip Local does not enable this).',
+    },
+    {
+        Key: SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode,
+        Type: 'boolean',
+        Default: false,
+        Description: 'Allows Skip Local sub-agents to execute code (off by default; enabling Skip Local does not enable this).',
+    },
+    {
+        Key: SKIP_CLIENT_SETTING_KEYS.SkipLocalMaxRows,
+        Type: 'number',
+        Default: SKIP_LOCAL_MAX_ROWS_BOUNDS.Default,
+        Min: SKIP_LOCAL_MAX_ROWS_BOUNDS.Min,
+        Max: SKIP_LOCAL_MAX_ROWS_BOUNDS.Max,
+        Description: 'Maximum number of rows returned to Skip Local sub-agents (enforced in code, 1-500).',
+    },
+    {
+        Key: SKIP_CLIENT_SETTING_KEYS.SkipLocalColumnMaxLength,
+        Type: 'number',
+        Default: SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS.Default,
+        Min: SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS.Min,
+        Max: SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS.Max,
+        Description: 'Maximum character length per column value returned to Skip Local sub-agents (enforced in code, 50-250).',
+    },
 ] as const;
 
 export interface ResolvedSkipClientSettings {
     readonly DataSharingLevel: SkipDataSharingLevel;
     readonly IncludeAgentNotes: boolean;
+    readonly EnableSkipLocal: boolean;
+    readonly AllowRunAdHocQuery: boolean;
+    readonly AllowExecuteCode: boolean;
+    readonly SkipLocalMaxRows: number;
+    readonly SkipLocalColumnMaxLength: number;
 }
 
 function defaultFor<T>(key: string): T {
@@ -71,12 +129,20 @@ function defaultFor<T>(key: string): T {
 export const DEFAULT_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
     DataSharingLevel: defaultFor<SkipDataSharingLevel>(SKIP_CLIENT_SETTING_KEYS.DataSharingLevel),
     IncludeAgentNotes: defaultFor<boolean>(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes),
+    EnableSkipLocal: defaultFor<boolean>(SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal),
+    AllowRunAdHocQuery: defaultFor<boolean>(SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery),
+    AllowExecuteCode: defaultFor<boolean>(SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode),
+    SkipLocalMaxRows: defaultFor<number>(SKIP_CLIENT_SETTING_KEYS.SkipLocalMaxRows),
+    SkipLocalColumnMaxLength: defaultFor<number>(SKIP_CLIENT_SETTING_KEYS.SkipLocalColumnMaxLength),
 };
 
 /** Fail-closed settings returned when the settings entity is installed but cannot be read. */
 export const FAIL_CLOSED_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
     ...DEFAULT_SKIP_CLIENT_SETTINGS,
     DataSharingLevel: SkipDataSharingLevel.Schema,
+    EnableSkipLocal: false,
+    AllowRunAdHocQuery: false,
+    AllowExecuteCode: false,
 };
 
 /** Entity name for `skip_client.Setting` in MJ metadata. */
@@ -131,10 +197,40 @@ export function ParseSkipClientSettings(rows: readonly { Key?: string | null; Va
         byKey.get(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes.toLowerCase()),
         DEFAULT_SKIP_CLIENT_SETTINGS.IncludeAgentNotes,
     );
+    const enableSkipLocal = parseBoolean(
+        byKey.get(SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal.toLowerCase()),
+        DEFAULT_SKIP_CLIENT_SETTINGS.EnableSkipLocal,
+    );
+    // Turning Skip Local off also forces privileged tools off (#67 L3).
+    const allowRunAdHocQuery = enableSkipLocal && parseBoolean(
+        byKey.get(SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery.toLowerCase()),
+        DEFAULT_SKIP_CLIENT_SETTINGS.AllowRunAdHocQuery,
+    );
+    const allowExecuteCode = enableSkipLocal && parseBoolean(
+        byKey.get(SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode.toLowerCase()),
+        DEFAULT_SKIP_CLIENT_SETTINGS.AllowExecuteCode,
+    );
+    const skipLocalMaxRows = parseBoundedInteger(
+        byKey.get(SKIP_CLIENT_SETTING_KEYS.SkipLocalMaxRows.toLowerCase()),
+        SKIP_LOCAL_MAX_ROWS_BOUNDS.Min,
+        SKIP_LOCAL_MAX_ROWS_BOUNDS.Max,
+        SKIP_LOCAL_MAX_ROWS_BOUNDS.Default,
+    );
+    const skipLocalColumnMaxLength = parseBoundedInteger(
+        byKey.get(SKIP_CLIENT_SETTING_KEYS.SkipLocalColumnMaxLength.toLowerCase()),
+        SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS.Min,
+        SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS.Max,
+        SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS.Default,
+    );
 
     return {
         DataSharingLevel: dataSharingLevel,
         IncludeAgentNotes: includeAgentNotes,
+        EnableSkipLocal: enableSkipLocal,
+        AllowRunAdHocQuery: allowRunAdHocQuery,
+        AllowExecuteCode: allowExecuteCode,
+        SkipLocalMaxRows: skipLocalMaxRows,
+        SkipLocalColumnMaxLength: skipLocalColumnMaxLength,
     };
 }
 
@@ -156,6 +252,13 @@ function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
     if (lower === 'true' || lower === '1' || lower === 'yes') return true;
     if (lower === 'false' || lower === '0' || lower === 'no') return false;
     return fallback;
+}
+
+function parseBoundedInteger(raw: string | undefined, min: number, max: number, fallback: number): number {
+    if (raw === undefined || !/^-?\d+$/.test(raw)) return fallback;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
 }
 
 export interface LoadSkipClientSettingsOptions {

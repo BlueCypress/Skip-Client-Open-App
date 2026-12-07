@@ -21,11 +21,16 @@ describe('skip-settings (#69)', () => {
         vi.restoreAllMocks();
     });
 
-    it('defines typed metadata for dataSharingLevel and includeAgentNotes and derives defaults from definitions', () => {
+    it('defines typed metadata for core and Skip Local settings and derives defaults from definitions', () => {
         const keys = SKIP_CLIENT_SETTING_DEFINITIONS.map(d => d.Key);
         expect(keys).toEqual([
             SKIP_CLIENT_SETTING_KEYS.DataSharingLevel,
             SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes,
+            SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal,
+            SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery,
+            SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode,
+            SKIP_CLIENT_SETTING_KEYS.SkipLocalMaxRows,
+            SKIP_CLIENT_SETTING_KEYS.SkipLocalColumnMaxLength,
         ]);
 
         const levelDef = SKIP_CLIENT_SETTING_DEFINITIONS.find(d => d.Key === SKIP_CLIENT_SETTING_KEYS.DataSharingLevel);
@@ -42,9 +47,19 @@ describe('skip-settings (#69)', () => {
         expect(ParseSkipClientSettings([
             { Key: 'dataSharingLevel', Value: 'schema' },
             { Key: 'includeAgentNotes', Value: '0' },
+            { Key: 'enableSkipLocal', Value: 'true' },
+            { Key: 'allowRunAdHocQuery', Value: '1' },
+            { Key: 'allowExecuteCode', Value: 'yes' },
+            { Key: 'skipLocalMaxRows', Value: '125' },
+            { Key: 'skipLocalColumnMaxLength', Value: '120' },
         ])).toEqual({
             DataSharingLevel: SkipDataSharingLevel.Schema,
             IncludeAgentNotes: false,
+            EnableSkipLocal: true,
+            AllowRunAdHocQuery: true,
+            AllowExecuteCode: true,
+            SkipLocalMaxRows: 125,
+            SkipLocalColumnMaxLength: 120,
         });
 
         expect(ParseSkipClientSettings([
@@ -53,15 +68,38 @@ describe('skip-settings (#69)', () => {
         ])).toEqual({
             DataSharingLevel: SkipDataSharingLevel.SchemaAndProfiles,
             IncludeAgentNotes: true,
+            EnableSkipLocal: false,
+            AllowRunAdHocQuery: false,
+            AllowExecuteCode: false,
+            SkipLocalMaxRows: 100,
+            SkipLocalColumnMaxLength: 250,
+        });
+
+        // Out-of-range numeric settings are clamped to hard bounds (L4)
+        expect(ParseSkipClientSettings([
+            { Key: 'skipLocalMaxRows', Value: '9999' },
+            { Key: 'skipLocalColumnMaxLength', Value: '10' },
+        ])).toEqual({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            SkipLocalMaxRows: 500,
+            SkipLocalColumnMaxLength: 50,
         });
 
         // Unknown dataSharingLevel must fail closed to 'schema' (never full sharing)
         expect(ParseSkipClientSettings([
             { Key: 'dataSharingLevel', Value: 'bogus' },
             { Key: 'includeAgentNotes', Value: 'maybe' },
+            { Key: 'enableSkipLocal', Value: 'sometimes' },
+            { Key: 'allowRunAdHocQuery', Value: 'true' },
+            { Key: 'allowExecuteCode', Value: 'true' },
+            { Key: 'skipLocalMaxRows', Value: 'abc' },
+            { Key: 'skipLocalColumnMaxLength', Value: '12.5' },
         ])).toEqual({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
             DataSharingLevel: SkipDataSharingLevel.Schema,
-            IncludeAgentNotes: DEFAULT_SKIP_CLIENT_SETTINGS.IncludeAgentNotes,
+            EnableSkipLocal: false,
+            AllowRunAdHocQuery: false,
+            AllowExecuteCode: false,
         });
 
         logSpy.mockRestore();
