@@ -10,3 +10,20 @@ export {
     LoadSkipAdminComponents,
     type UserWithRoles,
 } from './skip-admin.helpers.js';
+export {
+    AI_AGENT_PERMISSIONS_ENTITY_NAME,
+    BuildRoleAccessMatrix,
+    CheckAgentPermissionCapabilities,
+    ComputeRoleAccessDiff,
+    FilterSkipManagedAgents,
+    OWNER_NON_EXEMPT_WARNING,
+    SKIP_MANAGED_AGENT_NAMES,
+    type AccessPageEditCapability,
+    type AgentRoleAccessRow,
+    type AIAgentPermissionRecord,
+    type EntityPermissionCheck,
+    type MJRoleSummary,
+    type RoleAccessDiff,
+    type RoleGrantState,
+    type SkipManagedAgent,
+} from './access/skip-access.service.js';
