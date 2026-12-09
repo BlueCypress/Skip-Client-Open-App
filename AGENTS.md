@@ -91,6 +91,14 @@ These apply to every coding agent working in this repo.
 - **Batch reads** with `RunViews([...])`, never call `RunView` inside a loop, and always check `result.Success`.
 - **Catch errors as `unknown`** and keep the real message; never fall back to `'Unknown error'`.
 
+## Skills (Antigravity + Claude Code)
+
+Skills live in `.agents/skills/<name>/SKILL.md`; each `.claude/skills/<name>` is a symlink to that folder, so both
+tools read the same copy. Edit the files in `.agents/`. A new skill needs `name` and a quoted `description` in its
+frontmatter, then `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A skill that acts only on request gets
+`disable-model-invocation: true` (Claude Code) **and** a description starting "Only when the user explicitly asks
+to …" (Antigravity has no equivalent setting).
+
 ## Configuration
 
 See [CONFIGURATION.md](CONFIGURATION.md) for:

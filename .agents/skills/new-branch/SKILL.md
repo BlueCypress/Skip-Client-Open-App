@@ -1,5 +1,7 @@
 ---
-description: Create and correctly track a new feature branch — defaults to branching from latest `origin/next`, use `--here` to branch from current HEAD instead.
+name: new-branch
+description: Only when the user explicitly asks to create a new branch. Creates and correctly tracks a new feature branch — defaults to branching from latest `origin/next`, use `--here` to branch from current HEAD instead.
+disable-model-invocation: true
 arguments:
   - name: branch-name
     description: "Name of the new branch (e.g. an-dev-18)"
@@ -8,6 +10,10 @@ arguments:
     description: "Optional `--here` flag to branch from current HEAD instead of `next`"
     required: false
 ---
+
+# Create New Branch
+
+The arguments: $ARGUMENTS (if this still reads as a `$` placeholder, your tool doesn't substitute arguments; take them from the user's message).
 
 Create a new local branch from the latest `origin/next` (default) or from current HEAD (with `--here`), push to remote with upstream tracking, and verify the branch tracks the SAME-NAMED remote branch — never `next` or any other permanent branch.
 
