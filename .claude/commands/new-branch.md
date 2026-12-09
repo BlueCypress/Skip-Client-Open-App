@@ -13,7 +13,7 @@ Create a new local branch from the latest `origin/next` (default) or from curren
 
 ## Why this command exists
 
-Per CLAUDE.md: feature branches MUST track same-named remote branches. A branch cut from `next` without an explicit `-u origin <name>` silently tracks `origin/next`, and the next `git push` lands directly on `next`, bypassing PR review. This command enforces the correct plumbing in one step so there's no way to get it wrong.
+Per AGENTS.md: feature branches MUST track same-named remote branches. A branch cut from `next` without an explicit `-u origin <name>` silently tracks `origin/next`, and the next `git push` lands directly on `next`, bypassing PR review. This command enforces the correct plumbing in one step so there's no way to get it wrong.
 
 ## Arguments
 
