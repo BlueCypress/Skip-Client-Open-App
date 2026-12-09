@@ -1,5 +1,7 @@
 ---
-description: Create and correctly track a new feature branch — defaults to branching from latest `origin/next`, use `--here` to branch from current HEAD instead.
+name: new-branch
+description: Only when the user explicitly asks to create a new branch. Creates and correctly tracks a new feature branch — defaults to branching from latest `origin/next`, use `--here` to branch from current HEAD instead.
+disable-model-invocation: true
 arguments:
   - name: branch-name
     description: "Name of the new branch (e.g. an-dev-18)"
@@ -9,11 +11,15 @@ arguments:
     required: false
 ---
 
+# Create New Branch
+
+The arguments: $ARGUMENTS (if this still reads as a `$` placeholder, your tool doesn't substitute arguments; take them from the user's message).
+
 Create a new local branch from the latest `origin/next` (default) or from current HEAD (with `--here`), push to remote with upstream tracking, and verify the branch tracks the SAME-NAMED remote branch — never `next` or any other permanent branch.
 
 ## Why this command exists
 
-Per CLAUDE.md: feature branches MUST track same-named remote branches. A branch cut from `next` without an explicit `-u origin <name>` silently tracks `origin/next`, and the next `git push` lands directly on `next`, bypassing PR review. This command enforces the correct plumbing in one step so there's no way to get it wrong.
+Per AGENTS.md: feature branches MUST track same-named remote branches. A branch cut from `next` without an explicit `-u origin <name>` silently tracks `origin/next`, and the next `git push` lands directly on `next`, bypassing PR review. This command enforces the correct plumbing in one step so there's no way to get it wrong.
 
 ## Arguments
 
