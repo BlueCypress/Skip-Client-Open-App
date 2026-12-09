@@ -10,7 +10,8 @@
   "workspaces": [
     "packages/types",
     "packages/core",
-    "packages/server"
+    "packages/server",
+    "packages/testing"
   ],
   "scripts": {
     "change": "changeset",

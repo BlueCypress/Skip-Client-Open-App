@@ -1,0 +1,62 @@
+{
+  "name": "@askskip/testing",
+  "type": "module",
+  "version": "0.3.11",
+  "description": "Skip eval gate testing package — custom MJ TestingFramework oracles, Skip rubric content shaper, Answer Quality rubric metadata, and askskip-eval-gate CLI. Dev dependency of demo repos; never loaded by MJAPI.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./oracles": {
+      "types": "./dist/oracles.d.ts",
+      "default": "./dist/oracles.js"
+    }
+  },
+  "bin": {
+    "askskip-testing": "./dist/cli/askskip-testing.js",
+    "askskip-eval-gate": "./dist/cli/askskip-eval-gate.js"
+  },
+  "files": [
+    "/dist",
+    "/metadata"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "author": "BlueCypress",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BlueCypress/Skip-Client-Open-App"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@memberjunction/core": "^6.1.5",
+    "@memberjunction/rubrics": "^6.1.5",
+    "@memberjunction/testing-engine": "^6.1.5"
+  },
+  "peerDependenciesMeta": {
+    "@memberjunction/core": {
+      "optional": true
+    },
+    "@memberjunction/rubrics": {
+      "optional": true
+    },
+    "@memberjunction/testing-engine": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}
