@@ -96,8 +96,8 @@ These apply to every coding agent working in this repo.
 Skills live in `.agents/skills/<name>/SKILL.md`; each `.claude/skills/<name>` is a symlink to that folder, so both
 tools read the same copy. Edit the files in `.agents/`. A new skill needs `name` and a quoted `description` in its
 frontmatter, then `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A skill that acts only on request gets
-`disable-model-invocation: true` (Claude Code) **and** a description starting "Only when the user explicitly asks
-to …" (Antigravity has no equivalent setting).
+`disable-model-invocation: true` (both tools honor it: the skill stays callable as `/name` but is never picked
+automatically) and a description starting "Only when the user explicitly asks to …" as a second guard.
 
 ## Configuration
 
