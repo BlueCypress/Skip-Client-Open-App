@@ -12,6 +12,7 @@ on:
       - 'migrations-pg/**'
       - 'mj-app.json'
       - 'mj.config.cjs'
+      - 'scripts/**'
 
 jobs:
   build:
@@ -36,23 +37,7 @@ jobs:
         run: npm run build
 
       - name: Validate mj-app.json manifest
-        run: |
-          node -e "
-            const fs = require('node:fs');
-            const m = JSON.parse(fs.readFileSync('mj-app.json', 'utf8'));
-            const allowed = new Set(['bootstrap', 'actions', 'engine', 'provider', 'module', 'components', 'library']);
-            for (const section of ['shared', 'server', 'client']) {
-              for (const pkg of m.packages?.[section] ?? []) {
-                if (!allowed.has(pkg.role)) {
-                  throw new Error('Invalid mj-app.json package role for ' + pkg.name + ': ' + pkg.role);
-                }
-                if (pkg.role === 'bootstrap' && !pkg.startupExport) {
-                  throw new Error('Bootstrap package ' + pkg.name + ' is missing startupExport');
-                }
-              }
-            }
-            console.log('mj-app.json manifest validated OK');
-          "
+        run: npm run validate:manifest
 
       - name: Run unit tests
         run: npm test
