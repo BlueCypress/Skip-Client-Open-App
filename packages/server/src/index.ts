@@ -25,7 +25,9 @@ export * from './skip-sdk.js';
 export * from './skip-agent.js';
 export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
+export * from './skip-settings.js';
 export * from './skip-service-user.js';
+export * from './generated/generated.js';
 
 /**
  * Open App server bootstrap entry point — referenced by the manifest as
