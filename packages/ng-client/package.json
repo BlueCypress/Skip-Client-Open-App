@@ -1,0 +1,40 @@
+{
+  "name": "@askskip/ng-client",
+  "version": "0.3.11",
+  "description": "Skip Client Open App Angular UI package \u2014 hosts the Skip Admin application (admin/) and shared UI primitives (shared/), structured so the enterprise Skip Chat app (chat/) can live alongside.",
+  "type": "module",
+  "main": "./dist/public-api.js",
+  "types": "./dist/public-api.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/public-api.d.ts",
+      "default": "./dist/public-api.js"
+    },
+    "./admin": {
+      "types": "./dist/admin/index.d.ts",
+      "default": "./dist/admin/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18"
+  },
+  "author": "BlueCypress",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BlueCypress/Skip-Client-Open-App"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

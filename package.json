@@ -9,14 +9,17 @@
   },
   "workspaces": [
     "packages/types",
+    "packages/core-entities",
     "packages/core",
-    "packages/server"
+    "packages/server",
+    "packages/ng-client"
   ],
   "scripts": {
     "change": "changeset",
     "version": "changeset version",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "validate:manifest": "node scripts/validate-manifest.mjs",
     "watch:types": "npm run watch -w @askskip/types",
     "watch:core": "npm run watch -w @askskip/core",
     "watch:server": "npm run watch -w @askskip/server",
