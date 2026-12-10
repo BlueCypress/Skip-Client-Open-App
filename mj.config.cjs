@@ -22,33 +22,49 @@ module.exports = {
     codeGenPassword: process.env.CODEGEN_DB_PASSWORD || '',
     mjCoreSchema: process.env.MJ_CORE_SCHEMA || '__mj',
 
+    // Import generated TypeScript entity subclasses in GraphQL resolvers from @askskip/core-entities
+    entityPackageName: '@askskip/core-entities',
+
     includeSchemas: ['skip_client'],
 
-    schemaPrefixRules: [
-        {
-            schema: 'skip_client',
-            prefix: 'Skip Client: ',
+    newEntityDefaults: {
+        NameRulesBySchema: [
+            {
+                SchemaName: 'skip_client',
+                EntityNamePrefix: 'Skip Client: ',
+                EntityNameSuffix: '',
+            },
+        ],
+        // Every skip_client entity is administered only by Skip Administrator (CRUD)
+        // and read by the Skip Service account (Read). No grants for UI, Developer, or Integration.
+        PermissionDefaults: {
+            AutoAddPermissionsForNewEntities: true,
+            Permissions: [
+                {
+                    RoleName: 'Skip Administrator',
+                    CanRead: true,
+                    CanCreate: true,
+                    CanUpdate: true,
+                    CanDelete: true,
+                },
+                {
+                    RoleName: 'Skip Service',
+                    CanRead: true,
+                    CanCreate: false,
+                    CanUpdate: false,
+                    CanDelete: false,
+                },
+            ],
         },
-    ],
+    },
 
-    // Every skip_client entity is administered only by Skip Administrator (CRUD)
-    // and read by the Skip Service account (Read). No grants for UI, Developer, or Integration.
-    PermissionDefaults: {
-        Roles: [
-            {
-                RoleName: 'Skip Administrator',
-                CanCreate: true,
-                CanRead: true,
-                CanUpdate: true,
-                CanDelete: true,
-            },
-            {
-                RoleName: 'Skip Service',
-                CanCreate: false,
-                CanRead: true,
-                CanUpdate: false,
-                CanDelete: false,
-            },
+    SQLOutput: {
+        enabled: true,
+        folderPath: './migrations/codegen',
+        convertCoreSchemaToFlywayMigrationFile: true,
+        schemaPlaceholders: [
+            { schema: '__mj', placeholder: '${mjSchema}' },
+            { schema: 'skip_client', placeholder: '${flyway:defaultSchema}' },
         ],
     },
 
@@ -66,8 +82,6 @@ module.exports = {
         {
             type: 'SQL',
             directory: './migrations/codegen',
-            schemaPlaceholder: '${flyway:defaultSchema}',
-            mjSchemaPlaceholder: '${mjSchema}',
         },
     ],
 
