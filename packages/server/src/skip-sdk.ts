@@ -41,7 +41,11 @@ import { buildSkipCallbackURL, getSkipConfig, getDbType, resolveSkipApiKey, DEFA
 import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
-import { ResolveExposedQueries } from './query-catalog.js';
+import {
+    InvalidateExposedQueryCategoriesCache,
+    ResolveExposedQueries,
+    SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
+} from './query-catalog.js';
 import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import {
     getSkipCallbackKey,
@@ -674,7 +678,7 @@ export class SkipSDK {
         additionalTokenInfo: any = {}
     ): Promise<Partial<SkipAPIRequest>> {
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
-        const queries = includeQueries ? await this.buildQueries(contextUser) : [];
+        const queries = includeQueries ? await this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
@@ -812,7 +816,15 @@ export class SkipSDK {
             return;
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
-        if (!entityName || !SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
+        if (!entityName) {
+            return;
+        }
+        if (entityName === SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME.toLowerCase()) {
+            InvalidateExposedQueryCategoriesCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated exposed query categories cache`);
+            return;
+        }
+        if (!SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
             return;
         }
         // Always the latest write: if MJ already refreshed after an earlier write, the next
@@ -850,16 +862,10 @@ export class SkipSDK {
      * (`exposedQueryCategories`, by default ground truth and the MJ feature categories). Skip fetches any other query
      * it needs with the GetSkipCatalogItems callback.
      */
-    private async buildQueries(contextUser: UserInfo): Promise<SkipQueryInfo[]> {
-        let systemUser: UserInfo | undefined = contextUser;
-        try {
-            systemUser = UserCache.Instance.GetSystemUser() ?? contextUser;
-        } catch {
-            // Unit tests without UserCache fall back to contextUser
-        }
+    private async buildQueries(): Promise<SkipQueryInfo[]> {
+        SkipSDK.ensureMetadataEventSubscription();
         return ResolveExposedQueries(
             QueryEngine.Instance,
-            systemUser,
             getSkipConfig().exposedQueryCategories,
             SKIP_EXPOSED_QUERY_CATEGORIES,
         );

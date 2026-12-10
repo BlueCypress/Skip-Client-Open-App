@@ -15,15 +15,18 @@
  *   - hooks.preRemoveModule   -> "@askskip/core/teardown"
  */
 import { LogStatus } from '@memberjunction/core';
+import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
 import { SkipMiddleware } from './skip-middleware.js';
 
 export * from '@askskip/core';
+export * from '@askskip/core-entities';
 export * from './skip-sdk.js';
 export * from './skip-agent.js';
 export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
 export * from './query-catalog.js';
+export * from './skip-service-user.js';
 
 /**
  * Open App server bootstrap entry point — referenced by the manifest as

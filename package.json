@@ -9,8 +9,10 @@
   },
   "workspaces": [
     "packages/types",
+    "packages/core-entities",
     "packages/core",
-    "packages/server"
+    "packages/server",
+    "packages/ng-client"
   ],
   "scripts": {
     "change": "changeset",

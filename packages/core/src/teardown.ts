@@ -26,6 +26,9 @@ interface SkipHookPayload {
 // Stable identifiers seeded by V202606171200__skip_client_security_seed.sql.
 const SKIP_SERVICE_USER_ID = '0199FC9E-1468-57FC-8A4E-EF1131DA76EB';
 const SKIP_SERVICE_ROLE_ID = '9933BBB6-4139-4256-8087-64F4B9E4351F';
+// Stable identifiers seeded by V202612061200__skip_admin_app_and_role.sql.
+const SKIP_ADMIN_ROLE_ID = 'A7C2F1E8-4B6D-4E9A-8C31-9F5B2D4E7A10';
+const SKIP_ADMIN_APP_ID = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20';
 const USER_ROLE_IDS = ['65BC9077-D7B9-49BE-B610-90CA037217DC', '60022E69-E534-4AE6-B399-814B36F721A3'];
 const ENTITY_PERMISSION_IDS = [
     'B7C1A009-197B-4987-9C45-11AE070AE02F',
@@ -94,15 +97,28 @@ export default async function teardown(payload: SkipHookPayload): Promise<void> 
         //     (CredentialTypeID, Name) constraint.
         await deleteSkipApiKeyCredential(rv, contextUser, log);
 
-        // 3. Entity Permissions (the 8 seeded rows)
+        // 3. Entity Permissions: delete both the 8 seeded rows AND all RoleID-based grants for
+        //    Skip Service and Skip Administrator (spDeleteRole does not cascade EntityPermission).
         await deleteByIDs(rv, contextUser, 'MJ: Entity Permissions', ENTITY_PERMISSION_IDS, log);
-        // 3. User Roles (the 2 seeded links)
+        await deleteByFilter(
+            rv,
+            contextUser,
+            'MJ: Entity Permissions',
+            `RoleID IN ('${SKIP_SERVICE_ROLE_ID}','${SKIP_ADMIN_ROLE_ID}')`,
+            log,
+        );
+        // 4. Skip Admin application memberships and the Skip Admin application itself
+        await deleteByFilter(rv, contextUser, 'MJ: User Applications', `ApplicationID='${SKIP_ADMIN_APP_ID}'`, log);
+        await deleteByFilter(rv, contextUser, 'MJ: Application Roles', `ApplicationID='${SKIP_ADMIN_APP_ID}'`, log);
+        await deleteByIDs(rv, contextUser, 'MJ: Applications', [SKIP_ADMIN_APP_ID], log);
+        // 5. User Roles (the 2 seeded Skip Service links + any Skip Administrator assignments)
         await deleteByIDs(rv, contextUser, 'MJ: User Roles', USER_ROLE_IDS, log);
-        // 4. Skip Service Account user
+        await deleteByFilter(rv, contextUser, 'MJ: User Roles', `RoleID='${SKIP_ADMIN_ROLE_ID}'`, log);
+        // 6. Skip Service Account user
         await deleteByIDs(rv, contextUser, 'MJ: Users', [SKIP_SERVICE_USER_ID], log);
-        // 5. Skip Service role
-        await deleteByIDs(rv, contextUser, 'MJ: Roles', [SKIP_SERVICE_ROLE_ID], log);
-        // 6. The MJAPI application ceiling grant, then the app-owned `query:profile`
+        // 7. Skip Service and Skip Administrator roles
+        await deleteByIDs(rv, contextUser, 'MJ: Roles', [SKIP_SERVICE_ROLE_ID, SKIP_ADMIN_ROLE_ID], log);
+        // 8. The MJAPI application ceiling grant, then the app-owned `query:profile`
         //    scope itself. Order matters — the grant has an FK to the scope. The
         //    per-key grants went with the API Key Scopes deleted in step 1.
         await deleteByIDs(rv, contextUser, 'MJ: API Application Scopes', [QUERY_PROFILE_APP_SCOPE_ID], log);
@@ -143,6 +159,22 @@ async function deleteByIDs(
     const inList = ids.map((id) => `'${id}'`).join(',');
     const res = await rv.RunView<BaseEntity>(
         { EntityName: entityName, ExtraFilter: `ID IN (${inList})`, ResultType: 'entity_object' },
+        contextUser,
+    );
+    for (const rec of res.Results ?? []) {
+        await deleteEntity(rec, log);
+    }
+}
+
+async function deleteByFilter(
+    rv: RunView,
+    contextUser: UserInfo,
+    entityName: string,
+    extraFilter: string,
+    log: (m: string) => void,
+): Promise<void> {
+    const res = await rv.RunView<BaseEntity>(
+        { EntityName: entityName, ExtraFilter: extraFilter, ResultType: 'entity_object' },
         contextUser,
     );
     for (const rec of res.Results ?? []) {
