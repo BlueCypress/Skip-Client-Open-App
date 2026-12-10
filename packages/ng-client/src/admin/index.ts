@@ -12,13 +12,18 @@ export {
 } from './skip-admin.helpers.js';
 export {
     AI_AGENT_PERMISSIONS_ENTITY_NAME,
+    AI_AGENTS_ENTITY_NAME,
+    ROLES_ENTITY_NAME,
+    SKIP_AGENT_ID,
+    SKIP_MANAGED_DRIVER_CLASSES,
+    OPEN_TO_RESTRICTED_WARNING,
+    RESTRICTED_TO_OPEN_WARNING,
     BuildRoleAccessMatrix,
     CheckAgentPermissionCapabilities,
     ComputeRoleAccessDiff,
     FilterSkipManagedAgents,
-    OWNER_NON_EXEMPT_WARNING,
-    SKIP_MANAGED_AGENT_NAMES,
-    type AccessPageEditCapability,
+    RowGrantsEffectiveRun,
+    type AccessPageCapabilities,
     type AgentRoleAccessRow,
     type AIAgentPermissionRecord,
     type EntityPermissionCheck,
@@ -26,4 +31,4 @@ export {
     type RoleAccessDiff,
     type RoleGrantState,
     type SkipManagedAgent,
-} from './access/skip-access.service.js';
+} from './access/skip-access.logic.js';

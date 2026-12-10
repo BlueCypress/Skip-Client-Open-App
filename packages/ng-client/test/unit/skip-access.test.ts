@@ -3,73 +3,121 @@ import {
     BuildRoleAccessMatrix,
     CheckAgentPermissionCapabilities,
     ComputeRoleAccessDiff,
-    OWNER_NON_EXEMPT_WARNING,
+    FilterSkipManagedAgents,
+    OPEN_TO_RESTRICTED_WARNING,
+    RESTRICTED_TO_OPEN_WARNING,
+    SKIP_AGENT_ID,
     type AIAgentPermissionRecord,
     type MJRoleSummary,
     type SkipManagedAgent,
 } from '../../src/public-api.js';
 
 const AGENTS: SkipManagedAgent[] = [
-    { ID: 'a-other', Name: 'Some Unrelated Agent' },
-    { ID: 'a-analyst', Name: 'Skip: Analyst', Description: 'Local SQL analyst' },
-    { ID: 'a-skip', Name: 'Skip', Description: 'Skip AI assistant' },
+    { ID: 'a-impostor', Name: 'Skip', DriverClass: 'SomeOtherAgent' },
+    { ID: 'a-other', Name: 'Some Unrelated Agent', DriverClass: 'OtherAgent' },
+    { ID: 'a-analyst', Name: 'Skip: Analyst', Description: 'Local SQL analyst', ParentID: SKIP_AGENT_ID },
+    { ID: SKIP_AGENT_ID, Name: 'Skip', Description: 'Skip AI assistant', DriverClass: 'SkipProxyAgent', OwnerUserID: 'u-system' },
 ];
 
 const ROLES: MJRoleSummary[] = [
     { ID: 'r-ui', Name: 'UI' },
+    { ID: 'r-dev', Name: 'Developer' },
     { ID: 'r-exec', Name: 'Executives' },
-    { ID: 'r-admin', Name: 'Administrator' },
 ];
 
-describe('Skip Admin Access page — role-based AI Agent Permissions (#66)', () => {
-    it('flags open-to-all state and Owner-non-exempt warning when no rows exist', () => {
+describe('Skip Admin Access page — AI Agent Permissions hierarchy & full-row state (#66)', () => {
+    it('matches Skip by SKIP_AGENT_ID / DriverClass (never arbitrary name) and includes sub-agents by ParentID', () => {
+        const managed = FilterSkipManagedAgents(AGENTS);
+        expect(managed.map((a) => a.ID)).toEqual([SKIP_AGENT_ID, 'a-analyst']);
+    });
+
+    it('flags open-to-restricted transition with accurate OwnerUserID warning when 0 rows exist', () => {
         const matrix = BuildRoleAccessMatrix(AGENTS, ROLES, []);
-        expect(matrix.map((m) => m.AgentName)).toEqual(['Skip', 'Skip: Analyst']);
         expect(matrix[0].HasAnyRestrictions).toBe(false);
-        expect(matrix[0].RequiresFirstRowWarning).toBe(true);
-        expect(OWNER_NON_EXEMPT_WARNING).toContain('Owner-type users are NOT exempt');
+        expect(matrix[0].OwnerUserID).toBe('u-system');
+        expect(OPEN_TO_RESTRICTED_WARNING).toContain('OwnerUserID');
+        expect(OPEN_TO_RESTRICTED_WARNING).toContain('Edit/Delete');
 
         const diff = ComputeRoleAccessDiff(matrix[0], ['r-exec']);
         expect(diff.TransitionsFromOpenToRestricted).toBe(true);
-        expect(diff.ToCreate).toEqual([{ AgentID: 'a-skip', RoleID: 'r-exec', CanRun: true }]);
-        expect(diff.ToUpdate).toEqual([]);
-        expect(diff.ToDelete).toEqual([]);
+        expect(diff.TransitionsFromRestrictedToOpen).toBe(false);
+        expect(diff.ToCreate).toEqual([{ AgentID: SKIP_AGENT_ID, RoleID: 'r-exec', CanRun: true }]);
     });
 
-    it('ignores user-specific rows, updates CanRun=false rows, and deletes revoked roles to restore open access', () => {
+    it('follows MJ hierarchy: CanEdit/CanDelete implies Run, and revoking keeps the row + warns', () => {
         const perms: AIAgentPermissionRecord[] = [
-            // User-specific row must be ignored by role-only matrix
-            { ID: 'p-user', AgentID: 'a-skip', UserID: 'u-1', RoleID: null, CanRun: true },
-            { ID: 'p-exec', AgentID: 'a-skip', RoleID: 'r-exec', CanRun: true },
-            { ID: 'p-ui', AgentID: 'a-skip', RoleID: 'r-ui', CanRun: false },
+            { ID: 'p-dev', AgentID: SKIP_AGENT_ID, RoleID: 'r-dev', CanRun: false, CanEdit: true, CanDelete: false },
+            { ID: 'p-exec', AgentID: SKIP_AGENT_ID, RoleID: 'r-exec', CanRun: true },
         ];
-
         const matrix = BuildRoleAccessMatrix(AGENTS, ROLES, perms);
         const skipRow = matrix[0];
-        expect(skipRow.HasAnyRestrictions).toBe(true);
-        expect(skipRow.RequiresFirstRowWarning).toBe(false);
 
-        // Enable UI (updates existing CanRun=false row) and revoke Executives (deletes row)
-        const diff = ComputeRoleAccessDiff(skipRow, ['r-ui']);
-        expect(diff.TransitionsFromOpenToRestricted).toBe(false);
-        expect(diff.ToCreate).toEqual([]);
-        expect(diff.ToUpdate).toEqual([{ PermissionID: 'p-ui', CanRun: true }]);
-        expect(diff.ToDelete).toEqual(['p-exec']);
+        const devGrant = skipRow.RoleGrants.find((g) => g.RoleID === 'r-dev')!;
+        expect(devGrant.EffectiveCanRun).toBe(true);
+        expect(devGrant.ImpliedByEditOrDelete).toBe(true);
 
-        // Revoking all roles deletes every role row -> restores open-to-all mode
-        const revokeAll = ComputeRoleAccessDiff(skipRow, []);
-        expect(revokeAll.ToDelete.sort()).toEqual(['p-exec', 'p-ui']);
+        // Saving with only Executives allowed must NOT delete Developer's CanEdit row, and must warn
+        const diff = ComputeRoleAccessDiff(skipRow, ['r-exec']);
+        expect(diff.ToDelete).toEqual([]);
+        expect(diff.ToUpdate).toEqual([]);
+        expect(diff.RevokeWarnings).toHaveLength(1);
+        expect(diff.RevokeWarnings[0]).toContain('Developer');
+        expect(diff.TransitionsFromRestrictedToOpen).toBe(false);
     });
 
-    it('disables editing with a clear missing-permission message when user lacks AI Agent Permissions rights', () => {
-        const full = CheckAgentPermissionCapabilities({ CanCreate: true, CanRead: true, CanUpdate: true, CanDelete: true });
-        expect(full.CanEdit).toBe(true);
-        expect(full.DisabledReason).toBeNull();
+    it('counts user-specific rows in HasAnyRestrictions and never silently opens agent when user rows remain', () => {
+        const perms: AIAgentPermissionRecord[] = [
+            { ID: 'p-user', AgentID: SKIP_AGENT_ID, UserID: 'u-1', RoleID: null, CanRun: true },
+        ];
+        const matrix = BuildRoleAccessMatrix(AGENTS, ROLES, perms);
+        const skipRow = matrix[0];
 
-        const readOnly = CheckAgentPermissionCapabilities({ CanCreate: false, CanRead: true, CanUpdate: false, CanDelete: false });
+        expect(skipRow.HasAnyRestrictions).toBe(true);
+        expect(skipRow.UserSpecificGrants).toHaveLength(1);
+        expect(skipRow.UserSpecificGrantsSummary).toBe('1 user-specific grant, managed in MJ');
+
+        // Revoking all roles leaves the user row in place -> still restricted, NOT open
+        const diff = ComputeRoleAccessDiff(skipRow, []);
+        expect(diff.TransitionsFromRestrictedToOpen).toBe(false);
+    });
+
+    it('handles duplicate rows per role, unlisted roles, and flags restricted-to-open confirmation', () => {
+        const perms: AIAgentPermissionRecord[] = [
+            { ID: 'p-exec-1', AgentID: SKIP_AGENT_ID, RoleID: 'r-exec', CanRun: true },
+            { ID: 'p-exec-2', AgentID: SKIP_AGENT_ID, RoleID: 'r-exec', CanRun: true },
+            { ID: 'p-unlisted', AgentID: SKIP_AGENT_ID, RoleID: 'r-mystery', CanRun: true },
+        ];
+        const matrix = BuildRoleAccessMatrix(AGENTS, ROLES, perms);
+        const skipRow = matrix[0];
+
+        expect(skipRow.RoleGrants.some((g) => g.RoleID === 'r-mystery')).toBe(true);
+
+        // Unchecking all roles deletes both duplicate rows AND the unlisted role row -> flags restricted-to-open
+        const diff = ComputeRoleAccessDiff(skipRow, []);
+        expect(diff.ToDelete.sort()).toEqual(['p-exec-1', 'p-exec-2', 'p-unlisted']);
+        expect(diff.TransitionsFromRestrictedToOpen).toBe(true);
+        expect(RESTRICTED_TO_OPEN_WARNING).toContain('open-to-everyone');
+    });
+
+    it('separates load-blocking Read checks (across all 3 entities) from edit-blocking permissions', () => {
+        const noRead = CheckAgentPermissionCapabilities(
+            { CanCreate: false, CanRead: false, CanUpdate: false, CanDelete: false },
+            { CanRead: true },
+            { CanRead: false },
+        );
+        expect(noRead.CanLoad).toBe(false);
+        expect(noRead.CanEdit).toBe(false);
+        expect(noRead.MissingReadEntities).toEqual(['MJ: AI Agent Permissions', 'MJ: Roles']);
+        expect(noRead.DisabledReason).toContain('Cannot load');
+
+        const readOnly = CheckAgentPermissionCapabilities(
+            { CanCreate: false, CanRead: true, CanUpdate: false, CanDelete: false },
+            { CanRead: true },
+            { CanRead: true },
+        );
+        expect(readOnly.CanLoad).toBe(true);
         expect(readOnly.CanEdit).toBe(false);
-        expect(readOnly.MissingPermissions).toEqual(['Create', 'Update', 'Delete']);
-        expect(readOnly.DisabledReason).toContain('Create, Update, Delete');
-        expect(readOnly.DisabledReason).toContain('MJ: AI Agent Permissions');
+        expect(readOnly.MissingEditPermissions).toEqual(['Create', 'Update', 'Delete']);
+        expect(readOnly.DisabledReason).toContain('Editing is disabled');
     });
 });
