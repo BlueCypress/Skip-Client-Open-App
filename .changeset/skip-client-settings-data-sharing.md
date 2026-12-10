@@ -3,4 +3,4 @@
 "@askskip/server": minor
 ---
 
-Add `SkipDataSharingLevel` / `SkipAPIRequest.dataSharingLevel`, seed the `Skip Administrator` role and `skip_client.Setting` table, and load typed org-wide Skip Client settings as the system user on each Skip request (#69).
+Add `SkipDataSharingLevel` / `SkipAPIRequest.dataSharingLevel` and the `skip_client.Setting` table. Org-wide Skip Client settings are read as the Skip service account on each Skip request, and the client's profile resolvers honor the data-sharing level (#69).

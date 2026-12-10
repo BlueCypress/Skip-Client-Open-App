@@ -37,7 +37,8 @@ import {
     type ProfileEntityFieldsInput as ProfileEntityFieldsInputContract,
     type ProfileEntityFieldsResult as ProfileEntityFieldsResultContract,
 } from '@askskip/types';
-import { LoadSkipClientSettings, ResolveSkipSystemUser } from '../skip-settings.js';
+import { LoadSkipClientSettings } from '../skip-settings.js';
+import { FindSkipServiceUser } from '../skip-service-user.js';
 import { EntityProfileService } from './entity-profile/entityProfileService.js';
 
 const DEFAULT_WAIT_MS = 2_000;
@@ -83,7 +84,7 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
         }
         try {
             const user = context.userPayload.userRecord;
-            const clientSettings = await LoadSkipClientSettings(ResolveSkipSystemUser(user));
+            const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
             if (clientSettings.DataSharingLevel === SkipDataSharingLevel.Schema) {
                 return unavailable(
                     'not-authorized',

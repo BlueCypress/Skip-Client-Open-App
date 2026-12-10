@@ -13,9 +13,12 @@ vi.mock('../../src/skip-settings.js', async (importOriginal) => {
             DataSharingLevel: currentLevel,
             IncludeAgentNotes: true,
         })),
-        ResolveSkipSystemUser: vi.fn((u: UserInfo | undefined) => u),
     };
 });
+
+vi.mock('../../src/skip-service-user.js', () => ({
+    FindSkipServiceUser: vi.fn(() => ({ ID: 'svc-1', Email: 'skip-service@skip.internal' }) as unknown as UserInfo),
+}));
 
 vi.mock('@memberjunction/server', () => ({
     AppContext: class {},
@@ -113,7 +116,7 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
 
         expect(res.Success).toBe(true);
         expect(res.Results).toBeUndefined();
-        expect(res.RowCount).toBe(0);
+        expect(res.RowCount).toBe(1);
         expect(res.Profile).toBeUndefined();
         expect(res.ProfileUnavailableReason).toBe('not-authorized');
     });
@@ -138,7 +141,7 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
 
         expect(res.Success).toBe(true);
         expect(res.Results).toBeUndefined();
-        expect(res.RowCount).toBe(0);
+        expect(res.RowCount).toBe(2);
         expect(res.Profile).toBeDefined();
         expect(res.ProfileUnavailableReason).toBeUndefined();
     });

@@ -45,10 +45,9 @@ import { BuildExposedQueries } from './query-catalog.js';
 import {
     InvalidateSkipClientSettingsCache,
     LoadSkipClientSettings,
-    ResolveSkipSystemUser,
     SKIP_CLIENT_SETTING_ENTITY_NAME,
 } from './skip-settings.js';
-import { UserCache } from '@memberjunction/sqlserver-dataprovider';
+import { FindSkipServiceUser } from './skip-service-user.js';
 import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
@@ -678,7 +677,7 @@ export class SkipSDK {
         forceEntityRefresh: boolean,
         includeCallbackAuth: boolean
     ): Promise<Partial<SkipAPIRequest>> {
-        const clientSettings = await LoadSkipClientSettings(ResolveSkipSystemUser(contextUser));
+        const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
         const queries = includeQueries ? this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes

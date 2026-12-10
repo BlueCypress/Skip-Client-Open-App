@@ -10,7 +10,11 @@
  *   1. `mj migrate`
  *   2. `mj codegen`
  *   3. Append `migrations/codegen/CodeGen_Run_<ts>.sql` to the DDL migration
- *   4. `npm run mj:migrate:convert` to generate the PostgreSQL twin in `migrations-pg/`
+ *   4. `npm run mj:migrate:convert:bake` to generate the PostgreSQL twin in `migrations-pg/`, with
+ *      `DB_PLATFORM=postgresql` and `PG_*` pointing at a PostgreSQL database migrated up to the
+ *      previous migration. The plain `mj:migrate:convert` leaves out the base view and CRUD
+ *      functions and writes 0/1 into MJ core boolean columns, so its output fails on PostgreSQL
+ *      for any migration that creates an entity or seeds MJ core tables.
  */
 module.exports = {
     dbHost: process.env.DB_HOST || 'localhost',

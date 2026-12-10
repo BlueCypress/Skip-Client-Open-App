@@ -1,7 +1,7 @@
 /**
  * Typed org-wide Skip Client settings stored in `skip_client.Setting` (#69).
  *
- * Read as the system user (non-admin users have no permissions on `skip_client` tables)
+ * Read as the Skip service account (non-admin users have no permissions on `skip_client` tables)
  * with a short TTL cache so admin updates take effect on the next Skip request without
  * restarting MJAPI.
  *
@@ -10,7 +10,7 @@
  *   missing rows resolve to `DEFAULT_SKIP_CLIENT_SETTINGS` (full sharing, preserving
  *   backwards compatibility for clients that have not migrated yet).
  * - On any runtime read error (DB failure, permission denial, `!Result.Success`, or
- *   missing system user once installed), `LoadSkipClientSettings` logs the error and
+ *   missing Skip service account once installed), `LoadSkipClientSettings` logs the error and
  *   returns the last known good value or fails closed to `schema` — never failing open
  *   to full sharing.
  * - An unrecognized `dataSharingLevel` value in the table is logged and fails closed to
@@ -18,7 +18,6 @@
  */
 import { LogError, Metadata, RunView, type UserInfo } from '@memberjunction/core';
 import { SkipDataSharingLevel } from '@askskip/types';
-import { FindSkipServiceUser } from './skip-service-user.js';
 
 export type SkipClientSettingType = 'enum' | 'boolean';
 
@@ -104,18 +103,6 @@ export function ResetSkipClientSettingsForTests(): void {
     lastKnownGoodSettings = null;
 }
 
-/**
- * Resolves the Skip Service Account (`skip-service@skip.internal`, Skip Service role) for
- * reading admin-only `skip_client` tables. Never falls back to the requesting user (#64, #69).
- */
-export function ResolveSkipSystemUser(_unusedFallback?: UserInfo): UserInfo | undefined {
-    try {
-        return FindSkipServiceUser();
-    } catch {
-        return undefined;
-    }
-}
-
 /** Parses raw `(Key, Value)` rows from `skip_client.Setting` into typed settings with defaults. */
 export function ParseSkipClientSettings(rows: readonly { Key?: string | null; Value?: string | null }[]): ResolvedSkipClientSettings {
     const byKey = new Map<string, string>();
@@ -155,6 +142,7 @@ function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
     const lower = raw.toLowerCase();
     if (lower === 'true' || lower === '1' || lower === 'yes') return true;
     if (lower === 'false' || lower === '0' || lower === 'no') return false;
+    LogError(`[SkipSettings] Unrecognized boolean value "${raw}" in ${SKIP_CLIENT_SETTING_ENTITY_NAME}; using the default (${fallback}).`);
     return fallback;
 }
 
@@ -176,14 +164,15 @@ function defaultIsEntityInstalled(): boolean {
 }
 
 /**
- * Loads org-wide Skip Client settings as `systemUser` from `skip_client.Setting`.
+ * Loads org-wide Skip Client settings from `skip_client.Setting`, reading as `serviceUser` (the Skip
+ * service account from `FindSkipServiceUser()`, never the requesting user).
  *
  * Returns `DEFAULT_SKIP_CLIENT_SETTINGS` only when the entity is not yet installed in MJ
- * metadata. Once installed, any read error or missing system user is logged and returns the
+ * metadata. Once installed, any read error or missing service account is logged and returns the
  * last known good value or fails closed to `schema`.
  */
 export async function LoadSkipClientSettings(
-    systemUser: UserInfo | undefined,
+    serviceUser: UserInfo | undefined,
     options: LoadSkipClientSettingsOptions = {},
 ): Promise<ResolvedSkipClientSettings> {
     const ttlMs = options.CacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
@@ -202,9 +191,9 @@ export async function LoadSkipClientSettings(
         return DEFAULT_SKIP_CLIENT_SETTINGS;
     }
 
-    if (!systemUser) {
+    if (!serviceUser) {
         LogError(
-            `[SkipSettings] Cannot read ${SKIP_CLIENT_SETTING_ENTITY_NAME}: system user is unavailable; ` +
+            `[SkipSettings] Cannot read ${SKIP_CLIENT_SETTING_ENTITY_NAME}: the Skip service account is unavailable; ` +
             `using ${lastKnownGoodSettings ? 'last known good settings' : `fail-closed level "${SkipDataSharingLevel.Schema}"`}.`,
         );
         return lastKnownGoodSettings ?? FAIL_CLOSED_SKIP_CLIENT_SETTINGS;
@@ -212,8 +201,8 @@ export async function LoadSkipClientSettings(
 
     try {
         const rows = options.RunViewFn
-            ? await options.RunViewFn(SKIP_CLIENT_SETTING_ENTITY_NAME, systemUser)
-            : await defaultRunViewLoader(systemUser);
+            ? await options.RunViewFn(SKIP_CLIENT_SETTING_ENTITY_NAME, serviceUser)
+            : await defaultRunViewLoader(serviceUser);
         const parsed = ParseSkipClientSettings(rows);
         lastKnownGoodSettings = parsed;
         if (ttlMs > 0) {
@@ -230,13 +219,13 @@ export async function LoadSkipClientSettings(
     }
 }
 
-async function defaultRunViewLoader(systemUser: UserInfo): Promise<Array<{ Key?: string | null; Value?: string | null }>> {
+async function defaultRunViewLoader(serviceUser: UserInfo): Promise<Array<{ Key?: string | null; Value?: string | null }>> {
     const rv = new RunView();
     const result = await rv.RunView<{ Key?: string | null; Value?: string | null }>({
         EntityName: SKIP_CLIENT_SETTING_ENTITY_NAME,
         Fields: ['Key', 'Value'],
         ResultType: 'simple',
-    }, systemUser);
+    }, serviceUser);
     if (!result.Success) {
         throw new Error(result.ErrorMessage || `RunView for ${SKIP_CLIENT_SETTING_ENTITY_NAME} returned Success=false`);
     }
