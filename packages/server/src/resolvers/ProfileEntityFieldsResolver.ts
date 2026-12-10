@@ -37,6 +37,7 @@ import type {
     ProfileEntityFieldsResult as ProfileEntityFieldsResultContract,
 } from '@askskip/types';
 import { EntityProfileService } from './entity-profile/entityProfileService.js';
+import { IsEntityAllowedInSkipCatalog } from '../entity-catalog-rules.js';
 
 const DEFAULT_WAIT_MS = 2_000;
 const MAX_WAIT_MS = 10_000;
@@ -84,6 +85,9 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
             const entity = new Metadata().EntityByName(input.EntityName);
             const refusal = refusalFor(entity, input.EntityName, user);
             if (refusal) return refusal;
+            if (!(await IsEntityAllowedInSkipCatalog(entity!))) {
+                return unavailable('not-authorized', `Entity "${input.EntityName}" is excluded from the Skip entity catalog.`);
+            }
 
             const provider = GetReadOnlyProvider(context.providers, { allowFallbackToReadWrite: false });
             if (!provider) {

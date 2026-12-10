@@ -10,3 +10,16 @@ export {
     registerSkipAdmin,
     type UserWithRoles,
 } from './skip-admin.helpers.js';
+export {
+    ENTITY_CATALOG_RULE_ENTITY_NAME,
+    ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
+    SCHEMA_CATALOG_RULE_ENTITY_NAME,
+    CheckDataAccessCapabilities,
+    ComputeCatalogOverrideDiff,
+    type CatalogItemResolution,
+    type CatalogOverrideDiff,
+    type CatalogOverrideState,
+    type CatalogResolutionSource,
+    type DataAccessEntityPermissions,
+    type DataAccessPageCapabilities,
+} from './data-access/skip-data-access.logic.js';

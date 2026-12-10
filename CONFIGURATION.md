@@ -179,7 +179,7 @@ mj app install https://github.com/BlueCypress/Skip-Client-Open-App --verbose
 **Manually:**
 Create `skip.config.cjs` in your MJAPI working directory using the example above.
 
-**After creating or editing:** restart MJAPI for changes to take effect (the entity cache refreshes periodically, but a restart ensures immediate pickup).
+**After creating or editing `skip.config.cjs`:** restart MJAPI for file changes to take effect (the entity cache has no periodic timer — runtime changes made via Skip Admin's Data Access tables or entity `ScopeDefault` metadata invalidate the cache immediately via MJGlobal events).
 
 ## API Key Management
 
