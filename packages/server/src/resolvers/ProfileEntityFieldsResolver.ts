@@ -31,11 +31,13 @@
 import { Arg, Ctx, Field, InputType, Int, ObjectType, Query, Resolver } from 'type-graphql';
 import { LogError, Metadata, type EntityInfo } from '@memberjunction/core';
 import { AppContext, GetReadOnlyProvider, ResolverBase } from '@memberjunction/server';
-import type {
-    EntityProfileUnavailableReason,
-    ProfileEntityFieldsInput as ProfileEntityFieldsInputContract,
-    ProfileEntityFieldsResult as ProfileEntityFieldsResultContract,
+import {
+    SkipDataSharingLevel,
+    type EntityProfileUnavailableReason,
+    type ProfileEntityFieldsInput as ProfileEntityFieldsInputContract,
+    type ProfileEntityFieldsResult as ProfileEntityFieldsResultContract,
 } from '@askskip/types';
+import { LoadSkipClientSettings, ResolveSkipSystemUser } from '../skip-settings.js';
 import { EntityProfileService } from './entity-profile/entityProfileService.js';
 
 const DEFAULT_WAIT_MS = 2_000;
@@ -81,6 +83,13 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
         }
         try {
             const user = context.userPayload.userRecord;
+            const clientSettings = await LoadSkipClientSettings(ResolveSkipSystemUser(user));
+            if (clientSettings.DataSharingLevel === SkipDataSharingLevel.Schema) {
+                return unavailable(
+                    'not-authorized',
+                    'Entity profiling is disabled by the organization\'s dataSharingLevel setting ("schema").',
+                );
+            }
             const entity = new Metadata().EntityByName(input.EntityName);
             const refusal = refusalFor(entity, input.EntityName, user);
             if (refusal) return refusal;

@@ -4,8 +4,20 @@
  * Read as the system user (non-admin users have no permissions on `skip_client` tables)
  * with a short TTL cache so admin updates take effect on the next Skip request without
  * restarting MJAPI.
+ *
+ * Security / fail-closed semantics:
+ * - Only when the `Skip Client: Settings` entity is not yet installed in MJ metadata do
+ *   missing rows resolve to `DEFAULT_SKIP_CLIENT_SETTINGS` (full sharing, preserving
+ *   backwards compatibility for clients that have not migrated yet).
+ * - On any runtime read error (DB failure, permission denial, `!Result.Success`, or
+ *   missing system user once installed), `LoadSkipClientSettings` logs the error and
+ *   returns the last known good value or fails closed to `schema` — never failing open
+ *   to full sharing.
+ * - An unrecognized `dataSharingLevel` value in the table is logged and fails closed to
+ *   `schema`.
  */
-import { RunView, type UserInfo } from '@memberjunction/core';
+import { LogError, Metadata, RunView, type UserInfo } from '@memberjunction/core';
+import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import { SkipDataSharingLevel } from '@askskip/types';
 
 export type SkipClientSettingType = 'enum' | 'boolean';
@@ -20,7 +32,6 @@ export interface SkipClientSettingDefinition<T = unknown> {
 
 export const SKIP_CLIENT_SETTING_KEYS = {
     DataSharingLevel: 'dataSharingLevel',
-    IncludeCanon: 'includeCanon',
     IncludeAgentNotes: 'includeAgentNotes',
 } as const;
 
@@ -37,12 +48,6 @@ export const SKIP_CLIENT_SETTING_DEFINITIONS: readonly SkipClientSettingDefiniti
         Description: 'Controls what client data may reach Skip AI: schema only, schema + profiles, or schema + profiles + sample rows.',
     },
     {
-        Key: SKIP_CLIENT_SETTING_KEYS.IncludeCanon,
-        Type: 'boolean',
-        Default: true,
-        Description: 'Whether to include MJ Canon context in Skip requests.',
-    },
-    {
         Key: SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes,
         Type: 'boolean',
         Default: true,
@@ -52,14 +57,26 @@ export const SKIP_CLIENT_SETTING_DEFINITIONS: readonly SkipClientSettingDefiniti
 
 export interface ResolvedSkipClientSettings {
     readonly DataSharingLevel: SkipDataSharingLevel;
-    readonly IncludeCanon: boolean;
     readonly IncludeAgentNotes: boolean;
 }
 
+function defaultFor<T>(key: string): T {
+    const def = SKIP_CLIENT_SETTING_DEFINITIONS.find(d => d.Key === key);
+    if (!def) {
+        throw new Error(`Unknown Skip Client setting key: ${key}`);
+    }
+    return def.Default as T;
+}
+
 export const DEFAULT_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
-    DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
-    IncludeCanon: true,
-    IncludeAgentNotes: true,
+    DataSharingLevel: defaultFor<SkipDataSharingLevel>(SKIP_CLIENT_SETTING_KEYS.DataSharingLevel),
+    IncludeAgentNotes: defaultFor<boolean>(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes),
+};
+
+/** Fail-closed settings returned when the settings entity is installed but cannot be read. */
+export const FAIL_CLOSED_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
+    ...DEFAULT_SKIP_CLIENT_SETTINGS,
+    DataSharingLevel: SkipDataSharingLevel.Schema,
 };
 
 /** Entity name for `skip_client.Setting` in MJ metadata. */
@@ -74,10 +91,26 @@ interface CachedSettings {
 }
 
 let cachedSettings: CachedSettings | null = null;
+let lastKnownGoodSettings: ResolvedSkipClientSettings | null = null;
 
-/** Clears the in-memory settings cache so the next read queries `skip_client.Setting`. */
+/** Clears the in-memory settings TTL cache so the next read queries `skip_client.Setting`. */
 export function InvalidateSkipClientSettingsCache(): void {
     cachedSettings = null;
+}
+
+/** Resets both the TTL cache and last-known-good state (for unit tests). */
+export function ResetSkipClientSettingsForTests(): void {
+    cachedSettings = null;
+    lastKnownGoodSettings = null;
+}
+
+/** Resolves the MJ system user for reading admin-only `skip_client` tables, falling back to `fallbackUser`. */
+export function ResolveSkipSystemUser(fallbackUser?: UserInfo): UserInfo | undefined {
+    try {
+        return UserCache.Instance.GetSystemUser() ?? fallbackUser;
+    } catch {
+        return fallbackUser;
+    }
 }
 
 /** Parses raw `(Key, Value)` rows from `skip_client.Setting` into typed settings with defaults. */
@@ -91,23 +124,27 @@ export function ParseSkipClientSettings(rows: readonly { Key?: string | null; Va
 
     const rawLevel = byKey.get(SKIP_CLIENT_SETTING_KEYS.DataSharingLevel.toLowerCase());
     const dataSharingLevel = parseDataSharingLevel(rawLevel);
-    const includeCanon = parseBoolean(byKey.get(SKIP_CLIENT_SETTING_KEYS.IncludeCanon.toLowerCase()), true);
-    const includeAgentNotes = parseBoolean(byKey.get(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes.toLowerCase()), true);
+    const includeAgentNotes = parseBoolean(
+        byKey.get(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes.toLowerCase()),
+        DEFAULT_SKIP_CLIENT_SETTINGS.IncludeAgentNotes,
+    );
 
     return {
         DataSharingLevel: dataSharingLevel,
-        IncludeCanon: includeCanon,
         IncludeAgentNotes: includeAgentNotes,
     };
 }
 
 function parseDataSharingLevel(raw: string | undefined): SkipDataSharingLevel {
-    if (!raw) return SkipDataSharingLevel.SchemaProfilesAndSampleRows;
+    if (!raw) return DEFAULT_SKIP_CLIENT_SETTINGS.DataSharingLevel;
     const lower = raw.toLowerCase();
     if (lower === SkipDataSharingLevel.Schema) return SkipDataSharingLevel.Schema;
     if (lower === SkipDataSharingLevel.SchemaAndProfiles) return SkipDataSharingLevel.SchemaAndProfiles;
     if (lower === SkipDataSharingLevel.SchemaProfilesAndSampleRows) return SkipDataSharingLevel.SchemaProfilesAndSampleRows;
-    return SkipDataSharingLevel.SchemaProfilesAndSampleRows;
+    LogError(
+        `[SkipSettings] Unrecognized dataSharingLevel "${raw}" in ${SKIP_CLIENT_SETTING_ENTITY_NAME}; failing closed to "${SkipDataSharingLevel.Schema}".`,
+    );
+    return SkipDataSharingLevel.Schema;
 }
 
 function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
@@ -123,11 +160,24 @@ export interface LoadSkipClientSettingsOptions {
     CacheTtlMs?: number;
     /** Optional custom loader for testing. */
     RunViewFn?: (entityName: string, user: UserInfo) => Promise<Array<{ Key?: string | null; Value?: string | null }>>;
+    /** Optional override for whether the `Skip Client: Settings` entity is installed in metadata (for testing). */
+    IsEntityInstalledFn?: () => boolean;
+}
+
+function defaultIsEntityInstalled(): boolean {
+    try {
+        return Boolean(new Metadata().EntityByName(SKIP_CLIENT_SETTING_ENTITY_NAME));
+    } catch {
+        return false;
+    }
 }
 
 /**
  * Loads org-wide Skip Client settings as `systemUser` from `skip_client.Setting`.
- * Falls back gracefully to defaults if the entity is not yet installed or unreadable.
+ *
+ * Returns `DEFAULT_SKIP_CLIENT_SETTINGS` only when the entity is not yet installed in MJ
+ * metadata. Once installed, any read error or missing system user is logged and returns the
+ * last known good value or fails closed to `schema`.
  */
 export async function LoadSkipClientSettings(
     systemUser: UserInfo | undefined,
@@ -139,8 +189,22 @@ export async function LoadSkipClientSettings(
         return cachedSettings.Value;
     }
 
-    if (!systemUser) {
+    const isInstalled = options.IsEntityInstalledFn
+        ? options.IsEntityInstalledFn()
+        : options.RunViewFn
+            ? true
+            : defaultIsEntityInstalled();
+
+    if (!isInstalled) {
         return DEFAULT_SKIP_CLIENT_SETTINGS;
+    }
+
+    if (!systemUser) {
+        LogError(
+            `[SkipSettings] Cannot read ${SKIP_CLIENT_SETTING_ENTITY_NAME}: system user is unavailable; ` +
+            `using ${lastKnownGoodSettings ? 'last known good settings' : `fail-closed level "${SkipDataSharingLevel.Schema}"`}.`,
+        );
+        return lastKnownGoodSettings ?? FAIL_CLOSED_SKIP_CLIENT_SETTINGS;
     }
 
     try {
@@ -148,13 +212,18 @@ export async function LoadSkipClientSettings(
             ? await options.RunViewFn(SKIP_CLIENT_SETTING_ENTITY_NAME, systemUser)
             : await defaultRunViewLoader(systemUser);
         const parsed = ParseSkipClientSettings(rows);
+        lastKnownGoodSettings = parsed;
         if (ttlMs > 0) {
             cachedSettings = { Value: parsed, ExpiresAt: now + ttlMs };
         }
         return parsed;
-    } catch {
-        // Table/entity may not be migrated yet on an existing client — return safe defaults.
-        return DEFAULT_SKIP_CLIENT_SETTINGS;
+    } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        LogError(
+            `[SkipSettings] Failed to load ${SKIP_CLIENT_SETTING_ENTITY_NAME}: ${message}; ` +
+            `using ${lastKnownGoodSettings ? 'last known good settings' : `fail-closed level "${SkipDataSharingLevel.Schema}"`}.`,
+        );
+        return lastKnownGoodSettings ?? FAIL_CLOSED_SKIP_CLIENT_SETTINGS;
     }
 }
 
@@ -165,5 +234,8 @@ async function defaultRunViewLoader(systemUser: UserInfo): Promise<Array<{ Key?:
         Fields: ['Key', 'Value'],
         ResultType: 'simple',
     }, systemUser);
-    return result.Success ? (result.Results ?? []) : [];
+    if (!result.Success) {
+        throw new Error(result.ErrorMessage || `RunView for ${SKIP_CLIENT_SETTING_ENTITY_NAME} returned Success=false`);
+    }
+    return result.Results ?? [];
 }

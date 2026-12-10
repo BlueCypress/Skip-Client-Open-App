@@ -42,7 +42,7 @@ import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
 import { BuildExposedQueries } from './query-catalog.js';
-import { LoadSkipClientSettings } from './skip-settings.js';
+import { LoadSkipClientSettings, ResolveSkipSystemUser } from './skip-settings.js';
 import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import {
     getSkipCallbackKey,
@@ -626,8 +626,7 @@ export class SkipSDK {
             includeNotes,
             includeRequests,
             forceEntityRefresh,
-            includeCallbackAuth,
-            { conversationId, requestPhase }
+            includeCallbackAuth
         );
 
         // Build artifacts for this conversation
@@ -672,10 +671,9 @@ export class SkipSDK {
         includeNotes: boolean,
         includeRequests: boolean,
         forceEntityRefresh: boolean,
-        includeCallbackAuth: boolean,
-        additionalTokenInfo: any = {}
+        includeCallbackAuth: boolean
     ): Promise<Partial<SkipAPIRequest>> {
-        const clientSettings = await LoadSkipClientSettings(this.resolveSystemUser(contextUser));
+        const clientSettings = await LoadSkipClientSettings(ResolveSkipSystemUser(contextUser));
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
         const queries = includeQueries ? this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
@@ -712,15 +710,6 @@ export class SkipSDK {
             databasePlatform: getDbType(),
             dataSharingLevel: clientSettings.DataSharingLevel,
         };
-    }
-
-    /** Resolves the MJ system user for reading admin-only `skip_client` tables, falling back to `contextUser` in unit tests. */
-    private resolveSystemUser(contextUser: UserInfo): UserInfo {
-        try {
-            return UserCache.Instance.GetSystemUser() ?? contextUser;
-        } catch {
-            return contextUser;
-        }
     }
 
     /**
@@ -1490,6 +1479,7 @@ export class SkipSDK {
                     callingServerAPIKey: baseRequest.callingServerAPIKey,
                 },
                 databasePlatform: baseRequest.databasePlatform,
+                dataSharingLevel: baseRequest.dataSharingLevel,
             };
 
             const response = await fetch(evalUrl, {
