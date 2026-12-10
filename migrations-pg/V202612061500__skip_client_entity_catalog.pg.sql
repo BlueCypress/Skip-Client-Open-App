@@ -61,3 +61,671 @@ CREATE TABLE skip_client."EntityFieldCatalogRule" (
     "ID"
   ) ON DELETE CASCADE
 );
+
+/* ============================================================================ */
+/* MemberJunction CodeGen Output (Entity, EntityField, Base Views, CRUD Sprocs, */
+/* EntityPermission grants for Skip Administrator + Skip Service) */
+/* ============================================================================ */
+/* SQL generated to create new entity Skip Client: Schema Catalog Rules */
+INSERT INTO "__mj"."Entity" (
+  "ID",
+  "Name",
+  "DisplayName",
+  "Description",
+  "NameSuffix",
+  "BaseTable",
+  "BaseView",
+  "SchemaName",
+  "IncludeInAPI",
+  "AllowUserSearchAPI",
+  "AllowCaching",
+  "TrackRecordChanges",
+  "AuditRecordAccess",
+  "AuditViewRuns",
+  "AllowAllRowsAPI",
+  "AllowCreateAPI",
+  "AllowUpdateAPI",
+  "AllowDeleteAPI",
+  "UserViewMaxRows",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    'a66ff71c-4899-43cd-b80e-3f4366a0f31a',
+    'Skip Client: Schema Catalog Rules',
+    'Schema Catalog Rules',
+    NULL,
+    NULL,
+    'SchemaCatalogRule',
+    'vwSchemaCatalogRules',
+    'skip_client',
+    1,
+    1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1000,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new entity Skip Client: Schema Catalog Rules to application ID: 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20' */
+INSERT INTO "__mj"."ApplicationEntity" (
+  "ApplicationID",
+  "EntityID",
+  "Sequence",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20',
+    'a66ff71c-4899-43cd-b80e-3f4366a0f31a',
+    (
+      SELECT
+        COALESCE(MAX("Sequence"), 0) + 1
+      FROM "__mj"."ApplicationEntity"
+      WHERE
+        "ApplicationID" = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
+    ),
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new permission for entity Skip Client: Schema Catalog Rules for role Skip Administrator */
+INSERT INTO "__mj"."EntityPermission" (
+  "EntityID",
+  "RoleID",
+  "CanRead",
+  "CanCreate",
+  "CanUpdate",
+  "CanDelete",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    'a66ff71c-4899-43cd-b80e-3f4366a0f31a',
+    'A7C2F1E8-4B6D-4E9A-8C31-9F5B2D4E7A10',
+    1,
+    1,
+    1,
+    1,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new permission for entity Skip Client: Schema Catalog Rules for role Skip Service */
+INSERT INTO "__mj"."EntityPermission" (
+  "EntityID",
+  "RoleID",
+  "CanRead",
+  "CanCreate",
+  "CanUpdate",
+  "CanDelete",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    'a66ff71c-4899-43cd-b80e-3f4366a0f31a',
+    '9933BBB6-4139-4256-8087-64F4B9E4351F',
+    1,
+    0,
+    0,
+    0,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to create new entity Skip Client: Entity Catalog Rules */
+INSERT INTO "__mj"."Entity" (
+  "ID",
+  "Name",
+  "DisplayName",
+  "Description",
+  "NameSuffix",
+  "BaseTable",
+  "BaseView",
+  "SchemaName",
+  "IncludeInAPI",
+  "AllowUserSearchAPI",
+  "AllowCaching",
+  "TrackRecordChanges",
+  "AuditRecordAccess",
+  "AuditViewRuns",
+  "AllowAllRowsAPI",
+  "AllowCreateAPI",
+  "AllowUpdateAPI",
+  "AllowDeleteAPI",
+  "UserViewMaxRows",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    '03d1e4b6-89dd-41e6-a9e4-0e85cf53ac0a',
+    'Skip Client: Entity Catalog Rules',
+    'Entity Catalog Rules',
+    NULL,
+    NULL,
+    'EntityCatalogRule',
+    'vwEntityCatalogRules',
+    'skip_client',
+    1,
+    1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1000,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new entity Skip Client: Entity Catalog Rules to application ID: 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20' */
+INSERT INTO "__mj"."ApplicationEntity" (
+  "ApplicationID",
+  "EntityID",
+  "Sequence",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20',
+    '03d1e4b6-89dd-41e6-a9e4-0e85cf53ac0a',
+    (
+      SELECT
+        COALESCE(MAX("Sequence"), 0) + 1
+      FROM "__mj"."ApplicationEntity"
+      WHERE
+        "ApplicationID" = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
+    ),
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new permission for entity Skip Client: Entity Catalog Rules for role Skip Administrator */
+INSERT INTO "__mj"."EntityPermission" (
+  "EntityID",
+  "RoleID",
+  "CanRead",
+  "CanCreate",
+  "CanUpdate",
+  "CanDelete",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    '03d1e4b6-89dd-41e6-a9e4-0e85cf53ac0a',
+    'A7C2F1E8-4B6D-4E9A-8C31-9F5B2D4E7A10',
+    1,
+    1,
+    1,
+    1,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new permission for entity Skip Client: Entity Catalog Rules for role Skip Service */
+INSERT INTO "__mj"."EntityPermission" (
+  "EntityID",
+  "RoleID",
+  "CanRead",
+  "CanCreate",
+  "CanUpdate",
+  "CanDelete",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    '03d1e4b6-89dd-41e6-a9e4-0e85cf53ac0a',
+    '9933BBB6-4139-4256-8087-64F4B9E4351F',
+    1,
+    0,
+    0,
+    0,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to create new entity Skip Client: Entity Field Catalog Rules */
+INSERT INTO "__mj"."Entity" (
+  "ID",
+  "Name",
+  "DisplayName",
+  "Description",
+  "NameSuffix",
+  "BaseTable",
+  "BaseView",
+  "SchemaName",
+  "IncludeInAPI",
+  "AllowUserSearchAPI",
+  "AllowCaching",
+  "TrackRecordChanges",
+  "AuditRecordAccess",
+  "AuditViewRuns",
+  "AllowAllRowsAPI",
+  "AllowCreateAPI",
+  "AllowUpdateAPI",
+  "AllowDeleteAPI",
+  "UserViewMaxRows",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    '8dd8b9a5-a434-465b-8ed9-632129eb3a99',
+    'Skip Client: Entity Field Catalog Rules',
+    'Entity Field Catalog Rules',
+    NULL,
+    NULL,
+    'EntityFieldCatalogRule',
+    'vwEntityFieldCatalogRules',
+    'skip_client',
+    1,
+    1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1000,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new entity Skip Client: Entity Field Catalog Rules to application ID: 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20' */
+INSERT INTO "__mj"."ApplicationEntity" (
+  "ApplicationID",
+  "EntityID",
+  "Sequence",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20',
+    '8dd8b9a5-a434-465b-8ed9-632129eb3a99',
+    (
+      SELECT
+        COALESCE(MAX("Sequence"), 0) + 1
+      FROM "__mj"."ApplicationEntity"
+      WHERE
+        "ApplicationID" = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
+    ),
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new permission for entity Skip Client: Entity Field Catalog Rules for role Skip Administrator */
+INSERT INTO "__mj"."EntityPermission" (
+  "EntityID",
+  "RoleID",
+  "CanRead",
+  "CanCreate",
+  "CanUpdate",
+  "CanDelete",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    '8dd8b9a5-a434-465b-8ed9-632129eb3a99',
+    'A7C2F1E8-4B6D-4E9A-8C31-9F5B2D4E7A10',
+    1,
+    1,
+    1,
+    1,
+    NOW(),
+    NOW()
+  );
+/* SQL generated to add new permission for entity Skip Client: Entity Field Catalog Rules for role Skip Service */
+INSERT INTO "__mj"."EntityPermission" (
+  "EntityID",
+  "RoleID",
+  "CanRead",
+  "CanCreate",
+  "CanUpdate",
+  "CanDelete",
+  "__mj_CreatedAt",
+  "__mj_UpdatedAt"
+)
+VALUES
+  (
+    '8dd8b9a5-a434-465b-8ed9-632129eb3a99',
+    '9933BBB6-4139-4256-8087-64F4B9E4351F',
+    1,
+    0,
+    0,
+    0,
+    NOW(),
+    NOW()
+  );
+ALTER TABLE skip_client."EntityCatalogRule"
+ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity skip_client.EntityCatalogRule */;
+
+/* SQL text to add special date field __mj_CreatedAt to entity skip_client.EntityCatalogRule */
+UPDATE skip_client."EntityCatalogRule" SET "__mj_CreatedAt" = NOW()
+WHERE
+  "__mj_CreatedAt" IS NULL;
+
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT ns.nspname AS sch, dv.relname AS vw
+    FROM pg_depend d
+    JOIN pg_rewrite rw ON rw.oid = d.objid
+    JOIN pg_class dv ON dv.oid = rw.ev_class AND dv.relkind = 'v'
+    JOIN pg_namespace ns ON ns.oid = dv.relnamespace
+    JOIN pg_class tc ON tc.oid = d.refobjid
+    JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid
+    WHERE tc.relname = 'EntityCatalogRule' AND a.attname = '__mj_CreatedAt'
+  LOOP
+    EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
+  END LOOP;
+END $$;
+ALTER TABLE skip_client."EntityCatalogRule" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
+
+ALTER TABLE skip_client."EntityCatalogRule" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
+
+ALTER TABLE skip_client."EntityCatalogRule"
+ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity skip_client.EntityCatalogRule */;
+
+/* SQL text to add special date field __mj_UpdatedAt to entity skip_client.EntityCatalogRule */
+UPDATE skip_client."EntityCatalogRule" SET "__mj_UpdatedAt" = NOW()
+WHERE
+  "__mj_UpdatedAt" IS NULL;
+
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT ns.nspname AS sch, dv.relname AS vw
+    FROM pg_depend d
+    JOIN pg_rewrite rw ON rw.oid = d.objid
+    JOIN pg_class dv ON dv.oid = rw.ev_class AND dv.relkind = 'v'
+    JOIN pg_namespace ns ON ns.oid = dv.relnamespace
+    JOIN pg_class tc ON tc.oid = d.refobjid
+    JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid
+    WHERE tc.relname = 'EntityCatalogRule' AND a.attname = '__mj_UpdatedAt'
+  LOOP
+    EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
+  END LOOP;
+END $$;
+ALTER TABLE skip_client."EntityCatalogRule" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
+
+ALTER TABLE skip_client."EntityCatalogRule" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
+
+ALTER TABLE skip_client."SchemaCatalogRule"
+ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity skip_client.SchemaCatalogRule */;
+
+/* SQL text to add special date field __mj_CreatedAt to entity skip_client.SchemaCatalogRule */
+UPDATE skip_client."SchemaCatalogRule" SET "__mj_CreatedAt" = NOW()
+WHERE
+  "__mj_CreatedAt" IS NULL;
+
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT ns.nspname AS sch, dv.relname AS vw
+    FROM pg_depend d
+    JOIN pg_rewrite rw ON rw.oid = d.objid
+    JOIN pg_class dv ON dv.oid = rw.ev_class AND dv.relkind = 'v'
+    JOIN pg_namespace ns ON ns.oid = dv.relnamespace
+    JOIN pg_class tc ON tc.oid = d.refobjid
+    JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid
+    WHERE tc.relname = 'SchemaCatalogRule' AND a.attname = '__mj_CreatedAt'
+  LOOP
+    EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
+  END LOOP;
+END $$;
+ALTER TABLE skip_client."SchemaCatalogRule" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
+
+ALTER TABLE skip_client."SchemaCatalogRule" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
+
+ALTER TABLE skip_client."SchemaCatalogRule"
+ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity skip_client.SchemaCatalogRule */;
+
+/* SQL text to add special date field __mj_UpdatedAt to entity skip_client.SchemaCatalogRule */
+UPDATE skip_client."SchemaCatalogRule" SET "__mj_UpdatedAt" = NOW()
+WHERE
+  "__mj_UpdatedAt" IS NULL;
+
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT ns.nspname AS sch, dv.relname AS vw
+    FROM pg_depend d
+    JOIN pg_rewrite rw ON rw.oid = d.objid
+    JOIN pg_class dv ON dv.oid = rw.ev_class AND dv.relkind = 'v'
+    JOIN pg_namespace ns ON ns.oid = dv.relnamespace
+    JOIN pg_class tc ON tc.oid = d.refobjid
+    JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid
+    WHERE tc.relname = 'SchemaCatalogRule' AND a.attname = '__mj_UpdatedAt'
+  LOOP
+    EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
+  END LOOP;
+END $$;
+ALTER TABLE skip_client."SchemaCatalogRule" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
+
+ALTER TABLE skip_client."SchemaCatalogRule" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
+
+ALTER TABLE skip_client."EntityFieldCatalogRule"
+ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity skip_client.EntityFieldCatalogRule */;
+
+/* SQL text to add special date field __mj_CreatedAt to entity skip_client.EntityFieldCatalogRule */
+UPDATE skip_client."EntityFieldCatalogRule" SET "__mj_CreatedAt" = NOW()
+WHERE
+  "__mj_CreatedAt" IS NULL;
+
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT ns.nspname AS sch, dv.relname AS vw
+    FROM pg_depend d
+    JOIN pg_rewrite rw ON rw.oid = d.objid
+    JOIN pg_class dv ON dv.oid = rw.ev_class AND dv.relkind = 'v'
+    JOIN pg_namespace ns ON ns.oid = dv.relnamespace
+    JOIN pg_class tc ON tc.oid = d.refobjid
+    JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid
+    WHERE tc.relname = 'EntityFieldCatalogRule' AND a.attname = '__mj_CreatedAt'
+  LOOP
+    EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
+  END LOOP;
+END $$;
+ALTER TABLE skip_client."EntityFieldCatalogRule" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
+
+ALTER TABLE skip_client."EntityFieldCatalogRule" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
+
+ALTER TABLE skip_client."EntityFieldCatalogRule"
+ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity skip_client.EntityFieldCatalogRule */;
+
+/* SQL text to add special date field __mj_UpdatedAt to entity skip_client.EntityFieldCatalogRule */
+UPDATE skip_client."EntityFieldCatalogRule" SET "__mj_UpdatedAt" = NOW()
+WHERE
+  "__mj_UpdatedAt" IS NULL;
+
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT ns.nspname AS sch, dv.relname AS vw
+    FROM pg_depend d
+    JOIN pg_rewrite rw ON rw.oid = d.objid
+    JOIN pg_class dv ON dv.oid = rw.ev_class AND dv.relkind = 'v'
+    JOIN pg_namespace ns ON ns.oid = dv.relnamespace
+    JOIN pg_class tc ON tc.oid = d.refobjid
+    JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = d.refobjsubid
+    WHERE tc.relname = 'EntityFieldCatalogRule' AND a.attname = '__mj_UpdatedAt'
+  LOOP
+    EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
+  END LOOP;
+END $$;
+ALTER TABLE skip_client."EntityFieldCatalogRule" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
+
+ALTER TABLE skip_client."EntityFieldCatalogRule" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'f061b82f-afa2-495e-85b3-01f0d8f68ca7' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = 'ID')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('f061b82f-afa2-495e-85b3-01f0d8f68ca7', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, 0, 'newsequentialid()', 0, 0, 0, 0, NULL, NULL, 0, 1, 0, 0, 1, 1, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '4b589839-b680-4e31-940a-45908594e3d9' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = 'EntityID')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('4b589839-b680-4e31-940a-45908594e3d9', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100002, 'EntityID', 'Entity ID', NULL, 'uniqueidentifier', 16, 0, 0, 0, NULL, 0, 1, 0, 0, 'E0238F34-2837-EF11-86D4-6045BDEE16E6', 'ID', 0, 0, 1, 0, 0, 1, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'b6b4a5eb-fe33-4ee3-9348-dda94ab04e74' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = 'IsIncluded')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('b6b4a5eb-fe33-4ee3-9348-dda94ab04e74', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100003, 'IsIncluded', 'Is Included', NULL, 'bit', 1, 1, 0, 0, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '892c73fc-d8cc-404b-9a33-79d8d0fbfb73' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = 'Notes')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('892c73fc-d8cc-404b-9a33-79d8d0fbfb73', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100004, 'Notes', 'Notes', NULL, 'nvarchar', 1000, 0, 0, 1, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'b3837712-fd67-422a-aba3-d2a9f47c5063' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = '__mj_CreatedAt')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('b3837712-fd67-422a-aba3-d2a9f47c5063', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, 0, 'getutcdate()', 0, 0, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '29bd9ca8-c2b0-45d6-a183-dca24c5a45bd' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = '__mj_UpdatedAt')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('29bd9ca8-c2b0-45d6-a183-dca24c5a45bd', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, 0, 'getutcdate()', 0, 0, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'd545f2f3-61d5-41d4-baa4-a5c2da008480' OR ("EntityID" = 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' AND "Name" = 'ID')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('d545f2f3-61d5-41d4-baa4-a5c2da008480', 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' /* Entity: Skip Client: Schema Catalog Rules */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, 0, 'newsequentialid()', 0, 0, 0, 0, NULL, NULL, 0, 1, 0, 0, 1, 1, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'b79db09f-ae96-4d25-b220-fcc6f04eae13' OR ("EntityID" = 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' AND "Name" = 'SchemaName')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('b79db09f-ae96-4d25-b220-fcc6f04eae13', 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' /* Entity: Skip Client: Schema Catalog Rules */, 100002, 'SchemaName', 'Schema Name', NULL, 'nvarchar', 256, 0, 0, 0, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 1, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '2dbd7d54-22d0-4bbd-bd41-75e24e53412a' OR ("EntityID" = 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' AND "Name" = 'IsIncluded')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('2dbd7d54-22d0-4bbd-bd41-75e24e53412a', 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' /* Entity: Skip Client: Schema Catalog Rules */, 100003, 'IsIncluded', 'Is Included', NULL, 'bit', 1, 1, 0, 0, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '28cdd3de-8ac9-4aa3-a292-0df2c3cc2d29' OR ("EntityID" = 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' AND "Name" = 'Notes')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('28cdd3de-8ac9-4aa3-a292-0df2c3cc2d29', 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' /* Entity: Skip Client: Schema Catalog Rules */, 100004, 'Notes', 'Notes', NULL, 'nvarchar', 1000, 0, 0, 1, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '678312ac-28b5-4b67-af96-2bc0eda0afdb' OR ("EntityID" = 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' AND "Name" = '__mj_CreatedAt')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('678312ac-28b5-4b67-af96-2bc0eda0afdb', 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' /* Entity: Skip Client: Schema Catalog Rules */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, 0, 'getutcdate()', 0, 0, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'c39c172d-2d2b-4dac-8e74-83c0e8c4be4f' OR ("EntityID" = 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' AND "Name" = '__mj_UpdatedAt')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('c39c172d-2d2b-4dac-8e74-83c0e8c4be4f', 'A66FF71C-4899-43CD-B80E-3F4366A0F31A' /* Entity: Skip Client: Schema Catalog Rules */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, 0, 'getutcdate()', 0, 0, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'a02c247d-a18a-4b4e-ba89-4de0ac1feb95' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = 'ID')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('a02c247d-a18a-4b4e-ba89-4de0ac1feb95', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, 0, 'newsequentialid()', 0, 0, 0, 0, NULL, NULL, 0, 1, 0, 0, 1, 1, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'ec71514e-dcd4-4e74-a1fe-f198ed3ca8de' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = 'EntityFieldID')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('ec71514e-dcd4-4e74-a1fe-f198ed3ca8de', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100002, 'EntityFieldID', 'Entity Field ID', NULL, 'uniqueidentifier', 16, 0, 0, 0, NULL, 0, 1, 0, 0, 'DF238F34-2837-EF11-86D4-6045BDEE16E6', 'ID', 0, 0, 1, 0, 0, 1, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '26dc4646-a8e9-45ae-a3f1-960b48ce97ff' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = 'IsIncluded')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('26dc4646-a8e9-45ae-a3f1-960b48ce97ff', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100003, 'IsIncluded', 'Is Included', NULL, 'bit', 1, 1, 0, 0, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '3d3e4a30-ff67-4ee1-b03f-fafa8d526c97' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = 'Notes')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('3d3e4a30-ff67-4ee1-b03f-fafa8d526c97', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100004, 'Notes', 'Notes', NULL, 'nvarchar', 1000, 0, 0, 1, NULL, 0, 1, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '421721f3-4638-4d9e-93d5-741c57bfd11a' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = '__mj_CreatedAt')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('421721f3-4638-4d9e-93d5-741c57bfd11a', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, 0, 'getutcdate()', 0, 0, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '74099772-5002-4ff2-90a3-0ff7fcf7d8e3' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = '__mj_UpdatedAt')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('74099772-5002-4ff2-90a3-0ff7fcf7d8e3', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, 0, 'getutcdate()', 0, 0, 0, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityRelationship" WHERE "ID" = 'cb9098b7-b745-462a-b376-75534f5f8b63') THEN
+    INSERT INTO "__mj"."EntityRelationship" ("ID", "EntityID", "RelatedEntityID", "RelatedEntityJoinField", "Type", "BundleInAPI", "DisplayInForm", "Sequence", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('cb9098b7-b745-462a-b376-75534f5f8b63', 'DF238F34-2837-EF11-86D4-6045BDEE16E6', '8DD8B9A5-A434-465B-8ED9-632129EB3A99', 'EntityFieldID', 'One To Many', 1, 1, 3, NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityRelationship" WHERE "ID" = 'ceeeae0e-79ea-4c71-bbcf-c0cc44b741e0') THEN
+    INSERT INTO "__mj"."EntityRelationship" ("ID", "EntityID", "RelatedEntityID", "RelatedEntityJoinField", "Type", "BundleInAPI", "DisplayInForm", "Sequence", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('ceeeae0e-79ea-4c71-bbcf-c0cc44b741e0', 'E0238F34-2837-EF11-86D4-6045BDEE16E6', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A', 'EntityID', 'One To Many', 1, 1, 79, NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'c75771cb-aed6-458f-9138-adc90ef7b521' OR ("EntityID" = '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' AND "Name" = 'Entity')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('c75771cb-aed6-458f-9138-adc90ef7b521', '03D1E4B6-89DD-41E6-A9E4-0E85CF53AC0A' /* Entity: Skip Client: Entity Catalog Rules */, 100013, 'Entity', 'Entity', NULL, 'nvarchar', 510, 0, 0, 0, NULL, 0, 0, 1, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '966bfa3b-c4f3-4a99-90da-1462eda1a8d8' OR ("EntityID" = '8DD8B9A5-A434-465B-8ED9-632129EB3A99' AND "Name" = 'EntityField')) THEN
+    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('966bfa3b-c4f3-4a99-90da-1462eda1a8d8', '8DD8B9A5-A434-465B-8ED9-632129EB3A99' /* Entity: Skip Client: Entity Field Catalog Rules */, 100013, 'EntityField', 'Entity Field', NULL, 'nvarchar', 510, 0, 0, 0, NULL, 0, 0, 1, 0, NULL, NULL, 0, 0, 0, 0, 0, 0, 'Search', NOW(), NOW());
+  END IF;
+END $$;
