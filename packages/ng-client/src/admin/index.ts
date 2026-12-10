@@ -1,8 +1,5 @@
 /**
  * Skip Admin feature module barrel (`@askskip/ng-client/admin`, #64).
- *
- * Sub-issues #66 (Access), #67 (Skip Local), #68 (Queries), and #69 (Settings)
- * register their Angular resource components here and reference them from `LoadSkipAdminComponents()`.
  */
 export {
     FindSkipAdminTab,
@@ -11,27 +8,31 @@ export {
     type UserWithRoles,
 } from './skip-admin.helpers.js';
 export {
-    BuildCategoryPathMap,
+    APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
+    QUERIES_ENTITY_NAME,
+    SKIP_QUERY_DELETE_WARNING,
+    SKIP_QUERY_MOVE_BLOCKED_REASON,
+    SKIP_QUERY_RENAME_WARNING,
+    SKIP_QUERY_SQL_EDIT_WARNING,
     BuildPromotedQueryPayload,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
-    ComputeExposedCategoryDiff,
-    EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
-    ExpandCategoryIDsWithDescendants,
-    GetSkipQueryMutationWarning,
+    ComputeExposedCategoryOverrideDiff,
+    GetSkipQueryMutationGuard,
     IsSkipGeneratedCategoryPath,
-    QUERIES_ENTITY_NAME,
-    SKIP_QUERY_DELETE_WARNING,
-    SKIP_QUERY_SQL_EDIT_WARNING,
     type ActionCapability,
-    type ExposedCategoryDiff,
-    type ExposedQueryCategoryRecord,
+    type CategoryExposureResolution,
+    type CategoryExposureSource,
+    type CategoryOverrideState,
+    type ExposedCategoryOverrideDiff,
     type PromotedQueryPayload,
     type PromoteQueryOptions,
-    type QueryCategoryNode,
     type QueryEntityPermissions,
     type QueryPageCapabilities,
+    type QueryParameterSampleCopy,
+    type QueryPermissionCopy,
+    type QuerySQLCopy,
     type QuerySummaryRecord,
     type SkipAdminQueryCatalogView,
     type SkipAdminQueryRow,
-} from './queries/skip-queries.service.js';
+} from './queries/skip-queries.logic.js';
