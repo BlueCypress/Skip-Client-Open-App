@@ -42,7 +42,12 @@ import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
 import { BuildExposedQueries } from './query-catalog.js';
-import { LoadSkipClientSettings, ResolveSkipSystemUser } from './skip-settings.js';
+import {
+    InvalidateSkipClientSettingsCache,
+    LoadSkipClientSettings,
+    ResolveSkipSystemUser,
+    SKIP_CLIENT_SETTING_ENTITY_NAME,
+} from './skip-settings.js';
 import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import {
     getSkipCallbackKey,
@@ -816,7 +821,15 @@ export class SkipSDK {
             return;
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
-        if (!entityName || !SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
+        if (!entityName) {
+            return;
+        }
+        if (entityName === SKIP_CLIENT_SETTING_ENTITY_NAME.toLowerCase()) {
+            InvalidateSkipClientSettingsCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip client settings cache`);
+            return;
+        }
+        if (!SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
             return;
         }
         // Always the latest write: if MJ already refreshed after an earlier write, the next

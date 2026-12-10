@@ -17,8 +17,8 @@
  *   `schema`.
  */
 import { LogError, Metadata, RunView, type UserInfo } from '@memberjunction/core';
-import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import { SkipDataSharingLevel } from '@askskip/types';
+import { FindSkipServiceUser } from './skip-service-user.js';
 
 export type SkipClientSettingType = 'enum' | 'boolean';
 
@@ -104,12 +104,15 @@ export function ResetSkipClientSettingsForTests(): void {
     lastKnownGoodSettings = null;
 }
 
-/** Resolves the MJ system user for reading admin-only `skip_client` tables, falling back to `fallbackUser`. */
-export function ResolveSkipSystemUser(fallbackUser?: UserInfo): UserInfo | undefined {
+/**
+ * Resolves the Skip Service Account (`skip-service@skip.internal`, Skip Service role) for
+ * reading admin-only `skip_client` tables. Never falls back to the requesting user (#64, #69).
+ */
+export function ResolveSkipSystemUser(_unusedFallback?: UserInfo): UserInfo | undefined {
     try {
-        return UserCache.Instance.GetSystemUser() ?? fallbackUser;
+        return FindSkipServiceUser();
     } catch {
-        return fallbackUser;
+        return undefined;
     }
 }
 
