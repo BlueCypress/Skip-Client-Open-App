@@ -1,6 +1,7 @@
 {
   "name": "@askskip/ng-client",
   "version": "0.1.0",
+  "private": true,
   "description": "Skip Client Open App Angular UI package — hosts the Skip Admin application (admin/) and shared UI primitives (shared/), structured so the enterprise Skip Chat app (chat/) can live alongside.",
   "type": "module",
   "main": "./dist/public-api.js",
@@ -23,15 +24,6 @@
     "watch": "tsc -p tsconfig.json --watch",
     "test": "vitest run",
     "test:watch": "vitest"
-  },
-  "dependencies": {
-    "@askskip/types": "^0.3.11"
-  },
-  "peerDependencies": {
-    "@angular/common": ">=18.0.0 <22.0.0",
-    "@angular/core": ">=18.0.0 <22.0.0",
-    "@memberjunction/core": ">=6.1.5 <7.0.0",
-    "@memberjunction/global": ">=6.1.5 <7.0.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
