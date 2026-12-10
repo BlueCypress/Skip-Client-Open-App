@@ -7,7 +7,7 @@
 export {
     FindSkipAdminTab,
     HasSkipAdministratorRole,
-    LoadSkipAdminComponents,
+    registerSkipAdmin,
     type UserWithRoles,
 } from './skip-admin.helpers.js';
 export {

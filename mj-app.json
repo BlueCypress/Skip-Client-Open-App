@@ -21,6 +21,12 @@
     "engine": "skyway"
   },
   "packages": {
+    "shared": [
+      {
+        "name": "@askskip/core-entities",
+        "role": "library"
+      }
+    ],
     "server": [
       {
         "name": "@askskip/server",
@@ -31,7 +37,8 @@
     "client": [
       {
         "name": "@askskip/ng-client",
-        "role": "ui"
+        "role": "bootstrap",
+        "startupExport": "registerSkipAdmin"
       }
     ]
   },
