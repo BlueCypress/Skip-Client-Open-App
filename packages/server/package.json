@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@askskip/core": "0.3.11",
+    "@askskip/core-entities": "0.3.11",
     "@askskip/types": "0.3.11",
     "mssql": "^11.0.1",
     "undici": "^7.30.0"

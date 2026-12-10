@@ -9,18 +9,18 @@ The **`Skip Administrator`** role is **never assigned automatically at install t
 1. Sign in to MemberJunction Explorer as a user with permission to manage users and roles (e.g., an MJ Administrator).
 2. Open **Admin → Users** and select the user who should administer Skip.
 3. Add the **`Skip Administrator`** role to their **User Roles** (it is a supplementary role, held alongside their normal MJ roles such as `UI`).
-4. On next sign-in or metadata refresh, the user sees the **Skip Admin** application in MJ Explorer.
+4. Because Skip Admin sets `DefaultForNewUser = 0`, existing users do not receive a `UserApplication` row automatically. On next sign-in or metadata refresh, add **Skip Admin** from the MJ Explorer app switcher or navigate directly to `/app/skip-admin`.
 
 ## Minimum Grants & Security Model
 
 | Surface | `Skip Administrator` Grant | Other Roles (`UI`, `Developer`, `Integration`) |
 | :--- | :--- | :--- |
-| `skip_client.*` entities | Full CRUD (`CanCreate`, `CanRead`, `CanUpdate`, `CanDelete`) | **None** (default CodeGen grants explicitly revoked by migration) |
+| `skip_client.*` entities | Full CRUD (`CanCreate`, `CanRead`, `CanUpdate`, `CanDelete`) | **None** (`PermissionDefaults` grants only Skip Administrator and Skip Service read) |
 | **Skip Admin** MJ Application | `CanAccess = 1`, `CanAdmin = 0` | **None** (`DefaultForNewUser = 0`) |
 | MJ core tables (`Query`, `AIAgentPermission`, `UserRole`) | None granted by this role — pages rely on the user's existing MJ roles | Unchanged |
 | Using Skip chat | Not implied (controlled by agent role permissions) | Controlled by agent role permissions |
 
-Server-side code (`@askskip/server`) reads `skip_client.*` tables as the **MJ system user** with a short-TTL cache so non-admin users never need direct read permissions on `skip_client` tables.
+Server-side code (`@askskip/server`) reads `skip_client.*` tables as the **Skip service account** (`skip-service@skip.internal`, Skip Service role) with a short-TTL cache, so non-admin users never need direct read permissions on `skip_client` tables.
 
 ## Client Package Architecture (`@askskip/ng-client`)
 

@@ -1,4 +1,9 @@
-import { SKIP_ADMIN_NAV_TABS, SKIP_ADMIN_ROLE_NAME, type SkipAdminNavTab } from '../shared/skip-client-ui.constants.js';
+import {
+    SKIP_ADMIN_NAV_TABS,
+    SKIP_ADMIN_ROLE_ID,
+    SKIP_ADMIN_ROLE_NAME,
+    type SkipAdminNavTab,
+} from '../shared/skip-client-ui.constants.js';
 
 /** Minimal user-role shape needed to check whether a signed-in MJ user holds Skip Administrator. */
 export interface UserWithRoles {
@@ -6,14 +11,20 @@ export interface UserWithRoles {
 }
 
 /**
- * True when `user` holds the supplementary `Skip Administrator` role.
+ * True when `user` holds the supplementary `Skip Administrator` role (matched by stable
+ * `SKIP_ADMIN_ROLE_ID`, falling back to role name when `RoleID` is absent).
  * UI-side visibility check only — MJAPI enforces the same restriction via `ApplicationRole`
  * and `EntityPermission` on `skip_client` tables.
  */
 export function HasSkipAdministratorRole(user: UserWithRoles | null | undefined): boolean {
     if (!user?.UserRoles?.length) return false;
-    const target = SKIP_ADMIN_ROLE_NAME.toLowerCase();
-    return user.UserRoles.some((ur) => (ur.Role ?? '').trim().toLowerCase() === target);
+    const targetId = SKIP_ADMIN_ROLE_ID.toLowerCase();
+    const targetName = SKIP_ADMIN_ROLE_NAME.toLowerCase();
+    return user.UserRoles.some((ur) => {
+        const roleId = (ur.RoleID ?? '').trim().toLowerCase();
+        if (roleId) return roleId === targetId;
+        return (ur.Role ?? '').trim().toLowerCase() === targetName;
+    });
 }
 
 /** Looks up a Skip Admin navigation tab by key or driver class name. */
@@ -25,9 +36,9 @@ export function FindSkipAdminTab(keyOrDriverClass: string): SkipAdminNavTab | un
 }
 
 /**
- * Tree-shake guard invoked by MJ Explorer's dynamic package loader so Skip Admin
- * resource registrations are retained in production bundles.
+ * Open App client bootstrap entry point referenced by `mj-app.json` (`startupExport: "registerSkipAdmin"`).
+ * Will retain decorated Angular resource classes as Skip Admin pages land in subsequent PRs.
  */
-export function LoadSkipAdminComponents(): readonly string[] {
-    return SKIP_ADMIN_NAV_TABS.map((t) => t.DriverClass);
+export function registerSkipAdmin(): void {
+    void SKIP_ADMIN_NAV_TABS;
 }
