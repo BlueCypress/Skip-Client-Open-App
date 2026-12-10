@@ -62,7 +62,7 @@ BEGIN
         0,
         90,
         'Active',
-        'Top Nav',
+        'App Switcher',
         0,
         'skip-admin',
         0,
