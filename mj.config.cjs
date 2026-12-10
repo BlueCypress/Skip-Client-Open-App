@@ -76,16 +76,14 @@ module.exports = {
         {
             type: 'EntitySubclasses',
             directory: './packages/core-entities/src/generated',
-            appendToFile: false,
         },
         {
             type: 'GraphQLServer',
             directory: './packages/server/src/generated',
-            appendToFile: false,
         },
         {
             type: 'SQL',
-            directory: './migrations/codegen',
+            directory: './SQL_Scripts/generated',
         },
     ],
 
