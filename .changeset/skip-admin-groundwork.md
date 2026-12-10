@@ -1,5 +1,6 @@
 ---
-"@askskip/ng-client": minor
+"@askskip/core": minor
+"@askskip/server": minor
 ---
 
-Add `@askskip/ng-client` Angular UI package groundwork, seed the `Skip Admin` MJ Application and `Skip Administrator` role (`CanAccess=1, CanAdmin=0`), lock down `skip_client` entity permissions to `Skip Administrator` only, register `packages.client` in `mj-app.json`, and add bootstrapping documentation (#64).
+Add Skip Admin groundwork (#64): Skip Administrator supplementary role, Skip Admin MJ Application (`SchemaAutoAddNewEntities = skip_client`, Pending nav items), PostgreSQL migration twin, shared `mj.config.cjs` with `PermissionDefaults`, `@askskip/core-entities` and `@askskip/ng-client` packages, `GetSkipServiceUser()`, and teardown cleanup.
