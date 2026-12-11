@@ -88,11 +88,4 @@ BEGIN
         0
     );
 END
-ELSE
-BEGIN
-    UPDATE [${mjSchema}].[ApplicationRole]
-    SET [CanAccess] = 1, [CanAdmin] = 0
-    WHERE [ApplicationID] = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
-      AND [RoleID] = 'A7C2F1E8-4B6D-4E9A-8C31-9F5B2D4E7A10';
-END
 GO
