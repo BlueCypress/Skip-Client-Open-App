@@ -57,11 +57,6 @@ export {
 } from './queries/skip-queries.logic.js';
 export {
     DATA_SHARING_LEVEL_OPTIONS,
-    DEFAULT_SKIP_ADMIN_SETTINGS_STATE,
-    SKIP_LOCAL_LIMIT_BOUNDS,
-    SKIP_SETTING_DESCRIPTIONS,
-    SKIP_SETTING_ENTITY_NAME,
-    SKIP_SETTING_KEYS,
     CheckSettingsPageCapabilities,
     ComputeSettingsDiff,
     GetSkipLocalDataSharingNotice,
@@ -74,7 +69,6 @@ export {
     type SettingsSaveDiff,
     type SettingsValidationResult,
     type SkipAdminSettingsFormState,
-    type SkipDataSharingLevelValue,
     type SkipSettingRowRecord,
 } from './settings/skip-settings.logic.js';
 export {

@@ -10,6 +10,7 @@ This repo is an **npm workspaces monorepo** using **[@changesets/cli](https://gi
 | Package | Path | What it is |
 | --- | --- | --- |
 | **`@askskip/types`** | [`packages/types`](packages/types) | Skip request/response types shared with the Skip API |
+| **`@askskip/settings`** | [`packages/settings`](packages/settings) | Skip Client setting definitions, parser and validator shared by the server and the Skip Admin pages |
 | **`@askskip/core`** | [`packages/core`](packages/core) | Config, API-key resolver, Skip record helpers, install/uninstall hooks |
 | **`@askskip/server`** | [`packages/server`](packages/server) | SkipProxyAgent, SkipSDK, callback-key provisioner, middleware |
 | **`@askskip/core-entities`** | [`packages/core-entities`](packages/core-entities) | Generated MJ entity subclasses for the `skip_client` schema |
@@ -91,6 +92,7 @@ npm login
 npm install && npm run build
 
 cd packages/types         && npm publish && cd ../..
+cd packages/settings      && npm publish && cd ../..
 cd packages/core-entities && npm publish && cd ../..
 cd packages/core          && npm publish && cd ../..
 cd packages/server        && npm publish && cd ../..
@@ -119,6 +121,7 @@ If CI is unavailable, a maintainer with org publish rights can publish by hand:
 ```bash
 npm install && npm run build
 cd packages/types         && npm publish && cd ../..
+cd packages/settings      && npm publish && cd ../..
 cd packages/core-entities && npm publish && cd ../..
 cd packages/core          && npm publish && cd ../..
 cd packages/server        && npm publish && cd ../..

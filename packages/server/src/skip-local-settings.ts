@@ -8,15 +8,21 @@
  *  - L3: `allowRunAdHocQuery` & `allowExecuteCode` (both off by default; enabling Skip Local does not enable them).
  *  - L4: `skipLocalMaxRows` (1-500) & `skipLocalColumnMaxLength` (50-250), enforced in code where actions run.
  *  - L5: Models use the existing `AI Prompt Model` records for each local sub-agent (no separate vendor allow-list).
- *  - Data-sharing level: below `schema-profiles-and-sample-rows`, row-reading sub-agents (`Skip: Data Answerer`,
- *    `Skip: Analyst`) and ad-hoc query execution are unavailable even when Skip Local is enabled.
+ *  - Data-sharing level: below `schema-profiles-and-sample-rows`, the row-reading sub-agents
+ *    (`SKIP_LOCAL_ROW_READING_SUB_AGENTS`), Run Ad-hoc Query and Execute Code are unavailable even when
+ *    Skip Local is enabled.
+ *
+ * Nothing calls these helpers yet: `SkipLocalAgent` arrives with #50, and wiring them into it is required
+ * before Skip Local can ship.
  */
-import { SkipDataSharingLevel } from '@askskip/types';
 import {
-    type ResolvedSkipClientSettings,
+    DoesDataSharingAllowRows,
     SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS,
     SKIP_LOCAL_MAX_ROWS_BOUNDS,
-} from './skip-settings.js';
+    type ResolvedSkipClientSettings,
+} from '@askskip/settings';
+
+export { DoesDataSharingAllowRows } from '@askskip/settings';
 
 /** Skip Local sub-agents that read or chart real database rows and pass them to the client's LLM vendor. */
 export const SKIP_LOCAL_ROW_READING_SUB_AGENTS = [
@@ -42,10 +48,8 @@ export const SKIP_LOCAL_TOOL_ACTION_NAMES = {
 } as const;
 
 export type SkipLocalSubAgentName = (typeof SKIP_LOCAL_SUB_AGENTS)[number];
-export type SkipLocalToolName =
-    | (typeof SKIP_LOCAL_TOOL_ACTION_NAMES)[keyof typeof SKIP_LOCAL_TOOL_ACTION_NAMES]
-    | 'run-ad-hoc-query'
-    | 'execute-code';
+/** The MJ action name of a privileged Skip Local tool. */
+export type SkipLocalToolName = (typeof SKIP_LOCAL_TOOL_ACTION_NAMES)[keyof typeof SKIP_LOCAL_TOOL_ACTION_NAMES];
 
 export interface SkipLocalAvailabilityDecision {
     readonly Allowed: boolean;
@@ -92,14 +96,9 @@ const SUB_AGENT_BY_LOWER = new Map<string, SkipLocalSubAgentName>(
     SKIP_LOCAL_SUB_AGENTS.map(name => [name.toLowerCase(), name]),
 );
 
-/** Returns true if `agentName` is one of the row-reading Skip Local sub-agents (`Skip: Data Answerer`, `Skip: Analyst`). */
+/** Returns true if `agentName` is one of the row-reading Skip Local sub-agents (`SKIP_LOCAL_ROW_READING_SUB_AGENTS`). */
 export function IsRowReadingSkipLocalSubAgent(agentName: string): boolean {
     return ROW_READING_SET.has(agentName.trim().toLowerCase());
-}
-
-/** Returns true when the configured data-sharing level permits sending row data to an LLM. */
-export function DoesDataSharingAllowRows(level: SkipDataSharingLevel): boolean {
-    return level === SkipDataSharingLevel.SchemaProfilesAndSampleRows;
 }
 
 /** L1: Returns true only when Skip Local has been explicitly enabled in Skip Admin settings. */
@@ -148,7 +147,7 @@ export function GetSkipLocalSubAgentStatuses(
 }
 
 /**
- * L3 + data-sharing level: evaluates whether a privileged Skip Local tool (`run-ad-hoc-query` or `execute-code`)
+ * L3 + data-sharing level: evaluates whether a privileged Skip Local tool (Run Ad-hoc Query or Execute Code)
  * is permitted under the current org settings.
  */
 export function CanUseSkipLocalTool(
@@ -165,33 +164,20 @@ export function CanUseSkipLocalTool(
         };
     }
 
-    const isRunAdHocQuery = tool === 'run-ad-hoc-query' || tool === SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery;
-    if (isRunAdHocQuery) {
-        if (!settings.AllowRunAdHocQuery) {
-            return {
-                Allowed: false,
-                Reason: 'Run Ad-hoc Query is disabled in Skip Admin → Settings.',
-            };
-        }
-        if (!DoesDataSharingAllowRows(settings.DataSharingLevel)) {
-            return {
-                Allowed: false,
-                Reason: 'Run Ad-hoc Query is unavailable below data-sharing level "Schema + profiles + sample rows".',
-            };
-        }
-        return { Allowed: true };
-    }
-
-    if (!settings.AllowExecuteCode) {
-        return {
-            Allowed: false,
-            Reason: 'Execute Code is disabled in Skip Admin → Settings.',
-        };
-    }
+    // The level is checked before the tool's own switch: loaded settings already have both tools off below
+    // full sharing, and the level is the reason to give for that.
     if (!DoesDataSharingAllowRows(settings.DataSharingLevel)) {
         return {
             Allowed: false,
-            Reason: 'Execute Code is unavailable below data-sharing level "Schema + profiles + sample rows".',
+            Reason: `${tool} is unavailable below data-sharing level "Schema + profiles + sample rows".`,
+        };
+    }
+
+    const switchedOn = tool === SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery ? settings.AllowRunAdHocQuery : settings.AllowExecuteCode;
+    if (!switchedOn) {
+        return {
+            Allowed: false,
+            Reason: `${tool} is disabled in Skip Admin → Settings.`,
         };
     }
     return { Allowed: true };

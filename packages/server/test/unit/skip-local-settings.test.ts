@@ -37,8 +37,8 @@ describe('skip-local-settings (#67)', () => {
         for (const agent of SKIP_LOCAL_SUB_AGENTS) {
             expect(CanRunSkipLocalSubAgent(agent, upgraded).Allowed).toBe(false);
         }
-        expect(CanUseSkipLocalTool('run-ad-hoc-query', upgraded).Allowed).toBe(false);
-        expect(CanUseSkipLocalTool('execute-code', upgraded).Allowed).toBe(false);
+        expect(CanUseSkipLocalTool('Run Ad-hoc Query', upgraded).Allowed).toBe(false);
+        expect(CanUseSkipLocalTool('Execute Code', upgraded).Allowed).toBe(false);
     });
 
     it('L3: turning on Skip Local does not turn on Run Ad-hoc Query or Execute Code', () => {
@@ -49,17 +49,17 @@ describe('skip-local-settings (#67)', () => {
         expect(localOnly.EnableSkipLocal).toBe(true);
         expect(localOnly.AllowRunAdHocQuery).toBe(false);
         expect(localOnly.AllowExecuteCode).toBe(false);
-        expect(CanUseSkipLocalTool('run-ad-hoc-query', localOnly).Allowed).toBe(false);
-        expect(CanUseSkipLocalTool('execute-code', localOnly).Allowed).toBe(false);
+        expect(CanUseSkipLocalTool('Run Ad-hoc Query', localOnly).Allowed).toBe(false);
+        expect(CanUseSkipLocalTool('Execute Code', localOnly).Allowed).toBe(false);
 
         // Turning each on independently works
         const withAdHoc = { ...localOnly, AllowRunAdHocQuery: true };
-        expect(CanUseSkipLocalTool('run-ad-hoc-query', withAdHoc).Allowed).toBe(true);
-        expect(CanUseSkipLocalTool('execute-code', withAdHoc).Allowed).toBe(false);
+        expect(CanUseSkipLocalTool('Run Ad-hoc Query', withAdHoc).Allowed).toBe(true);
+        expect(CanUseSkipLocalTool('Execute Code', withAdHoc).Allowed).toBe(false);
 
         const withCode = { ...localOnly, AllowExecuteCode: true };
-        expect(CanUseSkipLocalTool('run-ad-hoc-query', withCode).Allowed).toBe(false);
-        expect(CanUseSkipLocalTool('execute-code', withCode).Allowed).toBe(true);
+        expect(CanUseSkipLocalTool('Run Ad-hoc Query', withCode).Allowed).toBe(false);
+        expect(CanUseSkipLocalTool('Execute Code', withCode).Allowed).toBe(true);
     });
 
     it('data-sharing level: below top level, row-reading sub-agents and ad-hoc query are unavailable even with Skip Local on', () => {
@@ -87,8 +87,8 @@ describe('skip-local-settings (#67)', () => {
             expect(IsRowReadingSkipLocalSubAgent('Skip: Visualizer')).toBe(true);
             expect(CanUseSkipLocalTool('Run Ad-hoc Query', settings).Allowed).toBe(false);
             expect(CanUseSkipLocalTool('Execute Code', settings).Allowed).toBe(false);
-            expect(CanUseSkipLocalTool('run-ad-hoc-query', settings).Allowed).toBe(false);
-            expect(CanUseSkipLocalTool('execute-code', settings).Allowed).toBe(false);
+            expect(CanUseSkipLocalTool('Run Ad-hoc Query', settings).Allowed).toBe(false);
+            expect(CanUseSkipLocalTool('Execute Code', settings).Allowed).toBe(false);
 
             const statuses = GetSkipLocalSubAgentStatuses(settings);
             expect(statuses.filter(s => s.ReadsRows).every(s => !s.Allowed)).toBe(true);

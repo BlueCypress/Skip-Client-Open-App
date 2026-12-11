@@ -25,7 +25,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@askskip/core-entities": "0.3.11"
+    "@askskip/core-entities": "0.3.11",
+    "@askskip/settings": "0.3.11"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

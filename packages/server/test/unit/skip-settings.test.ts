@@ -45,7 +45,7 @@ describe('skip-settings (#69)', () => {
         expect(ParseSkipClientSettings([])).toEqual(DEFAULT_SKIP_CLIENT_SETTINGS);
 
         expect(ParseSkipClientSettings([
-            { Key: 'dataSharingLevel', Value: 'schema' },
+            { Key: 'dataSharingLevel', Value: 'schema-profiles-and-sample-rows' },
             { Key: 'includeAgentNotes', Value: '0' },
             { Key: 'enableSkipLocal', Value: 'true' },
             { Key: 'allowRunAdHocQuery', Value: '1' },
@@ -53,7 +53,7 @@ describe('skip-settings (#69)', () => {
             { Key: 'skipLocalMaxRows', Value: '125' },
             { Key: 'skipLocalColumnMaxLength', Value: '120' },
         ])).toEqual({
-            DataSharingLevel: SkipDataSharingLevel.Schema,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
             IncludeAgentNotes: false,
             EnableSkipLocal: true,
             AllowRunAdHocQuery: true,
@@ -74,6 +74,17 @@ describe('skip-settings (#69)', () => {
             SkipLocalMaxRows: 100,
             SkipLocalColumnMaxLength: 250,
         });
+
+        // Below full sharing, both tools are off in the loaded settings whatever their rows say (#67 L3)
+        const belowFullSharing = ParseSkipClientSettings([
+            { Key: 'dataSharingLevel', Value: 'schema-and-profiles' },
+            { Key: 'enableSkipLocal', Value: 'true' },
+            { Key: 'allowRunAdHocQuery', Value: 'true' },
+            { Key: 'allowExecuteCode', Value: 'true' },
+        ]);
+        expect(belowFullSharing.EnableSkipLocal).toBe(true);
+        expect(belowFullSharing.AllowRunAdHocQuery).toBe(false);
+        expect(belowFullSharing.AllowExecuteCode).toBe(false);
 
         // Out-of-range numeric settings are clamped to hard bounds (L4)
         expect(ParseSkipClientSettings([
