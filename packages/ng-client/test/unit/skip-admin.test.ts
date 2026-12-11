@@ -13,6 +13,7 @@ import {
     SKIP_ADMIN_ROLE_ID,
     SKIP_ADMIN_ROLE_NAME,
     SkipAdminAccessResourceComponent,
+    SkipAdminQueriesResourceComponent,
 } from '../../src/public-api.js';
 
 describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
@@ -82,5 +83,26 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
         expect(pkgJson.peerDependencies?.['@angular/core']).toBeDefined();
         expect(pkgJson.peerDependencies?.['@memberjunction/ng-shared']).toBeDefined();
         expect(pkgJson.peerDependencies?.['@progress/kendo-angular-buttons']).toBeDefined();
+    });
+
+    it('registers SkipAdminQueriesResource in MJGlobal ClassFactory and activates the Queries tab in SQL Server + PG migrations (#80)', () => {
+        registerSkipAdmin();
+        const reg = MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminQueriesResource');
+        expect(reg).toBeDefined();
+        expect(reg?.SubClass).toBe(SkipAdminQueriesResourceComponent);
+
+        const sqlServerMigration = readFileSync(
+            resolve(import.meta.dirname, '../../../../migrations/V202612111100__skip_admin_activate_queries_tab.sql'),
+            'utf8',
+        );
+        const pgMigration = readFileSync(
+            resolve(import.meta.dirname, '../../../../migrations-pg/V202612111100__skip_admin_activate_queries_tab.pg.sql'),
+            'utf8',
+        );
+        for (const migrationSql of [sqlServerMigration, pgMigration]) {
+            expect(migrationSql).toContain(SKIP_ADMIN_APP_ID);
+            expect(migrationSql).toContain('"DriverClass":"SkipAdminQueriesResource","Status":"Pending"');
+            expect(migrationSql).toContain('"DriverClass":"SkipAdminQueriesResource","Status":"Active"');
+        }
     });
 });
