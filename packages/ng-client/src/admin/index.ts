@@ -60,6 +60,7 @@ export {
     type SkipAdminQueryCatalogView,
     type SkipAdminQueryRow,
 } from './queries/skip-queries.logic.js';
+export { SkipAdminSettingsResourceComponent } from './settings/skip-admin-settings-resource.component.js';
 export {
     DATA_SHARING_LEVEL_OPTIONS,
     CheckSettingsPageCapabilities,

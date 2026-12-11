@@ -10,3 +10,4 @@ export * from './generated/entity_subclasses.js';
 export * from './custom/SkipClientSettingEntityExtended.js';
 export * from './operations/GetEntityCatalogResolutionOperation.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperation.js';
+export * from './operations/GetSkipLocalModelSummariesOperation.js';

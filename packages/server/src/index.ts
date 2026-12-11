@@ -28,6 +28,7 @@ export * from './skip-middleware.js';
 export * from './query-catalog.js';
 export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
+export * from './operations/GetSkipLocalModelSummariesOperationServer.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
