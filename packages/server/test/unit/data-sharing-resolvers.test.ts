@@ -13,9 +13,12 @@ vi.mock('../../src/skip-settings.js', async (importOriginal) => {
             DataSharingLevel: currentLevel,
             IncludeAgentNotes: true,
         })),
-        ResolveSkipSystemUser: vi.fn((u: UserInfo | undefined) => u),
     };
 });
+
+vi.mock('../../src/skip-service-user.js', () => ({
+    FindSkipServiceUser: vi.fn(() => ({ ID: 'svc-1', Email: 'skip-service@skip.internal' }) as unknown as UserInfo),
+}));
 
 vi.mock('@memberjunction/server', () => ({
     AppContext: class {},
@@ -25,6 +28,13 @@ vi.mock('@memberjunction/server', () => ({
             return true;
         }
     },
+}));
+
+const mockEntityAllowed = vi.fn();
+const mockExcludedFields = vi.fn();
+vi.mock('../../src/entity-catalog-rules.js', () => ({
+    IsEntityAllowedInSkipCatalog: (...args: unknown[]) => mockEntityAllowed(...args),
+    GetFieldsExcludedFromSkipCatalog: (...args: unknown[]) => mockExcludedFields(...args),
 }));
 
 const mockExecuteFromSpec = vi.fn();
@@ -73,6 +83,35 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
     beforeEach(() => {
         vi.clearAllMocks();
         currentLevel = SkipDataSharingLevel.SchemaProfilesAndSampleRows;
+        mockEntityAllowed.mockResolvedValue(true);
+        mockExcludedFields.mockResolvedValue(new Set<string>());
+    });
+
+    it('ProfileEntityFieldsResolver refuses an entity excluded from the Skip catalog', async () => {
+        mockEntityAllowed.mockResolvedValue(false);
+        const res = await new ProfileEntityFieldsResolver().ProfileEntityFields({ EntityName: 'Orders' }, FAKE_CONTEXT as never);
+
+        expect(res.Success).toBe(false);
+        expect(res.UnavailableReason).toBe('not-authorized');
+        expect(mockGetProfile).not.toHaveBeenCalled();
+    });
+
+    it('ProfileEntityFieldsResolver leaves out columns excluded from the Skip catalog', async () => {
+        mockExcludedFields.mockResolvedValue(new Set(['ssn']));
+        mockGetProfile.mockResolvedValue({ EntityName: 'Orders', RowCount: 42, Columns: [{ Name: 'Total' }, { Name: 'SSN' }] });
+        const res = await new ProfileEntityFieldsResolver().ProfileEntityFields({ EntityName: 'Orders' }, FAKE_CONTEXT as never);
+
+        expect(res.Success).toBe(true);
+        expect(JSON.parse(res.Profile ?? '{}').Columns).toEqual([{ Name: 'Total' }]);
+    });
+
+    it('ProfileEntityFieldsResolver returns an error, not a profile, when the catalog rules cannot be read', async () => {
+        mockEntityAllowed.mockRejectedValue(new Error('rules could not be read'));
+        const res = await new ProfileEntityFieldsResolver().ProfileEntityFields({ EntityName: 'Orders' }, FAKE_CONTEXT as never);
+
+        expect(res.Success).toBe(false);
+        expect(res.UnavailableReason).toBe('error');
+        expect(mockGetProfile).not.toHaveBeenCalled();
     });
 
     it('ProfileEntityFieldsResolver returns not-authorized at schema level without calling EntityProfileService', async () => {
@@ -113,7 +152,7 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
 
         expect(res.Success).toBe(true);
         expect(res.Results).toBeUndefined();
-        expect(res.RowCount).toBe(0);
+        expect(res.RowCount).toBe(1);
         expect(res.Profile).toBeUndefined();
         expect(res.ProfileUnavailableReason).toBe('not-authorized');
     });
@@ -138,7 +177,7 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
 
         expect(res.Success).toBe(true);
         expect(res.Results).toBeUndefined();
-        expect(res.RowCount).toBe(0);
+        expect(res.RowCount).toBe(2);
         expect(res.Profile).toBeDefined();
         expect(res.ProfileUnavailableReason).toBeUndefined();
     });

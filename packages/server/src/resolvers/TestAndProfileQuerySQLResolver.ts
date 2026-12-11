@@ -71,7 +71,8 @@ import {
     type TestAndProfileQuerySQLInput as TestAndProfileQuerySQLInputContract,
     type TestAndProfileQuerySQLResult as TestAndProfileQuerySQLResultContract,
 } from '@askskip/types';
-import { LoadSkipClientSettings, ResolveSkipSystemUser } from '../skip-settings.js';
+import { LoadSkipClientSettings } from '../skip-settings.js';
+import { FindSkipServiceUser } from '../skip-service-user.js';
 import { applyWidthCap, classifyColumns, type ProfileColumn } from './profile/columnTypes.js';
 import { buildProfileSQL, planProfileAggregates } from './profile/buildProfileSQL.js';
 import { computeProfileAggregatesInMemory } from './profile/inMemoryProfile.js';
@@ -196,7 +197,7 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
                 return failure('Read-only data source is not available. TestAndProfileQuerySQL requires a read-only connection for security.');
             }
 
-            const clientSettings = await LoadSkipClientSettings(ResolveSkipSystemUser(context.userPayload.userRecord));
+            const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
             const allowSampleRows = clientSettings.DataSharingLevel === SkipDataSharingLevel.SchemaProfilesAndSampleRows;
             const allowProfiles = clientSettings.DataSharingLevel !== SkipDataSharingLevel.Schema;
 
@@ -473,9 +474,12 @@ function failure(message: string): TestAndProfileQuerySQLResult {
     return { Success: false, RowCount: 0, ExecutionTime: 0, ErrorMessage: message };
 }
 
-/** Strips row payloads when `dataSharingLevel` disallows sample rows from leaving the client database. */
+/**
+ * Withholds the rows when `dataSharingLevel` disallows sample rows from leaving the client database.
+ * `RowCount` is kept: the query ran, and a zero would tell Skip it returned no results.
+ */
 function stripResultRows(result: TestAndProfileQuerySQLResult): TestAndProfileQuerySQLResult {
-    return { ...result, Results: undefined, RowCount: 0 };
+    return { ...result, Results: undefined };
 }
 
 function describe(error: unknown): string {

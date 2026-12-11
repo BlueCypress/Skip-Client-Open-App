@@ -1,9 +1,10 @@
 /**
- * @askskip/core-entities — Generated MemberJunction entity subclasses for `skip_client`.
+ * @askskip/core-entities
  *
- * Populated by `mj codegen` (via repo-root `mj.config.cjs`) as `skip_client` tables
- * are added in subsequent PRs (#69, #68, #24). Imported by `@askskip/server` for its
- * `@RegisterClass` side effects.
+ * MemberJunction Entity subclasses generated for the `skip_client` schema, and the Remote Operations the Skip Admin
+ * pages call. Imported by `@askskip/server` and `@askskip/ng-client` to trigger the `@RegisterClass` side effects.
  */
 export const SKIP_CLIENT_ENTITIES_PACKAGE = '@askskip/core-entities' as const;
 export * from './generated/entity_subclasses.js';
+export * from './operations/GetEntityCatalogResolutionOperation.js';
+export * from './operations/GetExposedQueryCategoryResolutionOperation.js';

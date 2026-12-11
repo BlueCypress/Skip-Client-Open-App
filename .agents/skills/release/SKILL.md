@@ -1,6 +1,6 @@
 ---
 name: release
-description: Prepare a new Skip Client release by analyzing changes since the last git tag, determining the version bump (patch/minor/major), updating package.json files, and adding a CHANGELOG entry.
+description: Only when the user explicitly asks to prepare a Skip Client release. Analyzes changes since the last git tag, determines the version bump (patch/minor/major), updates the package.json files, and adds a CHANGELOG entry.
 disable-model-invocation: true
 allowed-tools: Bash(git *) Read Edit Grep Glob
 ---
@@ -9,9 +9,16 @@ allowed-tools: Bash(git *) Read Edit Grep Glob
 
 Analyze all changes since the last release tag and prepare the next version.
 
+## Limits
+
+- Run only read-only `git` commands (`git describe`, `git log`, `git diff`). Don't run npm, build, or other shell commands.
+- Edit only the four `package.json` files and `CHANGELOG.md` listed in Step 5.
+- Don't commit, tag, push, publish, or dispatch GitHub workflows unless the user asks. The user reviews and commits the release.
+
 ## Step 1: Gather Context
 
-Run these commands to understand what changed:
+Run these commands to understand what changed (Claude Code runs them for you and shows the output below each
+block; if no output appears, run them yourself):
 
 ```!
 git describe --tags --abbrev=0 2>/dev/null || echo "no-tags-yet"
