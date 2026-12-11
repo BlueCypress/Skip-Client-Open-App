@@ -30,6 +30,13 @@ vi.mock('@memberjunction/server', () => ({
     },
 }));
 
+const mockEntityAllowed = vi.fn();
+const mockExcludedFields = vi.fn();
+vi.mock('../../src/entity-catalog-rules.js', () => ({
+    IsEntityAllowedInSkipCatalog: (...args: unknown[]) => mockEntityAllowed(...args),
+    GetFieldsExcludedFromSkipCatalog: (...args: unknown[]) => mockExcludedFields(...args),
+}));
+
 const mockExecuteFromSpec = vi.fn();
 vi.mock('@memberjunction/core', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@memberjunction/core')>();
@@ -76,6 +83,35 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
     beforeEach(() => {
         vi.clearAllMocks();
         currentLevel = SkipDataSharingLevel.SchemaProfilesAndSampleRows;
+        mockEntityAllowed.mockResolvedValue(true);
+        mockExcludedFields.mockResolvedValue(new Set<string>());
+    });
+
+    it('ProfileEntityFieldsResolver refuses an entity excluded from the Skip catalog', async () => {
+        mockEntityAllowed.mockResolvedValue(false);
+        const res = await new ProfileEntityFieldsResolver().ProfileEntityFields({ EntityName: 'Orders' }, FAKE_CONTEXT as never);
+
+        expect(res.Success).toBe(false);
+        expect(res.UnavailableReason).toBe('not-authorized');
+        expect(mockGetProfile).not.toHaveBeenCalled();
+    });
+
+    it('ProfileEntityFieldsResolver leaves out columns excluded from the Skip catalog', async () => {
+        mockExcludedFields.mockResolvedValue(new Set(['ssn']));
+        mockGetProfile.mockResolvedValue({ EntityName: 'Orders', RowCount: 42, Columns: [{ Name: 'Total' }, { Name: 'SSN' }] });
+        const res = await new ProfileEntityFieldsResolver().ProfileEntityFields({ EntityName: 'Orders' }, FAKE_CONTEXT as never);
+
+        expect(res.Success).toBe(true);
+        expect(JSON.parse(res.Profile ?? '{}').Columns).toEqual([{ Name: 'Total' }]);
+    });
+
+    it('ProfileEntityFieldsResolver returns an error, not a profile, when the catalog rules cannot be read', async () => {
+        mockEntityAllowed.mockRejectedValue(new Error('rules could not be read'));
+        const res = await new ProfileEntityFieldsResolver().ProfileEntityFields({ EntityName: 'Orders' }, FAKE_CONTEXT as never);
+
+        expect(res.Success).toBe(false);
+        expect(res.UnavailableReason).toBe('error');
+        expect(mockGetProfile).not.toHaveBeenCalled();
     });
 
     it('ProfileEntityFieldsResolver returns not-authorized at schema level without calling EntityProfileService', async () => {

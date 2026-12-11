@@ -26,9 +26,11 @@ export * from './skip-agent.js';
 export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
 export * from './query-catalog.js';
+export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
+export * from './entity-catalog-rules.js';
 export * from './generated/generated.js';
 
 /**

@@ -53,6 +53,15 @@ import {
 } from './skip-settings.js';
 import { FindSkipServiceUser } from './skip-service-user.js';
 import {
+    EMPTY_ENTITY_CATALOG_RULES,
+    ENTITY_CATALOG_RULE_ENTITY_NAMES,
+    EvaluateEntityInclusion,
+    EvaluateFieldInclusion,
+    InvalidateEntityCatalogRulesCache,
+    LoadEntityCatalogRules,
+    type EntityCatalogRuleSet,
+} from './entity-catalog-rules.js';
+import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
     confirmCallbackKeyDelivered,
@@ -317,6 +326,8 @@ export class SkipSDK {
      * metadata. There is NO wall-clock expiry — see {@link buildEntities} for what retires it.
      */
     private static __entityCache: EntityInfo[] | null = null;
+    /** The catalog rule set `__entityCache` was filtered with. */
+    private static __entityCacheRules: EntityCatalogRuleSet | null = null;
 
     /**
      * When the payload was last built. Read only to report the gap between builds in the build
@@ -682,7 +693,8 @@ export class SkipSDK {
         includeCallbackAuth: boolean
     ): Promise<Partial<SkipAPIRequest>> {
         const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
-        const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
+        const catalogRules = includeEntities ? await LoadEntityCatalogRules() : EMPTY_ENTITY_CATALOG_RULES;
+        const entities = includeEntities ? this.buildEntities(forceEntityRefresh, catalogRules) : [];
         const queries = includeQueries ? await this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
             ? await this.buildAgentNotes(contextUser)
@@ -764,11 +776,14 @@ export class SkipSDK {
      *
      * Originally copied from AskSkipResolver.BuildSkipEntities.
      */
-    private buildEntities(forceRefresh: boolean): EntityInfo[] {
+    private buildEntities(forceRefresh: boolean, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo[] {
         SkipSDK.ensureMetadataEventSubscription();
         SkipSDK.applyPendingScopeChange();
 
-        const cached = SkipSDK.__entityCache;
+        // The rule loader returns the same object until the rows change, so a different object means
+        // the cached payload was filtered by older rules (a save through another MJAPI instance
+        // raises no event here; the loader's TTL picks it up).
+        const cached = SkipSDK.__entityCacheRules === catalogRules ? SkipSDK.__entityCache : null;
         if (cached && !forceRefresh) {
             return cached;
         }
@@ -783,9 +798,10 @@ export class SkipSDK {
             : `${Math.round((Date.now() - SkipSDK.__lastRefreshTime) / 1000)}s since last build`;
         LogStatus(`[SkipSDK] Building Skip entities cache (${cached ? 'forced refresh' : 'no cached payload'}, ${sinceLast})`);
 
-        const result = this.refreshSkipEntities(provider);
+        const result = this.refreshSkipEntities(provider, catalogRules);
         SkipSDK.__lastRefreshTime = Date.now();
         SkipSDK.__entityCache = result.cacheable ? result.entities : null;
+        SkipSDK.__entityCacheRules = catalogRules;
         return result.entities;
     }
 
@@ -825,6 +841,12 @@ export class SkipSDK {
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
         if (!entityName) {
+            return;
+        }
+        if (ENTITY_CATALOG_RULE_ENTITY_NAMES.has(entityName)) {
+            InvalidateEntityCatalogRulesCache();
+            SkipSDK.__entityCache = null;
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip entity catalog cache`);
             return;
         }
         if (entityName === SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME.toLowerCase()) {
@@ -1341,17 +1363,17 @@ export class SkipSDK {
      * payload in place. An entity that fails to build is dropped and logged; that failure is
      * deterministic, so retrying it on every request would only repeat the work.
      */
-    private refreshSkipEntities(provider: IMetadataProvider): EntityBuildResult {
+    private refreshSkipEntities(provider: IMetadataProvider, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityBuildResult {
         try {
             if (provider.Entities.length === 0) {
                 LogError('[SkipSDK.refreshSkipEntities] The provider has no entity metadata loaded yet — not caching the empty result');
                 return { entities: [], cacheable: false };
             }
-            const entities = this.selectEntitiesForSkip(provider);
+            const entities = this.selectEntitiesForSkip(provider, catalogRules);
 
             // buildEntityForSkip returns null on failure — those must not reach the
             // cached payload, where they would serialize as literal nulls for Skip.
-            const built = entities.map((e) => this.buildEntityForSkip(e));
+            const built = entities.map((e) => this.buildEntityForSkip(e, catalogRules));
             const result = built.filter((entity): entity is EntityInfo => entity !== null);
             const droppedNames = entities.filter((_, i) => built[i] === null).map((e) => e.Name);
             if (droppedNames.length > 0) {
@@ -1371,7 +1393,7 @@ export class SkipSDK {
      * Picks the entities Skip should see: those outside the configured excluded schemas (or
      * explicitly re-included from them) whose scope includes AI.
      */
-    private selectEntitiesForSkip(md: IMetadataProvider): EntityInfo[] {
+    private selectEntitiesForSkip(md: IMetadataProvider, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo[] {
         const skipConfig = getSkipConfig();
 
         // Diagnostic logging
@@ -1379,24 +1401,9 @@ export class SkipSDK {
         LogStatus(`[SkipSDK.refreshSkipEntities] Config excludeSchemas: ${JSON.stringify(skipConfig.entitiesToSend?.excludeSchemas)}`);
         LogStatus(`[SkipSDK.refreshSkipEntities] Config includeEntitiesFromExcludedSchemas: ${JSON.stringify(skipConfig.entitiesToSend?.includeEntitiesFromExcludedSchemas)}`);
 
-        const skipSpecialIncludeEntities = (skipConfig.entitiesToSend?.includeEntitiesFromExcludedSchemas ?? [])
-            .map((e) => e.trim().toLowerCase());
-
-        // Get the list of entities
-        const entities = md.Entities.filter((e) => {
-            if (!(skipConfig.entitiesToSend?.excludeSchemas ?? []).includes(e.SchemaName) ||
-                skipSpecialIncludeEntities.includes(e.Name.trim().toLowerCase())) {
-                const sd = e.ScopeDefault?.trim();
-                if (sd && sd.length > 0) {
-                    const scopes = sd.split(',').map((s) => s.trim().toLowerCase()) ?? ['all'];
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai') || skipSpecialIncludeEntities.includes(e.Name.trim().toLowerCase());
-                }
-                else {
-                    return true; // no scope, so include it
-                }
-            }
-            return false;
-        });
+        const entities = md.Entities.filter((e) =>
+            EvaluateEntityInclusion(e, catalogRules, skipConfig.entitiesToSend).Included,
+        );
 
         LogStatus(`[SkipSDK.refreshSkipEntities] Filtered entities count: ${entities.length}`);
         if (entities.length === 0) {
@@ -1413,14 +1420,11 @@ export class SkipSDK {
      * CHECK constraints, or from value lists in additionalSchemaInfo — and are passed through
      * untouched. The SDK does not query the database for possible values.
      */
-    private buildEntityForSkip(e: EntityInfo): EntityInfo | null {
+    private buildEntityForSkip(e: EntityInfo, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo | null {
         try {
-            // Filter fields by scope (only include fields visible to AI)
+            // Filter fields by instance field rules + ScopeDefault (only include fields visible to AI)
             const fields = e.Fields
-                .filter((f) => {
-                    const scopes = f.ScopeDefault?.split(',').map((s) => s.trim().toLowerCase());
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai');
-                })
+                .filter((f) => EvaluateFieldInclusion(f, catalogRules).Included)
                 .map((f) => ({ ...f.toJSON(), EntityFieldValues: f.EntityFieldValues }));
 
             // Clone the entity via toJSON, then swap in the filtered fields and Skip-specific

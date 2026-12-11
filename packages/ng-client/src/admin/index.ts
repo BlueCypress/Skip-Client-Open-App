@@ -77,3 +77,12 @@ export {
     type SkipDataSharingLevelValue,
     type SkipSettingRowRecord,
 } from './settings/skip-settings.logic.js';
+export {
+    ENTITY_CATALOG_RULE_ENTITY_NAME,
+    ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
+    SCHEMA_CATALOG_RULE_ENTITY_NAME,
+    CheckDataAccessCapabilities,
+    ComputeCatalogOverrideDiff,
+    type CatalogOverrideDiff,
+    type DataAccessPageCapabilities,
+} from './data-access/skip-data-access.logic.js';
