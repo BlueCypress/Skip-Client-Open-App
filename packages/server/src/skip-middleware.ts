@@ -36,6 +36,7 @@ import { SkipSDK } from './skip-sdk.js';
 import { APP_OWNED_SCOPE_PATHS, REQUIRED_SCOPE_PATHS } from './skip-callback-key-provisioner.js';
 import { markRegistryReconciled } from './registry-reconciler.js';
 import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
+import { CreateSkipCatalogEnforcementSchemaTransformer } from './sql-catalog-guard.js';
 
 // Side-effect import: ensure SkipProxyAgent's @RegisterClass(BaseAgent, 'SkipProxyAgent') runs.
 import './skip-agent.js';
@@ -249,6 +250,14 @@ export class SkipMiddleware extends BaseServerMiddleware {
      */
     GetResolverPaths(): string[] {
         return [path.join(MODULE_DIR, 'resolvers', '*Resolver.{js,ts}')];
+    }
+
+    /**
+     * Wraps MJ's generic GraphQL query and RunView resolvers to enforce Skip Data Access
+     * entity & field catalog exclusions whenever the caller is the Skip Service Account (#81).
+     */
+    override GetSchemaTransformers() {
+        return [CreateSkipCatalogEnforcementSchemaTransformer()];
     }
 
     /**

@@ -47,6 +47,7 @@ import {
     type TestQuerySQLBatchResult as TestQuerySQLBatchResultContract,
 } from '@askskip/types';
 import { ProfileQueryDependencySpecInput } from './TestAndProfileQuerySQLResolver.js';
+import { CheckSQLAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
 
 // ════════════════════════════════════════════════════════════════════
 // GraphQL types
@@ -181,6 +182,21 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
     /** Runs one item through MJ's TestQuerySQL; never throws. */
     private async runItem(item: TestQuerySQLBatchItemInput, index: number, context: AppContext): Promise<TestQuerySQLBatchItemResult> {
         try {
+            const provider = GetReadOnlyProvider(context.providers, { allowFallbackToReadWrite: false });
+            const catalogCheck = await CheckSQLAgainstSkipCatalogRules(
+                item.SQL,
+                provider?.PlatformKey,
+                item.Dependencies,
+                context.userPayload?.userRecord,
+            );
+            if (!catalogCheck.Allowed) {
+                return {
+                    Success: false,
+                    RowCount: 0,
+                    ExecutionTime: 0,
+                    ErrorMessage: catalogCheck.ErrorMessage || 'Query blocked by Skip Data Access exclusion rules.',
+                };
+            }
             return await this.testQuerySQL.TestQuerySQL(item, context);
         } catch (error: unknown) {
             LogError(error);

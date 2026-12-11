@@ -20,6 +20,10 @@ vi.mock('../../src/skip-service-user.js', () => ({
     FindSkipServiceUser: vi.fn(() => ({ ID: 'svc-1', Email: 'skip-service@skip.internal' }) as unknown as UserInfo),
 }));
 
+vi.mock('../../src/sql-catalog-guard.js', () => ({
+    CheckSQLAgainstSkipCatalogRules: vi.fn(async () => ({ Allowed: true, Violations: [] })),
+}));
+
 vi.mock('@memberjunction/server', () => ({
     AppContext: class {},
     GetReadOnlyProvider: vi.fn(() => ({ PlatformKey: 'sqlserver' })),
