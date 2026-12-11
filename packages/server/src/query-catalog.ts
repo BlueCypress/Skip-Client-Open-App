@@ -7,6 +7,7 @@ import { LogError, Metadata, RunView } from '@memberjunction/core';
 import type { MJQueryEntityExtended, QueryEngine } from '@memberjunction/core-entities';
 import { UUIDsEqual } from '@memberjunction/global';
 import { getDbType } from '@askskip/core';
+import type { SkipQueryCategoryExposureResolution } from '@askskip/core-entities';
 import { IsExposedQueryCategory, type SkipCatalogItemRequest, type SkipQueryCategoryTreeEntry, type SkipQueryInfo } from '@askskip/types';
 import { CanonicalizeCatalogItem, HashCatalogItemContent, type SkipCatalogItem } from '@askskip/types/catalog';
 import { GetSkipServiceUser } from './skip-service-user.js';
@@ -84,9 +85,14 @@ export const SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME = 'Skip Client: Expo
 
 /** Per-category override row from `skip_client.ExposedQueryCategory` (#68). */
 export interface ExposedQueryCategoryOverride {
+    /** The row's own ID, when the caller needs to point back at it. */
+    readonly ID?: string;
     readonly QueryCategoryID: string;
     readonly IsExposed: boolean;
 }
+
+/** Where the base set came from: the `skip.config.cjs` list or the built-in defaults. */
+export type ExposedQueryCategoryBaseSource = 'default' | 'config';
 
 /** Short backstop TTL (5s); primary invalidation happens immediately on entity save/delete events. */
 const EXPOSED_CATEGORIES_CACHE_TTL_MS = 5_000;
@@ -96,69 +102,90 @@ interface CachedOverrides {
     ExpiresAt: number;
 }
 
+interface InFlightOverridesLoad {
+    Generation: number;
+    Result: Promise<ExposedQueryCategoryOverride[]>;
+}
+
 let cachedOverrides: CachedOverrides | null = null;
 let lastKnownGoodOverrides: ExposedQueryCategoryOverride[] = [];
-let inFlightOverridesLoad: Promise<ExposedQueryCategoryOverride[]> | null = null;
+let inFlightOverridesLoad: InFlightOverridesLoad | null = null;
+/** Bumped by every invalidation, so a read that started before one is neither cached nor shared afterwards. */
+let overridesGeneration = 0;
 
 /** Clears the in-memory exposed-category TTL cache so the next request re-reads `skip_client.ExposedQueryCategory`. */
 export function InvalidateExposedQueryCategoriesCache(): void {
     cachedOverrides = null;
+    overridesGeneration++;
 }
 
-/** Resets all module-level cache state (for unit tests). */
-export function ResetExposedQueryCategoriesStateForTests(): void {
-    cachedOverrides = null;
-    lastKnownGoodOverrides = [];
-    inFlightOverridesLoad = null;
+/** The nearest ancestor of the category (not the category itself) that has an override row. Cycle-guarded. */
+function findNearestAncestorOverride(
+    categoryID: string,
+    parentByID: ReadonlyMap<string, string | null>,
+    overrideByID: ReadonlyMap<string, ExposedQueryCategoryOverride>,
+): ExposedQueryCategoryOverride | undefined {
+    const visited = new Set<string>([categoryID]);
+    let currentID = parentByID.get(categoryID) ?? null;
+    while (currentID && !visited.has(currentID)) {
+        visited.add(currentID);
+        const row = overrideByID.get(currentID);
+        if (row) return row;
+        currentID = parentByID.get(currentID) ?? null;
+    }
+    return undefined;
 }
 
 /**
- * Resolves the effective set of exposed `QueryCategoryID`s (lowercased) using per-category
- * overrides on top of `baseRoots` (`configRoots` when configured, else `defaultRoots`) (#68).
+ * Every query category's exposure and what decided it, sorted by path (#68). The catalog and the Skip Admin Queries
+ * page both read this, so the page always shows what the catalog sends.
  *
- * For each category, walks up `ParentID` (cycle-guarded):
- * - The **nearest ancestor** (including the category itself) with a row in `overrides` wins:
- *   `IsExposed = true` exposes it, `IsExposed = false` hides it.
- * - If no ancestor has an override row, falls back to `IsExposedQueryCategory(path, baseRoots)`.
- * - With no override rows, behavior is identical to `BuildExposedQueries(qe, baseRoots)`.
+ * - A category's own row in `overrides` wins: `IsExposed = true` exposes it, `false` hides it.
+ * - Otherwise the nearest ancestor's row wins.
+ * - Otherwise the category follows `baseRoots` (`IsExposedQueryCategory`).
  */
+export function ResolveExposedQueryCategories(
+    qe: QueryEngine,
+    overrides: readonly ExposedQueryCategoryOverride[],
+    baseRoots: readonly string[],
+    baseSource: ExposedQueryCategoryBaseSource,
+): SkipQueryCategoryExposureResolution[] {
+    const parentByID = new Map(qe.Categories.map((c) => [c.ID.toLowerCase(), c.ParentID ? c.ParentID.toLowerCase() : null]));
+    const overrideByID = new Map(overrides.map((row) => [row.QueryCategoryID.trim().toLowerCase(), row]));
+
+    return qe.Categories
+        .map((category): SkipQueryCategoryExposureResolution => {
+            const id = category.ID.toLowerCase();
+            const categoryPath = QueryCategoryPath(qe, category.ID);
+            const ownRow = overrideByID.get(id);
+            const ancestorRow = findNearestAncestorOverride(id, parentByID, overrideByID);
+            const baseExposed = IsExposedQueryCategory(categoryPath, baseRoots);
+            const inheritedExposed = ancestorRow ? ancestorRow.IsExposed : baseExposed;
+            const inheritedSource = ancestorRow ? 'inherited-row' : baseExposed ? baseSource : 'none';
+            return {
+                CategoryID: category.ID,
+                CategoryPath: categoryPath,
+                EffectiveExposed: ownRow ? ownRow.IsExposed : inheritedExposed,
+                InheritedExposed: inheritedExposed,
+                Source: ownRow ? 'row' : inheritedSource,
+                OverrideState: ownRow ? (ownRow.IsExposed ? 'expose' : 'hide') : 'inherit',
+                OverrideRowID: ownRow?.ID ?? null,
+            };
+        })
+        .sort((a, b) => a.CategoryPath.localeCompare(b.CategoryPath));
+}
+
+/** The exposed `QueryCategoryID`s (lowercased) after applying `overrides` on top of `baseRoots` (#68). */
 export function ResolveEffectiveExposedCategoryIDs(
     qe: QueryEngine,
     overrides: readonly ExposedQueryCategoryOverride[],
     baseRoots: readonly string[],
 ): Set<string> {
-    const byId = new Map(qe.Categories.map((c) => [c.ID.toLowerCase(), c]));
-    const overrideById = new Map<string, boolean>();
-    for (const row of overrides) {
-        const key = row.QueryCategoryID.trim().toLowerCase();
-        if (key) overrideById.set(key, row.IsExposed);
-    }
-
-    const effective = new Set<string>();
-    for (const cat of qe.Categories) {
-        const catIdLower = cat.ID.toLowerCase();
-        let decided: boolean | undefined;
-        let currentId: string | null | undefined = catIdLower;
-        const visited = new Set<string>();
-
-        while (currentId && !visited.has(currentId)) {
-            visited.add(currentId);
-            if (overrideById.has(currentId)) {
-                decided = overrideById.get(currentId);
-                break;
-            }
-            const node = byId.get(currentId);
-            currentId = node?.ParentID ? node.ParentID.toLowerCase() : null;
-        }
-
-        if (decided === undefined) {
-            decided = IsExposedQueryCategory(QueryCategoryPath(qe, cat.ID), baseRoots);
-        }
-        if (decided) {
-            effective.add(catIdLower);
-        }
-    }
-    return effective;
+    return new Set(
+        ResolveExposedQueryCategories(qe, overrides, baseRoots, 'default')
+            .filter((c) => c.EffectiveExposed)
+            .map((c) => c.CategoryID.toLowerCase()),
+    );
 }
 
 /**
@@ -201,8 +228,7 @@ export async function LoadExposedQueryCategoryOverrides(
     options: LoadExposedQueryCategoryOverridesOptions = {},
 ): Promise<ExposedQueryCategoryOverride[]> {
     const ttlMs = options.CacheTtlMs ?? EXPOSED_CATEGORIES_CACHE_TTL_MS;
-    const now = Date.now();
-    if (ttlMs > 0 && cachedOverrides && cachedOverrides.ExpiresAt > now) {
+    if (ttlMs > 0 && cachedOverrides && cachedOverrides.ExpiresAt > Date.now()) {
         return cachedOverrides.Value;
     }
 
@@ -210,25 +236,28 @@ export async function LoadExposedQueryCategoryOverrides(
         return [];
     }
 
-    if (inFlightOverridesLoad) {
-        return inFlightOverridesLoad;
+    if (inFlightOverridesLoad?.Generation === overridesGeneration) {
+        return inFlightOverridesLoad.Result;
     }
 
-    inFlightOverridesLoad = loadOverridesInner(ttlMs);
+    const load: InFlightOverridesLoad = { Generation: overridesGeneration, Result: loadOverridesInner(ttlMs, overridesGeneration) };
+    inFlightOverridesLoad = load;
     try {
-        return await inFlightOverridesLoad;
+        return await load.Result;
     } finally {
-        inFlightOverridesLoad = null;
+        if (inFlightOverridesLoad === load) {
+            inFlightOverridesLoad = null;
+        }
     }
 }
 
-async function loadOverridesInner(ttlMs: number): Promise<ExposedQueryCategoryOverride[]> {
+async function loadOverridesInner(ttlMs: number, generation: number): Promise<ExposedQueryCategoryOverride[]> {
     try {
         const serviceUser = GetSkipServiceUser();
         const rv = new RunView();
-        const result = await rv.RunView<{ QueryCategoryID?: string | null; IsExposed?: boolean | number | null }>({
+        const result = await rv.RunView<{ ID?: string | null; QueryCategoryID?: string | null; IsExposed?: boolean | number | null }>({
             EntityName: SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
-            Fields: ['QueryCategoryID', 'IsExposed'],
+            Fields: ['ID', 'QueryCategoryID', 'IsExposed'],
             ResultType: 'simple',
         }, serviceUser);
         if (!result.Success) {
@@ -240,13 +269,17 @@ async function loadOverridesInner(ttlMs: number): Promise<ExposedQueryCategoryOv
             const id = (r.QueryCategoryID ?? '').trim();
             if (!id) continue;
             overrides.push({
+                ...(r.ID ? { ID: r.ID } : {}),
                 QueryCategoryID: id,
                 IsExposed: r.IsExposed === undefined || r.IsExposed === null ? true : Boolean(r.IsExposed),
             });
         }
-        lastKnownGoodOverrides = overrides;
-        if (ttlMs > 0) {
-            cachedOverrides = { Value: overrides, ExpiresAt: Date.now() + ttlMs };
+        // A read that an invalidation overtook may predate the write that caused it, so its rows are not kept.
+        if (generation === overridesGeneration) {
+            lastKnownGoodOverrides = overrides;
+            if (ttlMs > 0) {
+                cachedOverrides = { Value: overrides, ExpiresAt: Date.now() + ttlMs };
+            }
         }
         return overrides;
     } catch (error: unknown) {

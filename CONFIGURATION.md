@@ -222,6 +222,8 @@ Skip receives `Approved` queries from the client's exposed query categories in i
 
 Overrides are read as the Skip Service account (`skip-service@skip.internal`) and invalidated immediately when an admin saves or deletes a `Skip Client: Exposed Query Categories` row (with a 5-second TTL backstop).
 
+The `SkipAdmin.GetExposedQueryCategoryResolution` Remote Operation (`GetExposedQueryCategoryResolutionOperation` in `@askskip/core-entities`) returns, for every query category, whether it is exposed and what decided that: the defaults, the config list, its own row, or an ancestor's row. It is open to anyone who can read `Skip Client: Exposed Query Categories` (Skip Administrator), and it uses the same resolution as the catalog, so the Skip Admin page shows what Skip actually receives.
+
 ## Source Files
 
 | File | Purpose |
