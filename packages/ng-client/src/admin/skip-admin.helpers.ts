@@ -5,6 +5,7 @@ import {
     type SkipAdminNavTab,
 } from '../shared/skip-client-ui.constants.js';
 import { SkipAdminAccessResourceComponent } from './access/skip-admin-access-resource.component.js';
+import { SkipAdminDataAccessResourceComponent } from './data-access/skip-admin-data-access-resource.component.js';
 import { SkipAdminQueriesResourceComponent } from './queries/skip-admin-queries-resource.component.js';
 import { SkipAdminSettingsResourceComponent } from './settings/skip-admin-settings-resource.component.js';
 
@@ -45,6 +46,7 @@ export function FindSkipAdminTab(keyOrDriverClass: string): SkipAdminNavTab | un
 export function registerSkipAdmin(): void {
     void SKIP_ADMIN_NAV_TABS;
     void SkipAdminAccessResourceComponent;
+    void SkipAdminDataAccessResourceComponent;
     void SkipAdminQueriesResourceComponent;
     void SkipAdminSettingsResourceComponent;
 }

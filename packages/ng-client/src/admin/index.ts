@@ -78,6 +78,10 @@ export {
     type SkipSettingRowRecord,
 } from './settings/skip-settings.logic.js';
 export {
+    SCHEMA_INCLUDE_WARNING,
+    SkipAdminDataAccessResourceComponent,
+} from './data-access/skip-admin-data-access-resource.component.js';
+export {
     ENTITY_CATALOG_RULE_ENTITY_NAME,
     ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
     SCHEMA_CATALOG_RULE_ENTITY_NAME,
