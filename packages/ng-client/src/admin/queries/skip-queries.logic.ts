@@ -2,8 +2,9 @@
  * Skip Admin — Queries page domain logic (#68).
  *
  * Powers the Queries tab in `@askskip/ng-client/admin`:
- *  - Consumes per-category exposure resolution (computed by the same function `@askskip/server`
- *    uses so the page matches what Skip receives 1-to-1), with 3-state overrides (`inherit` /
+ *  - Consumes the per-category exposure resolution the `SkipAdmin.GetExposedQueryCategoryResolution`
+ *    Remote Operation returns (`@askskip/core-entities`; the server computes it with the function the
+ *    catalog uses, so the page matches what Skip receives), with 3-state overrides (`inherit` /
  *    `expose` / `hide`), source attribution (`default` / `config` / `row` / `inherited-row`),
  *    and reporting of unmatched `skip.config.cjs` entries.
  *  - `Skip/*` review queue with breakage warnings on delete, SQL edit, and rename, plus a hard
@@ -13,6 +14,11 @@
  *    unless the user can approve, and rejecting empty SQL or name collisions.
  *  - Per-query `UserCanRun` and split `CanEdit` vs. `CanApprove` capabilities.
  */
+import type {
+    SkipQueryCategoryExposureResolution,
+    SkipQueryCategoryExposureSource,
+    SkipQueryCategoryOverrideState,
+} from '@askskip/core-entities';
 
 export const QUERIES_ENTITY_NAME = 'MJ: Queries';
 
@@ -30,22 +36,6 @@ export const SKIP_QUERY_MOVE_BLOCKED_REASON =
 
 export const APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE =
     'Editing an Approved query on MJ 6.3+ will return its status to Pending until it is re-approved.';
-
-export type CategoryOverrideState = 'inherit' | 'expose' | 'hide';
-export type CategoryExposureSource = 'default' | 'config' | 'row' | 'inherited-row' | 'none';
-
-/** Per-category resolution returned by the server's query-catalog resolver (#68, #71). */
-export interface CategoryExposureResolution {
-    readonly CategoryID: string;
-    readonly CategoryPath: string;
-    /** Effective exposure after applying overrides on top of config/defaults. */
-    readonly EffectiveExposed: boolean;
-    /** Exposure before this category's own override row (from ancestor row, config, or defaults). */
-    readonly InheritedExposed: boolean;
-    readonly Source: CategoryExposureSource;
-    readonly OverrideState: CategoryOverrideState;
-    readonly OverrideRowID: string | null;
-}
 
 export interface QueryPermissionCopy {
     readonly RoleID: string;
@@ -107,7 +97,7 @@ export interface QueryPageCapabilities {
 export interface SkipAdminQueryRow {
     readonly Query: QuerySummaryRecord;
     readonly CategoryPath: string;
-    readonly ExposureSource: CategoryExposureSource;
+    readonly ExposureSource: SkipQueryCategoryExposureSource;
     readonly IsExposed: boolean;
     readonly IsSkipGenerated: boolean;
     /** Skip composes only from exposed, Approved, and Reusable queries (#757). */
@@ -158,6 +148,11 @@ const EXCLUDED_PROMOTE_FIELDS = new Set([
     'ExtractedEntities',
     'ExtractedFields',
     'ExtractedParameters',
+    // Display names the view adds for the source row's foreign keys.
+    'Category',
+    'EmbeddingModel',
+    'SQLDialect',
+    'ExternalDataSource',
 ]);
 
 /**
@@ -178,7 +173,7 @@ export function CheckQueryPageCapabilities(
             : { Allowed: false, DisabledReason: `Editing queries is disabled: missing Update permission on "${QUERIES_ENTITY_NAME}".` },
         CanApprove: canApproveQueries
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: 'Approving queries is disabled: missing Queries: Approve authorization.' },
+            : { Allowed: false, DisabledReason: 'Approving queries is disabled: you do not have permission to approve queries.' },
         CanPromote: p.CanCreate
             ? { Allowed: true, DisabledReason: null }
             : { Allowed: false, DisabledReason: `Promoting (copying) queries is disabled: missing Create permission on "${QUERIES_ENTITY_NAME}".` },
@@ -217,7 +212,7 @@ export function GetSkipQueryMutationGuard(
  */
 export function BuildSkipAdminQueryCatalogView(
     queries: readonly QuerySummaryRecord[],
-    resolutions: readonly CategoryExposureResolution[],
+    resolutions: readonly SkipQueryCategoryExposureResolution[],
     unmatchedConfiguredCategories: readonly string[] = [],
 ): SkipAdminQueryCatalogView {
     const byCatId = new Map(resolutions.map((r) => [r.CategoryID.toLowerCase(), r]));
@@ -303,31 +298,33 @@ export function BuildPromotedQueryPayload(
 }
 
 /**
- * Computes the minimal create/update/delete operations on `skip_client.ExposedQueryCategory`
- * for 3-state per-category overrides (`inherit` / `expose` / `hide`).
+ * Computes the create/update/delete operations on `Skip Client: Exposed Query Categories` for 3-state per-category
+ * overrides (`inherit` / `expose` / `hide`).
  *
- * Writes ONLY rows that differ from `InheritedExposed`; resetting to `inherit` or matching
- * `InheritedExposed` deletes any existing row so defaults/config are never frozen into the DB.
+ * `expose` and `hide` always leave the category with its own row, even when the row matches what the category
+ * inherits today: what it inherits can change (in this same save when a parent changes too, or later through
+ * `skip.config.cjs`), and the admin's explicit choice has to hold. `inherit` deletes the row. Categories the admin
+ * did not touch are left alone, so the defaults and the config list are never written into the table.
  */
 export function ComputeExposedCategoryOverrideDiff(
-    resolutions: readonly CategoryExposureResolution[],
-    desiredOverrides: ReadonlyMap<string, CategoryOverrideState>,
+    resolutions: readonly SkipQueryCategoryExposureResolution[],
+    desiredOverrides: ReadonlyMap<string, SkipQueryCategoryOverrideState>,
 ): ExposedCategoryOverrideDiff {
+    const desiredByID = new Map([...desiredOverrides].map(([id, state]) => [id.trim().toLowerCase(), state]));
     const toCreate: Array<{ QueryCategoryID: string; IsExposed: boolean }> = [];
     const toUpdate: Array<{ ID: string; QueryCategoryID: string; IsExposed: boolean }> = [];
     const toDelete: string[] = [];
 
     for (const res of resolutions) {
-        const desired = desiredOverrides.get(res.CategoryID) ?? desiredOverrides.get(res.CategoryID.toLowerCase());
+        const desired = desiredByID.get(res.CategoryID.trim().toLowerCase());
         if (!desired || desired === res.OverrideState) continue;
 
-        const targetExposed = desired === 'inherit' ? res.InheritedExposed : desired === 'expose';
-        if (desired === 'inherit' || targetExposed === res.InheritedExposed) {
+        if (desired === 'inherit') {
             if (res.OverrideRowID) toDelete.push(res.OverrideRowID);
         } else if (res.OverrideRowID) {
-            toUpdate.push({ ID: res.OverrideRowID, QueryCategoryID: res.CategoryID, IsExposed: targetExposed });
+            toUpdate.push({ ID: res.OverrideRowID, QueryCategoryID: res.CategoryID, IsExposed: desired === 'expose' });
         } else {
-            toCreate.push({ QueryCategoryID: res.CategoryID, IsExposed: targetExposed });
+            toCreate.push({ QueryCategoryID: res.CategoryID, IsExposed: desired === 'expose' });
         }
     }
 

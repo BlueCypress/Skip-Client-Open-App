@@ -7,11 +7,11 @@ import {
     GetSkipQueryMutationGuard,
     SKIP_QUERY_MOVE_BLOCKED_REASON,
     SKIP_QUERY_RENAME_WARNING,
-    type CategoryExposureResolution,
     type QuerySummaryRecord,
 } from '../../src/public-api.js';
+import type { SkipQueryCategoryExposureResolution } from '@askskip/core-entities';
 
-const RESOLUTIONS: CategoryExposureResolution[] = [
+const RESOLUTIONS: SkipQueryCategoryExposureResolution[] = [
     {
         CategoryID: 'cat-golden',
         CategoryPath: 'Golden-Queries',
@@ -51,10 +51,10 @@ const RESOLUTIONS: CategoryExposureResolution[] = [
 ];
 
 describe('Skip Admin Queries page domain logic (#68)', () => {
-    it('computes 3-state override diffs without freezing defaults and deletes rows on inherit/reset', () => {
+    it('writes a row for each explicit choice, deletes the row on inherit, and leaves untouched categories alone', () => {
         const desired = new Map<string, 'inherit' | 'expose' | 'hide'>([
-            ['cat-golden', 'hide'],       // differs from InheritedExposed=true -> create IsExposed=false
-            ['cat-reports-fin', 'expose'], // differs from InheritedExposed=false -> create IsExposed=true
+            ['CAT-GOLDEN', 'hide'],        // no row yet -> create IsExposed=false (ID case does not matter)
+            ['cat-reports-fin', 'expose'], // no row yet -> create IsExposed=true
             ['cat-reports-hr', 'inherit'], // reset existing row -> delete row-hr
         ]);
         const diff = ComputeExposedCategoryOverrideDiff(RESOLUTIONS, desired);
@@ -64,6 +64,35 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         ]);
         expect(diff.ToUpdate).toEqual([]);
         expect(diff.ToDelete).toEqual(['row-hr']);
+    });
+
+    it('keeps an explicit choice as a row even when it matches what the category inherits today', () => {
+        // Reports is being exposed in the same save, so Reports/Finance must get its own hide row to stay hidden,
+        // though it reads as "not exposed" before the save. The same goes for hiding what is already hidden.
+        const parent: SkipQueryCategoryExposureResolution = {
+            CategoryID: 'cat-reports',
+            CategoryPath: 'Reports',
+            EffectiveExposed: false,
+            InheritedExposed: false,
+            Source: 'none',
+            OverrideState: 'inherit',
+            OverrideRowID: null,
+        };
+        const diff = ComputeExposedCategoryOverrideDiff(
+            [parent, ...RESOLUTIONS],
+            new Map<string, 'inherit' | 'expose' | 'hide'>([
+                ['cat-reports', 'expose'],
+                ['cat-reports-fin', 'hide'],
+                ['cat-reports-hr', 'hide'], // has an expose row -> update it
+                ['cat-skip-gen', 'inherit'], // already inheriting -> nothing
+            ]),
+        );
+        expect(diff.ToCreate).toEqual([
+            { QueryCategoryID: 'cat-reports', IsExposed: true },
+            { QueryCategoryID: 'cat-reports-fin', IsExposed: false },
+        ]);
+        expect(diff.ToUpdate).toEqual([{ ID: 'row-hr', QueryCategoryID: 'cat-reports-hr', IsExposed: false }]);
+        expect(diff.ToDelete).toEqual([]);
     });
 
     it('requires exposure for IsComposable (#757) and surfaces per-query UserCanRun + unmatched config categories', () => {
@@ -100,6 +129,7 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
                 TechnicalDescription: 'Tech',
                 UsesTemplate: true,
                 ApprovedByUserID: 'u-approver',
+                Category: 'Skip/Membership',
                 __mj_CreatedAt: '2026-01-01',
             },
             Permissions: [{ RoleID: 'r-exec' }],
@@ -114,6 +144,8 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         expect(pendingCopy.Fields.SQLDialectID).toBe('dialect-tsql');
         expect(pendingCopy.Fields.ID).toBeUndefined();
         expect(pendingCopy.Fields.ApprovedByUserID).toBeUndefined();
+        expect(pendingCopy.Fields.Category).toBeUndefined();
+        expect(pendingCopy.Fields.Description).toBe('Desc');
         expect(pendingCopy.Permissions).toEqual([{ RoleID: 'r-exec' }]);
         expect(pendingCopy.QuerySQLs).toEqual([{ SQLDialectID: 'dialect-pg', SQL: 'SELECT * FROM "vwMembers"' }]);
         expect(pendingCopy.Parameters).toEqual([{ Name: 'StartDate', SampleValue: '2026-01-01' }]);
