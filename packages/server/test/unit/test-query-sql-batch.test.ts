@@ -18,6 +18,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AppContext } from '@memberjunction/server';
 import type { TestQuerySQLInput, TestQuerySQLResult } from '@askskip/types';
 
+vi.mock('../../src/sql-catalog-guard.js', () => ({
+    CheckSQLAgainstSkipCatalogRules: vi.fn(async () => ({ Allowed: true, Violations: [] })),
+}));
+
 // ── Mutable fixture state (referenced lazily by the hoisted mock factories) ──
 
 const state = {

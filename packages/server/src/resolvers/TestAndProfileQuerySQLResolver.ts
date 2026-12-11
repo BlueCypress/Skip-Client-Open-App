@@ -73,6 +73,7 @@ import {
 } from '@askskip/types';
 import { LoadSkipClientSettings } from '../skip-settings.js';
 import { FindSkipServiceUser } from '../skip-service-user.js';
+import { CheckSQLAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
 import { applyWidthCap, classifyColumns, type ProfileColumn } from './profile/columnTypes.js';
 import { buildProfileSQL, planProfileAggregates } from './profile/buildProfileSQL.js';
 import { computeProfileAggregatesInMemory } from './profile/inMemoryProfile.js';
@@ -195,6 +196,16 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
             const provider = GetReadOnlyProvider(context.providers, { allowFallbackToReadWrite: false });
             if (!provider) {
                 return failure('Read-only data source is not available. TestAndProfileQuerySQL requires a read-only connection for security.');
+            }
+
+            const catalogCheck = await CheckSQLAgainstSkipCatalogRules(
+                input.SQL,
+                provider.PlatformKey,
+                input.Dependencies,
+                context.userPayload.userRecord,
+            );
+            if (!catalogCheck.Allowed) {
+                return failure(catalogCheck.ErrorMessage || 'Query blocked by Skip Data Access exclusion rules.');
             }
 
             const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
