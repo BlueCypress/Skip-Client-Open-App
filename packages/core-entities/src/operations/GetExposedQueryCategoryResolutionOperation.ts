@@ -51,6 +51,11 @@ export type GetExposedQueryCategoryResolutionInput = Record<string, never>;
 export interface GetExposedQueryCategoryResolutionOutput {
     /** Every query category, sorted by path. */
     Categories: SkipQueryCategoryExposureResolution[];
+    /**
+     * Entries of `exposedQueryCategories` in `skip.config.cjs` that name no existing category (a typo, or a category
+     * since renamed or deleted), so they expose nothing. Empty when the built-in defaults are in use.
+     */
+    UnmatchedConfiguredCategories: string[];
 }
 
 @RegisterClass(BaseRemotableOperation, GET_EXPOSED_QUERY_CATEGORY_RESOLUTION_OPERATION_KEY)

@@ -20,6 +20,7 @@ import {
 } from '@askskip/core-entities';
 import { SKIP_EXPOSED_QUERY_CATEGORIES } from '@askskip/types';
 import {
+    FindUnmatchedExposedCategoryRoots,
     LoadExposedQueryCategoryOverrides,
     ResolveExposedQueryCategories,
     SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
@@ -52,6 +53,10 @@ export class GetExposedQueryCategoryResolutionOperationServer extends GetExposed
         await QueryEngine.Instance.Config(false, user);
         const baseRoots = getSkipConfig().exposedQueryCategories ?? SKIP_EXPOSED_QUERY_CATEGORIES;
         const overrides = await LoadExposedQueryCategoryOverrides();
-        return { Categories: ResolveExposedQueryCategories(QueryEngine.Instance, overrides, baseRoots, baseSourceOf(baseRoots)) };
+        const baseSource = baseSourceOf(baseRoots);
+        return {
+            Categories: ResolveExposedQueryCategories(QueryEngine.Instance, overrides, baseRoots, baseSource),
+            UnmatchedConfiguredCategories: baseSource === 'config' ? FindUnmatchedExposedCategoryRoots(QueryEngine.Instance, baseRoots) : [],
+        };
     }
 }

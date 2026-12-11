@@ -175,6 +175,13 @@ export function ResolveExposedQueryCategories(
         .sort((a, b) => a.CategoryPath.localeCompare(b.CategoryPath));
 }
 
+/** The entries of `roots` that are not the path of any existing query category, so they expose nothing. */
+export function FindUnmatchedExposedCategoryRoots(qe: QueryEngine, roots: readonly string[]): string[] {
+    const normalize = (path: string) => path.trim().replace(/\/+$/, '').toLowerCase();
+    const categoryPaths = new Set(qe.Categories.map((c) => normalize(QueryCategoryPath(qe, c.ID))));
+    return roots.filter((root) => !categoryPaths.has(normalize(root)));
+}
+
 /** The exposed `QueryCategoryID`s (lowercased) after applying `overrides` on top of `baseRoots` (#68). */
 export function ResolveEffectiveExposedCategoryIDs(
     qe: QueryEngine,

@@ -97,6 +97,14 @@ describe('SkipAdmin.GetExposedQueryCategoryResolution (server)', () => {
             ['Reports', false, 'none'],
             ['Reports/Finance', false, 'none'],
         ]);
+        expect(result.Output?.UnmatchedConfiguredCategories).toEqual([]);
+    });
+
+    it('reports config entries that name no existing category', async () => {
+        mocks.exposedQueryCategories = ['reports/finance/', 'Reprots', 'Golden-Queries/Missing'];
+
+        const result = await execute();
+        expect(result.Output?.UnmatchedConfiguredCategories).toEqual(['Reprots', 'Golden-Queries/Missing']);
     });
 
     it('applies override rows on top of the config list and says which decided', async () => {
