@@ -213,6 +213,17 @@ Steps 1–2 are process environment, and this client only sets them when it reac
 
 The credential is reconciled rather than created once, so correcting a wrong `ASK_SKIP_API_KEY` is not shadowed by a stale stored value. Environment still outranks it, so an explicit override is never fought.
 
+## Exposed Query Categories
+
+Skip receives `Approved` queries from the client's exposed query categories in its catalog (and can compose from those that are also `Reusable`). Resolution combines a base set with per-category database overrides:
+
+1. **Base set:** `exposedQueryCategories` in `skip.config.cjs` (an array of category paths such as `['Golden-Queries', 'Reports/Finance']`), or the built-in defaults (`Golden-Queries`, `MJ/Lists`, `MJ/Tags`) when `exposedQueryCategories` is unset.
+2. **Per-category overrides (`skip_client.ExposedQueryCategory`):** Managed in Skip Admin (stored by `QueryCategoryID` so renames stay intact). Each row carries `IsExposed` (`1` = expose this category and its descendants, `0` = hide this category and its descendants). When multiple ancestors have rows, the **nearest ancestor** wins. With no rows, behavior is unchanged from the base set.
+
+Overrides are read as the Skip Service account (`skip-service@skip.internal`) and invalidated immediately when an admin saves or deletes a `Skip Client: Exposed Query Categories` row (with a 5-second TTL backstop).
+
+The `SkipAdmin.GetExposedQueryCategoryResolution` Remote Operation (`GetExposedQueryCategoryResolutionOperation` in `@askskip/core-entities`) returns, for every query category, whether it is exposed and what decided that: the defaults, the config list, its own row, or an ancestor's row. It is open to anyone who can read `Skip Client: Exposed Query Categories` (Skip Administrator), and it uses the same resolution as the catalog, so the Skip Admin page shows what Skip actually receives.
+
 ## Source Files
 
 | File | Purpose |

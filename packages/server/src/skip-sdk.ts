@@ -41,7 +41,17 @@ import { buildSkipCallbackURL, getSkipConfig, getDbType, resolveSkipApiKey, DEFA
 import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
-import { BuildExposedQueries } from './query-catalog.js';
+import {
+    InvalidateExposedQueryCategoriesCache,
+    ResolveExposedQueries,
+    SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
+} from './query-catalog.js';
+import {
+    InvalidateSkipClientSettingsCache,
+    LoadSkipClientSettings,
+    SKIP_CLIENT_SETTING_ENTITY_NAME,
+} from './skip-settings.js';
+import { FindSkipServiceUser } from './skip-service-user.js';
 import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
@@ -624,8 +634,7 @@ export class SkipSDK {
             includeNotes,
             includeRequests,
             forceEntityRefresh,
-            includeCallbackAuth,
-            { conversationId, requestPhase }
+            includeCallbackAuth
         );
 
         // Build artifacts for this conversation
@@ -652,7 +661,8 @@ export class SkipSDK {
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
-            skipSDKVersion: SKIP_SDK_VERSION
+            skipSDKVersion: SKIP_SDK_VERSION,
+            dataSharingLevel: baseRequest.dataSharingLevel
         };
 
         return request;
@@ -669,12 +679,14 @@ export class SkipSDK {
         includeNotes: boolean,
         includeRequests: boolean,
         forceEntityRefresh: boolean,
-        includeCallbackAuth: boolean,
-        additionalTokenInfo: any = {}
+        includeCallbackAuth: boolean
     ): Promise<Partial<SkipAPIRequest>> {
+        const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
-        const queries = includeQueries ? this.buildQueries() : [];
-        const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
+        const queries = includeQueries ? await this.buildQueries() : [];
+        const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
+            ? await this.buildAgentNotes(contextUser)
+            : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -704,6 +716,7 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            dataSharingLevel: clientSettings.DataSharingLevel,
         };
     }
 
@@ -811,7 +824,20 @@ export class SkipSDK {
             return;
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
-        if (!entityName || !SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
+        if (!entityName) {
+            return;
+        }
+        if (entityName === SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME.toLowerCase()) {
+            InvalidateExposedQueryCategoriesCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated exposed query categories cache`);
+            return;
+        }
+        if (entityName === SKIP_CLIENT_SETTING_ENTITY_NAME.toLowerCase()) {
+            InvalidateSkipClientSettingsCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip client settings cache`);
+            return;
+        }
+        if (!SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
             return;
         }
         // Always the latest write: if MJ already refreshed after an earlier write, the next
@@ -849,9 +875,13 @@ export class SkipSDK {
      * (`exposedQueryCategories`, by default ground truth and the MJ feature categories). Skip fetches any other query
      * it needs with the GetSkipCatalogItems callback.
      */
-    private buildQueries(): SkipQueryInfo[] {
-        const roots = getSkipConfig().exposedQueryCategories ?? SKIP_EXPOSED_QUERY_CATEGORIES;
-        return BuildExposedQueries(QueryEngine.Instance, roots);
+    private async buildQueries(): Promise<SkipQueryInfo[]> {
+        SkipSDK.ensureMetadataEventSubscription();
+        return ResolveExposedQueries(
+            QueryEngine.Instance,
+            getSkipConfig().exposedQueryCategories,
+            SKIP_EXPOSED_QUERY_CATEGORIES,
+        );
     }
 
     /**
@@ -1474,6 +1504,7 @@ export class SkipSDK {
                     callingServerAPIKey: baseRequest.callingServerAPIKey,
                 },
                 databasePlatform: baseRequest.databasePlatform,
+                dataSharingLevel: baseRequest.dataSharingLevel,
             };
 
             const response = await fetch(evalUrl, {
