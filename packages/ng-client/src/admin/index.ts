@@ -70,7 +70,6 @@ export {
     ValidateSettingsFormState,
     type DataSharingLevelOption,
     type ParsedSettingsFormResult,
-    type SettingsEntityPermissions,
     type SettingsPageCapabilities,
     type SettingsSaveDiff,
     type SettingsValidationResult,

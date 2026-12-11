@@ -13,6 +13,8 @@
  *    before emitting writes, sets `Description` on creates, and deletes rows reverted to defaults.
  */
 
+import type { EntityPermissionCheck } from '../access/skip-access.logic.js';
+
 export const SKIP_SETTING_ENTITY_NAME = 'Skip Client: Settings';
 
 export type SkipDataSharingLevelValue =
@@ -55,7 +57,7 @@ export const DATA_SHARING_LEVEL_OPTIONS: readonly DataSharingLevelOption[] = [
 ];
 
 export const SKIP_LOCAL_LIMIT_BOUNDS = {
-    MaxRows: { Min: 1, Max: 500, Default: 500 },
+    MaxRows: { Min: 1, Max: 500, Default: 100 },
     ColumnMaxLength: { Min: 50, Max: 250, Default: 250 },
 } as const;
 
@@ -107,7 +109,7 @@ export const DEFAULT_SKIP_ADMIN_SETTINGS_STATE: SkipAdminSettingsFormState = {
 
 export interface ParsedSettingsFormResult {
     readonly State: SkipAdminSettingsFormState;
-    /** Non-empty when a stored row holds an unrecognized value (e.g. invalid `dataSharingLevel`). */
+    /** One entry per stored row whose value can't be read (an unknown level, a non-boolean, a non-number). */
     readonly Warnings: readonly string[];
 }
 
@@ -123,13 +125,6 @@ export interface SettingsSaveDiff {
     readonly ToDelete: readonly string[];
 }
 
-export interface SettingsEntityPermissions {
-    readonly CanCreate: boolean;
-    readonly CanRead: boolean;
-    readonly CanUpdate: boolean;
-    readonly CanDelete: boolean;
-}
-
 export interface SettingsPageCapabilities {
     readonly CanView: boolean;
     readonly CanSave: boolean;
@@ -138,7 +133,7 @@ export interface SettingsPageCapabilities {
 
 /** Checks whether the signed-in user can view and save (create/update/delete) `skip_client.Setting` rows. */
 export function CheckSettingsPageCapabilities(
-    perms: SettingsEntityPermissions | null | undefined,
+    perms: EntityPermissionCheck | null | undefined,
 ): SettingsPageCapabilities {
     if (!perms || !perms.CanRead) {
         return {
@@ -186,32 +181,40 @@ export function ParseSettingsFormState(rows: readonly SkipSettingRowRecord[]): P
     const state: SkipAdminSettingsFormState = {
         DataSharingLevel: dataSharingLevel,
         IncludeAgentNotes: parseBool(
+            SKIP_SETTING_KEYS.IncludeAgentNotes,
             byKey.get(SKIP_SETTING_KEYS.IncludeAgentNotes),
             DEFAULT_SKIP_ADMIN_SETTINGS_STATE.IncludeAgentNotes,
+            warnings,
         ),
         EnableSkipLocal: parseBool(
+            SKIP_SETTING_KEYS.EnableSkipLocal,
             byKey.get(SKIP_SETTING_KEYS.EnableSkipLocal),
             DEFAULT_SKIP_ADMIN_SETTINGS_STATE.EnableSkipLocal,
+            warnings,
         ),
         AllowRunAdHocQuery: parseBool(
+            SKIP_SETTING_KEYS.AllowRunAdHocQuery,
             byKey.get(SKIP_SETTING_KEYS.AllowRunAdHocQuery),
             DEFAULT_SKIP_ADMIN_SETTINGS_STATE.AllowRunAdHocQuery,
+            warnings,
         ),
         AllowExecuteCode: parseBool(
+            SKIP_SETTING_KEYS.AllowExecuteCode,
             byKey.get(SKIP_SETTING_KEYS.AllowExecuteCode),
             DEFAULT_SKIP_ADMIN_SETTINGS_STATE.AllowExecuteCode,
+            warnings,
         ),
         SkipLocalMaxRows: parseBoundedInt(
+            SKIP_SETTING_KEYS.SkipLocalMaxRows,
             byKey.get(SKIP_SETTING_KEYS.SkipLocalMaxRows),
-            SKIP_LOCAL_LIMIT_BOUNDS.MaxRows.Min,
-            SKIP_LOCAL_LIMIT_BOUNDS.MaxRows.Max,
-            SKIP_LOCAL_LIMIT_BOUNDS.MaxRows.Default,
+            SKIP_LOCAL_LIMIT_BOUNDS.MaxRows,
+            warnings,
         ),
         SkipLocalColumnMaxLength: parseBoundedInt(
+            SKIP_SETTING_KEYS.SkipLocalColumnMaxLength,
             byKey.get(SKIP_SETTING_KEYS.SkipLocalColumnMaxLength),
-            SKIP_LOCAL_LIMIT_BOUNDS.ColumnMaxLength.Min,
-            SKIP_LOCAL_LIMIT_BOUNDS.ColumnMaxLength.Max,
-            SKIP_LOCAL_LIMIT_BOUNDS.ColumnMaxLength.Default,
+            SKIP_LOCAL_LIMIT_BOUNDS.ColumnMaxLength,
+            warnings,
         ),
     };
 
@@ -348,28 +351,37 @@ export function GetSkipLocalDataSharingNotice(
         : 'Row-reading Skip Local sub-agents, Run Ad-hoc Query, and Execute Code require data-sharing level "Schema + profiles + sample rows".';
 }
 
+/** Level values match in any letter case, as the server reads them (SQL Server's CHECK constraint accepts any case). */
 function parseDataSharingLevel(raw: string | undefined, warnings: string[]): SkipDataSharingLevelValue {
     if (!raw) return DEFAULT_SKIP_ADMIN_SETTINGS_STATE.DataSharingLevel;
-    if (raw === 'schema') return 'schema';
-    if (raw === 'schema-and-profiles') return 'schema-and-profiles';
-    if (raw === 'schema-profiles-and-sample-rows') return 'schema-profiles-and-sample-rows';
+    const lower = raw.toLowerCase();
+    const match = DATA_SHARING_LEVEL_OPTIONS.find((o) => o.Value === lower);
+    if (match) return match.Value;
     warnings.push(
-        `Stored dataSharingLevel "${raw}" is not valid; displaying "Schema only" (fail-closed) until you explicitly choose a valid level.`,
+        `Stored dataSharingLevel "${raw}" is not valid; Skip treats it as "Schema only", so that is what is shown.`,
     );
     return 'schema';
 }
 
-function parseBool(raw: string | undefined, fallback: boolean): boolean {
+function parseBool(key: string, raw: string | undefined, fallback: boolean, warnings: string[]): boolean {
     if (raw === undefined) return fallback;
     const lower = raw.toLowerCase();
     if (lower === 'true' || lower === '1' || lower === 'yes') return true;
     if (lower === 'false' || lower === '0' || lower === 'no') return false;
+    warnings.push(`Stored ${key} "${raw}" is not valid; showing the default (${fallback}).`);
     return fallback;
 }
 
-function parseBoundedInt(raw: string | undefined, min: number, max: number, fallback: number): number {
-    if (raw === undefined || !/^-?\d+$/.test(raw)) return fallback;
-    const parsed = Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed)) return fallback;
-    return Math.min(max, Math.max(min, parsed));
+function parseBoundedInt(
+    key: string,
+    raw: string | undefined,
+    bounds: { readonly Min: number; readonly Max: number; readonly Default: number },
+    warnings: string[],
+): number {
+    if (raw === undefined) return bounds.Default;
+    if (!/^-?\d+$/.test(raw)) {
+        warnings.push(`Stored ${key} "${raw}" is not a whole number; showing the default (${bounds.Default}).`);
+        return bounds.Default;
+    }
+    return Math.min(bounds.Max, Math.max(bounds.Min, Number.parseInt(raw, 10)));
 }
