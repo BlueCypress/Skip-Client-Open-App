@@ -7,6 +7,7 @@ export {
     registerSkipAdmin,
     type UserWithRoles,
 } from './skip-admin.helpers.js';
+export { SkipAdminAccessResourceComponent } from './access/skip-admin-access-resource.component.js';
 export {
     AI_AGENT_PERMISSIONS_ENTITY_NAME,
     AI_AGENTS_ENTITY_NAME,

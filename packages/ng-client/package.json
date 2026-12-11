@@ -19,8 +19,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "watch": "tsc -p tsconfig.json --watch",
+    "build": "ngc -p tsconfig.json",
+    "watch": "ngc -p tsconfig.json --watch",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -28,7 +28,19 @@
     "@askskip/core-entities": "0.3.11",
     "@askskip/settings": "0.3.11"
   },
+  "peerDependencies": {
+    "@angular/common": "^21.1.3",
+    "@angular/core": "^21.1.3",
+    "@angular/forms": "^21.1.3",
+    "@memberjunction/core": "^6.1.5",
+    "@memberjunction/core-entities": "^6.1.5",
+    "@memberjunction/global": "^6.1.5",
+    "@memberjunction/ng-shared": "^6.1.5",
+    "@progress/kendo-angular-buttons": "^22.0.0"
+  },
   "devDependencies": {
+    "@angular/compiler": "^21.1.3",
+    "@angular/compiler-cli": "^21.1.3",
     "typescript": "^5.9.3",
     "vitest": "^4.0.18"
   },
