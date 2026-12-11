@@ -31,6 +31,10 @@ export {
     type SkipManagedAgent,
 } from './access/skip-access.logic.js';
 export {
+    EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
+    SkipAdminQueriesResourceComponent,
+} from './queries/skip-admin-queries-resource.component.js';
+export {
     APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
     QUERIES_ENTITY_NAME,
     SKIP_QUERY_DELETE_WARNING,

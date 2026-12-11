@@ -1,0 +1,451 @@
+<div class="skip-admin-page">
+  <header class="skip-admin-header">
+    <div>
+      <h1 class="skip-admin-title">Skip Queries</h1>
+      <p class="skip-admin-subtitle">
+        Control which query categories Skip can compose from and review Skip-generated queries under
+        <code>Skip/*</code>. Only <strong>Approved</strong> and <strong>Reusable</strong> queries in
+        exposed categories are composable by Skip.
+      </p>
+    </div>
+    @if (IsSkipAdministrator) {
+      <div class="skip-admin-header-actions">
+        <button
+          kendoButton
+          [disabled]="IsLoading || IsSavingCategories || IsPromoting || IsDeleting"
+          (click)="LoadData()"
+        >
+          <i class="fa-solid fa-arrows-rotate"></i>
+          Refresh
+        </button>
+      </div>
+    }
+  </header>
+
+  @if (IsLoading) {
+    <div class="skip-admin-state-card" role="status" aria-live="polite">
+      <i class="fa-solid fa-spinner fa-spin"></i>
+      <span>Loading query category exposure and catalog&hellip;</span>
+    </div>
+  } @else if (!IsSkipAdministrator) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-lock"></i>
+      <div>
+        <strong>Access denied.</strong>
+        Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+      </div>
+    </div>
+  } @else if (LoadError) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-circle-exclamation"></i>
+      <div>
+        <strong>Could not load Queries page.</strong>
+        {{ LoadError }}
+      </div>
+    </div>
+  } @else {
+    @if (UnmatchedConfiguredCategories.length > 0) {
+      <div class="skip-admin-banner skip-admin-banner-warning" role="alert">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <div>
+          <strong>Unmatched categories in <code>skip.config.cjs</code>:</strong>
+          The following entries in <code>exposedQueryCategories</code> do not match any existing MJ query category
+          (check for typos or renamed categories):
+          <ul class="skip-admin-inline-list">
+            @for (name of UnmatchedConfiguredCategories; track name) {
+              <li><code>{{ name }}</code></li>
+            }
+          </ul>
+        </div>
+      </div>
+    }
+
+    <nav class="skip-admin-subtabs" aria-label="Queries sections">
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'categories' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'categories' ? 'solid' : 'flat'"
+        (click)="ActiveSection = 'categories'"
+      >
+        Category Exposure ({{ CategoryResolutions.length }})
+      </button>
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'exposed' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'exposed' ? 'solid' : 'flat'"
+        (click)="ActiveSection = 'exposed'"
+      >
+        Exposed Queries ({{ CatalogView.ExposedQueries.length }})
+      </button>
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'review' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'review' ? 'solid' : 'flat'"
+        (click)="ActiveSection = 'review'"
+      >
+        Skip/* Review Queue ({{ CatalogView.SkipReviewQueries.length }})
+      </button>
+    </nav>
+
+    <!-- ── Section 1: Category Exposure Overrides ──────────────────────────── -->
+    @if (ActiveSection === 'categories') {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <div>
+            <h2 class="skip-admin-card-title">Exposed Query Categories</h2>
+            <p class="skip-admin-muted">
+              Effective exposure is resolved by MJAPI. Choose <strong>Inherit</strong> to follow parent/config/default
+              rules (deletes any explicit row), or explicitly <strong>Expose</strong> / <strong>Hide</strong> this category.
+            </p>
+          </div>
+        </div>
+
+        @if (!CanEditCategoryOverrides && CategoryOverrideDisabledReason) {
+          <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+            <i class="fa-solid fa-eye"></i>
+            <div>
+              <strong>Read-only mode.</strong> {{ CategoryOverrideDisabledReason }}
+            </div>
+          </div>
+        }
+
+        @if (CategorySaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>Save failed.</strong> {{ CategorySaveError }}</div>
+          </div>
+        }
+
+        @if (CategorySaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ CategorySaveSuccess }}</span>
+          </div>
+        }
+
+        @if (CategoryResolutions.length === 0) {
+          <div class="skip-admin-state-card">
+            <i class="fa-solid fa-folder-open"></i>
+            <span>No query categories found in MemberJunction.</span>
+          </div>
+        } @else {
+          <div class="skip-admin-table-wrapper">
+            <table class="skip-admin-table">
+              <thead>
+                <tr>
+                  <th>Category Path</th>
+                  <th>Effective</th>
+                  <th>Source</th>
+                  <th>Override</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (cat of CategoryResolutions; track cat.CategoryID) {
+                  <tr>
+                    <td class="skip-admin-mono">{{ cat.CategoryPath }}</td>
+                    <td>
+                      @if (cat.EffectiveExposed) {
+                        <span class="skip-admin-badge skip-admin-badge-exposed">Exposed</span>
+                      } @else {
+                        <span class="skip-admin-badge skip-admin-badge-hidden">Hidden</span>
+                      }
+                    </td>
+                    <td>
+                      <span class="skip-admin-source-chip">{{ FormatSourceLabel(cat.Source) }}</span>
+                    </td>
+                    <td>
+                      <select
+                        class="skip-admin-select"
+                        [ngModel]="GetOverrideState(cat.CategoryID)"
+                        [disabled]="!CanEditCategoryOverrides || IsSavingCategories"
+                        [attr.aria-label]="'Exposure override for ' + cat.CategoryPath"
+                        (ngModelChange)="OnOverrideChange(cat.CategoryID, $event)"
+                      >
+                        <option value="inherit">
+                          Inherit ({{ cat.InheritedExposed ? 'Exposed' : 'Hidden' }})
+                        </option>
+                        <option value="expose">Expose</option>
+                        <option value="hide">Hide</option>
+                      </select>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="skip-admin-card-footer">
+            <button
+              kendoButton
+              themeColor="primary"
+              [disabled]="!CanEditCategoryOverrides || !HasCategoryChanges() || IsSavingCategories"
+              (click)="SaveCategoryOverrides()"
+            >
+              @if (IsSavingCategories) {
+                <i class="fa-solid fa-spinner fa-spin"></i>
+                Saving&hellip;
+              } @else {
+                Save Category Overrides
+              }
+            </button>
+            <button
+              kendoButton
+              fillMode="flat"
+              [disabled]="!HasCategoryChanges() || IsSavingCategories"
+              (click)="ResetCategoryOverrides()"
+            >
+              Reset
+            </button>
+          </div>
+        }
+      </section>
+    }
+
+    <!-- ── Section 2: Exposed Queries Catalog ──────────────────────────────── -->
+    @if (ActiveSection === 'exposed') {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <div>
+            <h2 class="skip-admin-card-title">Exposed Queries</h2>
+            <p class="skip-admin-muted">
+              Queries belonging to currently exposed categories. Only queries marked <strong>Composable</strong>
+              (Approved + Reusable) can be composed by Skip.
+            </p>
+          </div>
+        </div>
+
+        @if (!QueryCapabilities.CanBrowse.Allowed) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-ban"></i>
+            <span>{{ QueryCapabilities.CanBrowse.DisabledReason }}</span>
+          </div>
+        } @else if (CatalogView.ExposedQueries.length === 0) {
+          <div class="skip-admin-state-card">
+            <i class="fa-solid fa-code"></i>
+            <span>No queries are currently in exposed categories.</span>
+          </div>
+        } @else {
+          <div class="skip-admin-table-wrapper">
+            <table class="skip-admin-table">
+              <thead>
+                <tr>
+                  <th>Query</th>
+                  <th>Category</th>
+                  <th>Status</th>
+                  <th>Reusable</th>
+                  <th>Composable</th>
+                  <th>Can Run</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of CatalogView.ExposedQueries; track row.Query.ID) {
+                  <tr>
+                    <td class="skip-admin-strong">{{ row.Query.Name }}</td>
+                    <td class="skip-admin-mono">{{ row.CategoryPath }}</td>
+                    <td>{{ row.Query.Status || 'Unknown' }}</td>
+                    <td>{{ row.Query.Reusable ? 'Yes' : 'No' }}</td>
+                    <td>
+                      @if (row.IsComposable) {
+                        <span class="skip-admin-badge skip-admin-badge-exposed">Composable</span>
+                      } @else {
+                        <span class="skip-admin-badge skip-admin-badge-hidden">Not composable</span>
+                      }
+                    </td>
+                    <td>{{ row.CanRun ? 'Yes' : 'No' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
+
+    <!-- ── Section 3: Skip/* Review Queue ──────────────────────────────────── -->
+    @if (ActiveSection === 'review') {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <div>
+            <h2 class="skip-admin-card-title">Skip/* Review Queue</h2>
+            <p class="skip-admin-muted">
+              Review Skip-generated queries. {{ MoveBlockedReason }} {{ ApprovedEditNotice }}
+            </p>
+          </div>
+        </div>
+
+        @if (!QueryCapabilities.CanBrowse.Allowed) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-ban"></i>
+            <span>{{ QueryCapabilities.CanBrowse.DisabledReason }}</span>
+          </div>
+        } @else {
+          @if (!QueryCapabilities.CanPromote.Allowed) {
+            <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+              <i class="fa-solid fa-lock"></i>
+              <span>{{ QueryCapabilities.CanPromote.DisabledReason }}</span>
+            </div>
+          }
+          @if (!QueryCapabilities.CanDelete.Allowed) {
+            <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+              <i class="fa-solid fa-lock"></i>
+              <span>{{ QueryCapabilities.CanDelete.DisabledReason }}</span>
+            </div>
+          }
+
+          @if (PromoteSuccess) {
+            <div class="skip-admin-banner skip-admin-banner-success" role="status">
+              <i class="fa-solid fa-circle-check"></i>
+              <span>{{ PromoteSuccess }}</span>
+            </div>
+          }
+          @if (DeleteSuccess) {
+            <div class="skip-admin-banner skip-admin-banner-success" role="status">
+              <i class="fa-solid fa-circle-check"></i>
+              <span>{{ DeleteSuccess }}</span>
+            </div>
+          }
+
+          @if (PromotingRow) {
+            <div class="skip-admin-action-panel" role="region" aria-label="Promote query as copy">
+              <h3 class="skip-admin-panel-title">Promote (copy): {{ PromotingRow.Query.Name }}</h3>
+              @if (PromoteError) {
+                <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+                  <i class="fa-solid fa-circle-exclamation"></i>
+                  <span>{{ PromoteError }}</span>
+                </div>
+              }
+              <div class="skip-admin-form-grid">
+                <label class="skip-admin-field">
+                  <span>New Query Name</span>
+                  <input type="text" class="skip-admin-input" [(ngModel)]="PromoteQueryName" [disabled]="IsPromoting" />
+                </label>
+                <label class="skip-admin-field">
+                  <span>Target Category</span>
+                  <select class="skip-admin-select" [(ngModel)]="PromoteTargetCategoryID" [disabled]="IsPromoting">
+                    @for (cat of CategoryResolutions; track cat.CategoryID) {
+                      <option [value]="cat.CategoryID">{{ cat.CategoryPath }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+              <label class="skip-admin-checkbox-row">
+                <input
+                  type="checkbox"
+                  [(ngModel)]="PromoteApproveImmediately"
+                  [disabled]="!QueryCapabilities.CanApprove.Allowed || IsPromoting"
+                />
+                <span>Approve immediately</span>
+                @if (!QueryCapabilities.CanApprove.Allowed) {
+                  <span class="skip-admin-muted">({{ QueryCapabilities.CanApprove.DisabledReason }})</span>
+                }
+              </label>
+              <div class="skip-admin-card-footer">
+                <button
+                  kendoButton
+                  themeColor="primary"
+                  [disabled]="IsPromoting || !PromoteTargetCategoryID || !PromoteQueryName.trim()"
+                  (click)="ConfirmPromote()"
+                >
+                  @if (IsPromoting) {
+                    <i class="fa-solid fa-spinner fa-spin"></i>
+                    Promoting&hellip;
+                  } @else {
+                    Create Promoted Copy
+                  }
+                </button>
+                <button kendoButton fillMode="outline" [disabled]="IsPromoting" (click)="CancelPromote()">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          }
+
+          @if (DeletingRow) {
+            <div class="skip-admin-confirm-box" role="alertdialog" aria-label="Confirm deleting Skip query">
+              <div class="skip-admin-confirm-text">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <div>
+                  <strong>Delete "{{ DeletingRow.Query.Name }}"?</strong>
+                  <div>{{ DeleteWarningMessage }}</div>
+                </div>
+              </div>
+              @if (DeleteError) {
+                <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+                  <i class="fa-solid fa-circle-exclamation"></i>
+                  <span>{{ DeleteError }}</span>
+                </div>
+              }
+              <div class="skip-admin-confirm-actions">
+                <button kendoButton themeColor="error" [disabled]="IsDeleting" (click)="ConfirmDelete()">
+                  @if (IsDeleting) {
+                    <i class="fa-solid fa-spinner fa-spin"></i>
+                    Deleting&hellip;
+                  } @else {
+                    Confirm Delete
+                  }
+                </button>
+                <button kendoButton fillMode="outline" [disabled]="IsDeleting" (click)="CancelDelete()">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          }
+
+          @if (CatalogView.SkipReviewQueries.length === 0) {
+            <div class="skip-admin-state-card">
+              <i class="fa-solid fa-check"></i>
+              <span>No Skip-generated queries found under <code>Skip/*</code>.</span>
+            </div>
+          } @else {
+            <div class="skip-admin-table-wrapper">
+              <table class="skip-admin-table">
+                <thead>
+                  <tr>
+                    <th>Query</th>
+                    <th>Category</th>
+                    <th>Status</th>
+                    <th>Reusable</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of CatalogView.SkipReviewQueries; track row.Query.ID) {
+                    <tr>
+                      <td class="skip-admin-strong">{{ row.Query.Name }}</td>
+                      <td class="skip-admin-mono">{{ row.CategoryPath }}</td>
+                      <td>{{ row.Query.Status || 'Unknown' }}</td>
+                      <td>{{ row.Query.Reusable ? 'Yes' : 'No' }}</td>
+                      <td class="skip-admin-row-actions">
+                        <button
+                          kendoButton
+                          size="small"
+                          fillMode="outline"
+                          [disabled]="!QueryCapabilities.CanPromote.Allowed"
+                          [title]="QueryCapabilities.CanPromote.DisabledReason || 'Copy query to a curated category'"
+                          (click)="StartPromote(row)"
+                        >
+                          Promote (Copy)
+                        </button>
+                        <button
+                          kendoButton
+                          size="small"
+                          themeColor="error"
+                          fillMode="flat"
+                          [disabled]="!QueryCapabilities.CanDelete.Allowed"
+                          [title]="QueryCapabilities.CanDelete.DisabledReason || 'Delete Skip-generated query'"
+                          (click)="RequestDelete(row)"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+      </section>
+    }
+  }
+</div>
