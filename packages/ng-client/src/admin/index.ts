@@ -1,8 +1,5 @@
 /**
  * Skip Admin feature module barrel (`@askskip/ng-client/admin`, #64).
- *
- * Sub-issues #66 (Access), #67 (Skip Local), #68 (Queries), and #69 (Settings)
- * register their Angular resource components here and reference them from `LoadSkipAdminComponents()`.
  */
 export {
     FindSkipAdminTab,
@@ -10,6 +7,76 @@ export {
     registerSkipAdmin,
     type UserWithRoles,
 } from './skip-admin.helpers.js';
+export {
+    AI_AGENT_PERMISSIONS_ENTITY_NAME,
+    AI_AGENTS_ENTITY_NAME,
+    ROLES_ENTITY_NAME,
+    SKIP_AGENT_ID,
+    SKIP_MANAGED_DRIVER_CLASSES,
+    OPEN_TO_RESTRICTED_WARNING,
+    RESTRICTED_TO_OPEN_WARNING,
+    BuildRoleAccessMatrix,
+    CheckAgentPermissionCapabilities,
+    ComputeRoleAccessDiff,
+    FilterSkipManagedAgents,
+    RowGrantsEffectiveRun,
+    type AccessPageCapabilities,
+    type AgentRoleAccessRow,
+    type AIAgentPermissionRecord,
+    type EntityPermissionCheck,
+    type MJRoleSummary,
+    type RoleAccessDiff,
+    type RoleGrantState,
+    type SkipManagedAgent,
+} from './access/skip-access.logic.js';
+export {
+    APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
+    QUERIES_ENTITY_NAME,
+    SKIP_QUERY_DELETE_WARNING,
+    SKIP_QUERY_MOVE_BLOCKED_REASON,
+    SKIP_QUERY_RENAME_WARNING,
+    SKIP_QUERY_SQL_EDIT_WARNING,
+    BuildPromotedQueryPayload,
+    BuildSkipAdminQueryCatalogView,
+    CheckQueryPageCapabilities,
+    ComputeExposedCategoryOverrideDiff,
+    GetSkipQueryMutationGuard,
+    IsSkipGeneratedCategoryPath,
+    type ActionCapability,
+    type ExposedCategoryOverrideDiff,
+    type PromotedQueryPayload,
+    type PromoteQueryOptions,
+    type QueryEntityPermissions,
+    type QueryPageCapabilities,
+    type QueryParameterSampleCopy,
+    type QueryPermissionCopy,
+    type QuerySQLCopy,
+    type QuerySummaryRecord,
+    type SkipAdminQueryCatalogView,
+    type SkipAdminQueryRow,
+} from './queries/skip-queries.logic.js';
+export {
+    DATA_SHARING_LEVEL_OPTIONS,
+    DEFAULT_SKIP_ADMIN_SETTINGS_STATE,
+    SKIP_LOCAL_LIMIT_BOUNDS,
+    SKIP_SETTING_DESCRIPTIONS,
+    SKIP_SETTING_ENTITY_NAME,
+    SKIP_SETTING_KEYS,
+    CheckSettingsPageCapabilities,
+    ComputeSettingsDiff,
+    GetSkipLocalDataSharingNotice,
+    NormalizeSkipLocalDependencies,
+    ParseSettingsFormState,
+    ValidateSettingsFormState,
+    type DataSharingLevelOption,
+    type ParsedSettingsFormResult,
+    type SettingsPageCapabilities,
+    type SettingsSaveDiff,
+    type SettingsValidationResult,
+    type SkipAdminSettingsFormState,
+    type SkipDataSharingLevelValue,
+    type SkipSettingRowRecord,
+} from './settings/skip-settings.logic.js';
 export {
     ENTITY_CATALOG_RULE_ENTITY_NAME,
     ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,

@@ -91,25 +91,63 @@ export interface SkipAgentPayload {
     message?: string;
 }
 
+/** The component fields an artifact's name and description can fall back to. */
+export type ArtifactNamingSource = { name?: string; title?: string; description?: string; functionalRequirements?: string };
+
+const MAX_SUMMARY_LENGTH = 500;
+
+/**
+ * The requirements' opening paragraph: the first plain text after the title, before any section, mockup or table.
+ * A draft (the PRD awaiting review) has no description yet, and this paragraph is what it is about.
+ */
+export function requirementsSummary(prd: string | undefined): string | undefined {
+    if (!prd) return undefined;
+    const lines: string[] = [];
+    for (const raw of prd.split('\n')) {
+        const line = raw.trim();
+        if (!line) {
+            if (lines.length > 0) break;
+            continue;
+        }
+        if (/^(#|<|\||```)/.test(line)) {
+            if (lines.length > 0) break;
+            continue;
+        }
+        lines.push(line);
+    }
+    const text = lines.join(' ');
+    if (!text) return undefined;
+    return text.length <= MAX_SUMMARY_LENGTH ? text : `${text.slice(0, text.lastIndexOf(' ', MAX_SUMMARY_LENGTH))}…`;
+}
+
 /**
  * Maps Skip's artifactRequest onto the MJ framework's per-step artifact directive.
  * `new_artifact` → create a new artifact even if the run carries a sourceArtifactId
  * (a new-topic build in a conversation that already has a component, #529).
  * `new_artifact_version` → version the artifact Skip named (retargeting) or, absent an id,
  * the run's sourceArtifactId.
+ *
+ * A name or description Skip leaves out comes from the component itself: its title, else its name;
+ * its description, else its requirements' opening paragraph (a draft has no description yet).
+ * Without a description MJ shows the artifact as "Payload returned by Skip". With no request at all,
+ * a `version-source` directive without a target only names and describes the artifact: MJ still
+ * versions the run's sourceArtifactId, else follows its usual chain.
  */
 export function mapArtifactRequestToDirective(
-    request: SkipAPIArtifactRequest | undefined
+    request: SkipAPIArtifactRequest | undefined,
+    component?: ArtifactNamingSource
 ): ArtifactDirective | undefined {
-    if (!request) return undefined;
-    if (request.action === 'new_artifact') {
-        return { behavior: 'create-new', name: request.name, description: request.description };
+    const name = request?.name || component?.title || component?.name || undefined;
+    const description = request?.description || component?.description || requirementsSummary(component?.functionalRequirements);
+    if (request?.action === 'new_artifact') {
+        return { behavior: 'create-new', name, description };
     }
+    if (!request && !name && !description) return undefined;
     return {
         behavior: 'version-source',
-        targetArtifactId: request.artifactId,
-        name: request.name,
-        description: request.description,
+        targetArtifactId: request?.artifactId,
+        name,
+        description,
     };
 }
 
@@ -532,7 +570,7 @@ export class SkipProxyAgent extends BaseAgent {
 
         const componentSpec = this.selectBestComponentOption(response.componentOptions!).option;
 
-        const directive = mapArtifactRequestToDirective(response.artifactRequest);
+        const directive = mapArtifactRequestToDirective(response.artifactRequest, componentSpec);
         const directiveField = directive ? { artifactDirective: directive } : {};
         return {
             terminate: true,
@@ -566,7 +604,7 @@ export class SkipProxyAgent extends BaseAgent {
     private handleClarifyingQuestion(
         response: SkipAPIClarifyingQuestionResponse
     ): BaseAgentNextStep<ComponentSpec> {
-        const directive = mapArtifactRequestToDirective(response.artifactRequest);
+        const directive = mapArtifactRequestToDirective(response.artifactRequest, response.payload as ComponentSpec | undefined);
         const directiveField = directive ? { artifactDirective: directive } : {};
         return {
             terminate: true,
