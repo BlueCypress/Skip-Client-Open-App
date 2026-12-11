@@ -1,0 +1,464 @@
+<div class="skip-admin-page">
+  <header class="skip-admin-header">
+    <div>
+      <h1 class="skip-admin-title">Skip Data Access</h1>
+      <p class="skip-admin-subtitle">
+        Control which schemas, entities, and entity fields are sent to Skip's catalog.
+        Effective inclusion and source (rule row, <code>skip.config.cjs</code>, or MJ <code>ScopeDefault</code>)
+        are resolved authoritatively by MJAPI.
+      </p>
+    </div>
+    @if (IsSkipAdministrator && Capabilities.CanLoad) {
+      <div class="skip-admin-header-actions">
+        <button
+          kendoButton
+          [disabled]="IsLoading || IsSavingSchemas || IsSavingEntities || IsSavingFields"
+          (click)="LoadData()"
+        >
+          <i class="fa-solid fa-arrows-rotate"></i>
+          Refresh
+        </button>
+      </div>
+    }
+  </header>
+
+  @if (IsLoading) {
+    <div class="skip-admin-state-card" role="status" aria-live="polite">
+      <i class="fa-solid fa-spinner fa-spin"></i>
+      <span>Loading entity catalog resolution&hellip;</span>
+    </div>
+  } @else if (!IsSkipAdministrator) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-lock"></i>
+      <div>
+        <strong>Access denied.</strong>
+        Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+      </div>
+    </div>
+  } @else if (!Capabilities.CanLoad) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-ban"></i>
+      <div>
+        <strong>Insufficient permissions.</strong>
+        {{ Capabilities.DisabledReason }}
+      </div>
+    </div>
+  } @else if (LoadError) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-circle-exclamation"></i>
+      <div>
+        <strong>Could not load Data Access settings.</strong>
+        {{ LoadError }}
+      </div>
+    </div>
+  } @else {
+    @if (!Capabilities.CanEdit && Capabilities.DisabledReason) {
+      <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+        <i class="fa-solid fa-eye"></i>
+        <div>
+          <strong>Read-only mode.</strong> {{ Capabilities.DisabledReason }}
+        </div>
+      </div>
+    }
+
+    <nav class="skip-admin-subtabs" aria-label="Data Access sections">
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'schemas' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'schemas' ? 'solid' : 'flat'"
+        (click)="ActiveSection = 'schemas'"
+      >
+        Schemas ({{ Schemas.length }})
+      </button>
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'entities' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'entities' ? 'solid' : 'flat'"
+        (click)="ActiveSection = 'entities'"
+      >
+        Entities ({{ Entities.length }})
+      </button>
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'fields' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'fields' ? 'solid' : 'flat'"
+        [disabled]="!SelectedEntity"
+        (click)="ActiveSection = 'fields'"
+      >
+        Fields
+        @if (SelectedEntity) {
+          ({{ SelectedEntity.Name }})
+        }
+      </button>
+    </nav>
+
+    <!-- ── Section 1: Schemas ──────────────────────────────────────────────── -->
+    @if (ActiveSection === 'schemas') {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <h2 class="skip-admin-card-title">Schema Rules</h2>
+          <p class="skip-admin-muted">
+            Choose <strong>Inherit</strong> to follow <code>skip.config.cjs</code> and MJ <code>ScopeDefault</code>,
+            or set an explicit <strong>Include</strong> / <strong>Exclude</strong> rule for the whole schema.
+          </p>
+        </div>
+
+        @if (SchemaSaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>Save failed.</strong> {{ SchemaSaveError }}</div>
+          </div>
+        }
+
+        @if (SchemaSaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ SchemaSaveSuccess }}</span>
+          </div>
+        }
+
+        @if (Schemas.length === 0) {
+          <div class="skip-admin-state-card">
+            <i class="fa-solid fa-database"></i>
+            <span>No schemas found in MemberJunction.</span>
+          </div>
+        } @else {
+          <div class="skip-admin-table-wrapper">
+            <table class="skip-admin-table">
+              <thead>
+                <tr>
+                  <th>Schema</th>
+                  <th>Effective</th>
+                  <th>Source</th>
+                  <th>Override</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (schema of Schemas; track schema.TargetKey) {
+                  <tr>
+                    <td class="skip-admin-mono">{{ schema.Name }}</td>
+                    <td>
+                      @if (schema.EffectiveIncluded) {
+                        <span class="skip-admin-badge skip-admin-badge-included">Included</span>
+                      } @else {
+                        <span class="skip-admin-badge skip-admin-badge-excluded">Excluded</span>
+                      }
+                    </td>
+                    <td><span class="skip-admin-source-chip">{{ FormatSourceLabel(schema.Source) }}</span></td>
+                    <td>
+                      <select
+                        class="skip-admin-select"
+                        [ngModel]="GetSchemaOverride(schema.TargetKey)"
+                        [disabled]="!Capabilities.CanEdit || IsSavingSchemas"
+                        [attr.aria-label]="'Catalog override for schema ' + schema.Name"
+                        (ngModelChange)="OnSchemaOverrideChange(schema.TargetKey, $event)"
+                      >
+                        <option value="inherit">
+                          Inherit ({{ schema.InheritedIncluded ? 'Included' : 'Excluded' }})
+                        </option>
+                        <option value="include">Include</option>
+                        <option value="exclude">Exclude</option>
+                      </select>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          @if (ConfirmSchemaInclude) {
+            <div class="skip-admin-confirm-box" role="alertdialog" aria-label="Confirm schema include rule">
+              <div class="skip-admin-confirm-text">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <div>
+                  <strong>Confirm schema Include ({{ PendingSchemaIncludes.join(', ') }}):</strong>
+                  <div>{{ SchemaIncludeWarning }}</div>
+                </div>
+              </div>
+              <div class="skip-admin-confirm-actions">
+                <button
+                  kendoButton
+                  themeColor="warning"
+                  [disabled]="IsSavingSchemas"
+                  (click)="SaveSchemaOverrides()"
+                >
+                  Confirm &amp; Save Schema Rules
+                </button>
+                <button
+                  kendoButton
+                  fillMode="outline"
+                  [disabled]="IsSavingSchemas"
+                  (click)="CancelSchemaIncludeConfirm()"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          }
+
+          <div class="skip-admin-card-footer">
+            <button
+              kendoButton
+              themeColor="primary"
+              [disabled]="!Capabilities.CanEdit || !HasSchemaChanges() || IsSavingSchemas || ConfirmSchemaInclude"
+              (click)="RequestSaveSchemas()"
+            >
+              @if (IsSavingSchemas) {
+                <i class="fa-solid fa-spinner fa-spin"></i>
+                Saving&hellip;
+              } @else {
+                Save Schema Rules
+              }
+            </button>
+            <button
+              kendoButton
+              fillMode="flat"
+              [disabled]="!HasSchemaChanges() || IsSavingSchemas"
+              (click)="ResetSchemaOverrides()"
+            >
+              Reset
+            </button>
+          </div>
+        }
+      </section>
+    }
+
+    <!-- ── Section 2: Entities ─────────────────────────────────────────────── -->
+    @if (ActiveSection === 'entities') {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <h2 class="skip-admin-card-title">Entity Rules</h2>
+          <p class="skip-admin-muted">
+            Override inclusion for individual entities, or open <strong>Fields</strong> to exclude sensitive columns.
+          </p>
+        </div>
+
+        @if (EntitySaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>Save failed.</strong> {{ EntitySaveError }}</div>
+          </div>
+        }
+
+        @if (EntitySaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ EntitySaveSuccess }}</span>
+          </div>
+        }
+
+        <div class="skip-admin-filter-bar">
+          <input
+            type="text"
+            class="skip-admin-input"
+            placeholder="Filter entities by name or schema..."
+            [(ngModel)]="EntitySearch"
+          />
+          <select class="skip-admin-select" [(ngModel)]="SchemaFilter" aria-label="Filter by schema">
+            <option value="">All schemas</option>
+            @for (schema of Schemas; track schema.TargetKey) {
+              <option [value]="schema.Name">{{ schema.Name }}</option>
+            }
+          </select>
+        </div>
+
+        @if (FilteredEntities.length === 0) {
+          <div class="skip-admin-state-card">
+            <i class="fa-solid fa-filter"></i>
+            <span>No entities match the current filter.</span>
+          </div>
+        } @else {
+          <div class="skip-admin-table-wrapper">
+            <table class="skip-admin-table">
+              <thead>
+                <tr>
+                  <th>Entity</th>
+                  <th>Schema</th>
+                  <th>Effective</th>
+                  <th>Source</th>
+                  <th>Override</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (entity of FilteredEntities; track entity.TargetKey) {
+                  <tr>
+                    <td class="skip-admin-strong">{{ entity.Name }}</td>
+                    <td class="skip-admin-mono">{{ entity.SchemaName }}</td>
+                    <td>
+                      @if (entity.EffectiveIncluded) {
+                        <span class="skip-admin-badge skip-admin-badge-included">Included</span>
+                      } @else {
+                        <span class="skip-admin-badge skip-admin-badge-excluded">Excluded</span>
+                      }
+                    </td>
+                    <td><span class="skip-admin-source-chip">{{ FormatSourceLabel(entity.Source) }}</span></td>
+                    <td>
+                      <select
+                        class="skip-admin-select"
+                        [ngModel]="GetEntityOverride(entity.TargetKey)"
+                        [disabled]="!Capabilities.CanEdit || IsSavingEntities"
+                        [attr.aria-label]="'Catalog override for entity ' + entity.Name"
+                        (ngModelChange)="OnEntityOverrideChange(entity.TargetKey, $event)"
+                      >
+                        <option value="inherit">
+                          Inherit ({{ entity.InheritedIncluded ? 'Included' : 'Excluded' }})
+                        </option>
+                        <option value="include">Include</option>
+                        <option value="exclude">Exclude</option>
+                      </select>
+                    </td>
+                    <td class="skip-admin-col-action">
+                      <button kendoButton size="small" fillMode="outline" (click)="InspectEntityFields(entity)">
+                        Fields
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="skip-admin-card-footer">
+            <button
+              kendoButton
+              themeColor="primary"
+              [disabled]="!Capabilities.CanEdit || !HasEntityChanges() || IsSavingEntities"
+              (click)="SaveEntityOverrides()"
+            >
+              @if (IsSavingEntities) {
+                <i class="fa-solid fa-spinner fa-spin"></i>
+                Saving&hellip;
+              } @else {
+                Save Entity Rules
+              }
+            </button>
+            <button
+              kendoButton
+              fillMode="flat"
+              [disabled]="!HasEntityChanges() || IsSavingEntities"
+              (click)="ResetEntityOverrides()"
+            >
+              Reset
+            </button>
+          </div>
+        }
+      </section>
+    }
+
+    <!-- ── Section 3: Entity Fields ────────────────────────────────────────── -->
+    @if (ActiveSection === 'fields' && SelectedEntity) {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <h2 class="skip-admin-card-title">Fields: {{ SelectedEntity.Name }}</h2>
+          <p class="skip-admin-muted">
+            Schema: <code>{{ SelectedEntity.SchemaName }}</code>. Exclude individual sensitive fields from Skip's catalog.
+          </p>
+        </div>
+
+        @if (!SelectedEntity.EffectiveIncluded) {
+          <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+            <i class="fa-solid fa-circle-info"></i>
+            <span>
+              <strong>{{ SelectedEntity.Name }}</strong> is currently excluded. Its fields are not sent to Skip
+              even when marked Included below.
+            </span>
+          </div>
+        }
+
+        @if (FieldSaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>Save failed.</strong> {{ FieldSaveError }}</div>
+          </div>
+        }
+
+        @if (FieldSaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ FieldSaveSuccess }}</span>
+          </div>
+        }
+
+        @if (IsLoadingFields) {
+          <div class="skip-admin-state-card" role="status">
+            <i class="fa-solid fa-spinner fa-spin"></i>
+            <span>Loading fields for {{ SelectedEntity.Name }}&hellip;</span>
+          </div>
+        } @else if (Fields.length === 0) {
+          <div class="skip-admin-state-card">
+            <i class="fa-solid fa-table-columns"></i>
+            <span>No fields returned for {{ SelectedEntity.Name }}.</span>
+          </div>
+        } @else {
+          <div class="skip-admin-table-wrapper">
+            <table class="skip-admin-table">
+              <thead>
+                <tr>
+                  <th>Field</th>
+                  <th>Effective</th>
+                  <th>Source</th>
+                  <th>Override</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (field of Fields; track field.TargetKey) {
+                  <tr>
+                    <td class="skip-admin-mono">{{ field.Name }}</td>
+                    <td>
+                      @if (field.EffectiveIncluded) {
+                        <span class="skip-admin-badge skip-admin-badge-included">Included</span>
+                      } @else {
+                        <span class="skip-admin-badge skip-admin-badge-excluded">Excluded</span>
+                      }
+                    </td>
+                    <td><span class="skip-admin-source-chip">{{ FormatSourceLabel(field.Source) }}</span></td>
+                    <td>
+                      <select
+                        class="skip-admin-select"
+                        [ngModel]="GetFieldOverride(field.TargetKey)"
+                        [disabled]="!Capabilities.CanEdit || IsSavingFields"
+                        [attr.aria-label]="'Catalog override for field ' + field.Name"
+                        (ngModelChange)="OnFieldOverrideChange(field.TargetKey, $event)"
+                      >
+                        <option value="inherit">
+                          Inherit ({{ field.InheritedIncluded ? 'Included' : 'Excluded' }})
+                        </option>
+                        <option value="include">Include</option>
+                        <option value="exclude">Exclude</option>
+                      </select>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="skip-admin-card-footer">
+            <button
+              kendoButton
+              themeColor="primary"
+              [disabled]="!Capabilities.CanEdit || !HasFieldChanges() || IsSavingFields"
+              (click)="SaveFieldOverrides()"
+            >
+              @if (IsSavingFields) {
+                <i class="fa-solid fa-spinner fa-spin"></i>
+                Saving&hellip;
+              } @else {
+                Save Field Rules
+              }
+            </button>
+            <button
+              kendoButton
+              fillMode="flat"
+              [disabled]="!HasFieldChanges() || IsSavingFields"
+              (click)="ResetFieldOverrides()"
+            >
+              Reset
+            </button>
+          </div>
+        }
+      </section>
+    }
+  }
+</div>

@@ -5,8 +5,8 @@
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE SCHEMA IF NOT EXISTS __mj;
-SET search_path TO __mj, public;
+CREATE SCHEMA IF NOT EXISTS skip_client;
+SET search_path TO skip_client, public;
 SET standard_conforming_strings = on;
 
 /* ============================================================================ */
