@@ -326,6 +326,8 @@ export class SkipSDK {
      * metadata. There is NO wall-clock expiry — see {@link buildEntities} for what retires it.
      */
     private static __entityCache: EntityInfo[] | null = null;
+    /** The catalog rule set `__entityCache` was filtered with. */
+    private static __entityCacheRules: EntityCatalogRuleSet | null = null;
 
     /**
      * When the payload was last built. Read only to report the gap between builds in the build
@@ -778,7 +780,10 @@ export class SkipSDK {
         SkipSDK.ensureMetadataEventSubscription();
         SkipSDK.applyPendingScopeChange();
 
-        const cached = SkipSDK.__entityCache;
+        // The rule loader returns the same object until the rows change, so a different object means
+        // the cached payload was filtered by older rules (a save through another MJAPI instance
+        // raises no event here; the loader's TTL picks it up).
+        const cached = SkipSDK.__entityCacheRules === catalogRules ? SkipSDK.__entityCache : null;
         if (cached && !forceRefresh) {
             return cached;
         }
@@ -796,6 +801,7 @@ export class SkipSDK {
         const result = this.refreshSkipEntities(provider, catalogRules);
         SkipSDK.__lastRefreshTime = Date.now();
         SkipSDK.__entityCache = result.cacheable ? result.entities : null;
+        SkipSDK.__entityCacheRules = catalogRules;
         return result.entities;
     }
 

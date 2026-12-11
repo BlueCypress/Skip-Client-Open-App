@@ -1,22 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import {
-    CheckDataAccessCapabilities,
-    ComputeCatalogOverrideDiff,
-    type CatalogItemResolution,
-} from '../../src/public-api.js';
+import type { SkipCatalogItemResolution, SkipCatalogOverrideState } from '@askskip/core-entities';
+import { CheckDataAccessCapabilities, ComputeCatalogOverrideDiff } from '../../src/public-api.js';
+
+function item(key: string, overrides: Partial<SkipCatalogItemResolution> = {}): SkipCatalogItemResolution {
+    return {
+        TargetKey: key,
+        Name: key,
+        SchemaName: null,
+        EffectiveIncluded: true,
+        InheritedIncluded: true,
+        Source: 'default',
+        OverrideState: 'inherit',
+        OverrideRowID: null,
+        ...overrides,
+    };
+}
 
 describe('Skip Admin Data Access page domain logic (#24)', () => {
-    it('writes only overrides that differ from inherited inclusion and deletes rows on reset/inherit', () => {
-        const resolutions: CatalogItemResolution[] = [
-            { TargetKey: 'hr', EffectiveIncluded: true, InheritedIncluded: true, Source: 'default', OverrideState: 'inherit', OverrideRowID: null },
-            { TargetKey: '__mj', EffectiveIncluded: false, InheritedIncluded: false, Source: 'config', OverrideState: 'inherit', OverrideRowID: null },
-            { TargetKey: 'dbo', EffectiveIncluded: false, InheritedIncluded: true, Source: 'schema-row', OverrideState: 'exclude', OverrideRowID: 'row-dbo' },
+    it('creates, updates and deletes rows to match the chosen states', () => {
+        const resolutions = [
+            item('hr'),
+            item('__mj', { EffectiveIncluded: false, InheritedIncluded: false, Source: 'config' }),
+            item('dbo', { EffectiveIncluded: false, Source: 'schema-row', OverrideState: 'exclude', OverrideRowID: 'row-dbo' }),
+            item('crm', { EffectiveIncluded: false, Source: 'schema-row', OverrideState: 'exclude', OverrideRowID: 'row-crm' }),
+            item('untouched'),
         ];
-
-        const desired = new Map<string, 'inherit' | 'include' | 'exclude'>([
-            ['hr', 'exclude'],   // differs from inherited true -> create IsIncluded=false
-            ['__mj', 'include'], // differs from inherited false -> create IsIncluded=true
-            ['dbo', 'inherit'],  // reset existing row -> delete row-dbo
+        const desired = new Map<string, SkipCatalogOverrideState>([
+            ['hr', 'exclude'],
+            ['__mj', 'include'],
+            ['dbo', 'inherit'],
+            ['crm', 'include'],
         ]);
 
         expect(ComputeCatalogOverrideDiff(resolutions, desired)).toEqual({
@@ -24,9 +37,23 @@ describe('Skip Admin Data Access page domain logic (#24)', () => {
                 { TargetKey: 'hr', IsIncluded: false },
                 { TargetKey: '__mj', IsIncluded: true },
             ],
-            ToUpdate: [],
+            ToUpdate: [{ ID: 'row-crm', TargetKey: 'crm', IsIncluded: true }],
             ToDelete: ['row-dbo'],
         });
+    });
+
+    it('stores an explicit choice even when it matches what the item inherits today', () => {
+        // The admin excludes schema hr and, in the same save, keeps one of its entities included. The entity
+        // inherits "included" until the schema row lands, so skipping its row would leave it excluded.
+        const entity = item('entity-1', { SchemaName: 'hr' });
+        const diff = ComputeCatalogOverrideDiff([entity], new Map<string, SkipCatalogOverrideState>([['entity-1', 'include']]));
+        expect(diff.ToCreate).toEqual([{ TargetKey: 'entity-1', IsIncluded: true }]);
+    });
+
+    it('writes nothing for an unchanged state, or for inherit with no row', () => {
+        const resolutions = [item('a', { OverrideState: 'exclude', OverrideRowID: 'row-a' }), item('b')];
+        const desired = new Map<string, SkipCatalogOverrideState>([['a', 'exclude'], ['b', 'inherit']]);
+        expect(ComputeCatalogOverrideDiff(resolutions, desired)).toEqual({ ToCreate: [], ToUpdate: [], ToDelete: [] });
     });
 
     it('separates load-blocking Read checks from edit-blocking Create/Update/Delete checks', () => {

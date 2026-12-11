@@ -5,9 +5,13 @@
  *   Entity: EntityCatalogRule row -> SchemaCatalogRule row -> skip.config.cjs entitiesToSend -> ScopeDefault -> default (included)
  *   Field:  EntityFieldCatalogRule row -> Field ScopeDefault -> default (included)
  *
- * Read as the Skip Service account (`GetSkipServiceUser()`) with in-flight dedupe,
- * error logging + last-known-good retention, and immediate invalidation on MJGlobal
- * entity save/delete events (with a short 5s backstop TTL).
+ * Read as the Skip Service account (`GetSkipServiceUser()`) with in-flight dedupe and
+ * immediate invalidation on MJGlobal entity save/delete events (with a short 5s backstop TTL
+ * for writes made through another MJAPI instance).
+ *
+ * Fail-closed semantics: when the tables are installed but cannot be read, the last rules read
+ * in this process are kept; when none were ever read, the load throws. Skip is never sent a
+ * catalog built without rules that exist, because that would include what an admin excluded.
  */
 import { LogError, Metadata, RunView, type EntityFieldInfo, type EntityInfo } from '@memberjunction/core';
 import { getSkipConfig, type SkipEntitiesToSendConfig } from '@askskip/core';
@@ -80,20 +84,29 @@ interface CachedRules {
     ExpiresAt: number;
 }
 
+interface InFlightRulesLoad {
+    Generation: number;
+    Result: Promise<EntityCatalogRuleSet>;
+}
+
 let cachedRules: CachedRules | null = null;
-let lastKnownGoodRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES;
-let inFlightRulesLoad: Promise<EntityCatalogRuleSet> | null = null;
+let lastKnownGoodRules: EntityCatalogRuleSet | null = null;
+let inFlightRulesLoad: InFlightRulesLoad | null = null;
+/** Bumped by every invalidation, so a load an invalidation overtook is neither shared nor cached. */
+let rulesGeneration = 0;
 
 /** Clears the in-memory catalog-rules TTL cache so the next request reloads from DB. */
 export function InvalidateEntityCatalogRulesCache(): void {
     cachedRules = null;
+    rulesGeneration++;
 }
 
 /** Resets all module-level cache state (for unit tests). */
 export function ResetEntityCatalogRulesStateForTests(): void {
     cachedRules = null;
-    lastKnownGoodRules = EMPTY_ENTITY_CATALOG_RULES;
+    lastKnownGoodRules = null;
     inFlightRulesLoad = null;
+    rulesGeneration++;
 }
 
 /** True when `scopeDefault` permits AI visibility (empty, includes `'all'`, or includes `'ai'`). */
@@ -217,13 +230,16 @@ function areCatalogRuleEntitiesInstalled(): boolean {
 
 /**
  * Loads all instance-level schema/entity/field catalog rules as the Skip Service account.
- * Returns `EMPTY_ENTITY_CATALOG_RULES` when the tables are not yet installed, deduplicates
- * concurrent reads, and retains last-known-good rules on transient errors.
+ * Returns `EMPTY_ENTITY_CATALOG_RULES` when the tables are not yet installed and deduplicates
+ * concurrent reads. On a read error it logs and returns the last rules read in this process;
+ * with none to fall back on it throws (see the fail-closed note at the top of this file).
+ *
+ * Reloads that find the same rows return the SAME object, so callers can compare by identity
+ * to tell whether the rules changed (the Skip entity payload cache does).
  */
 export async function LoadEntityCatalogRules(options: { CacheTtlMs?: number } = {}): Promise<EntityCatalogRuleSet> {
     const ttlMs = options.CacheTtlMs ?? CATALOG_RULES_CACHE_TTL_MS;
-    const now = Date.now();
-    if (ttlMs > 0 && cachedRules && cachedRules.ExpiresAt > now) {
+    if (ttlMs > 0 && cachedRules && cachedRules.ExpiresAt > Date.now()) {
         return cachedRules.Value;
     }
 
@@ -231,57 +247,83 @@ export async function LoadEntityCatalogRules(options: { CacheTtlMs?: number } = 
         return EMPTY_ENTITY_CATALOG_RULES;
     }
 
-    if (inFlightRulesLoad) {
-        return inFlightRulesLoad;
+    if (inFlightRulesLoad?.Generation === rulesGeneration) {
+        return inFlightRulesLoad.Result;
     }
 
-    inFlightRulesLoad = loadRulesInner(ttlMs);
+    const load: InFlightRulesLoad = { Generation: rulesGeneration, Result: loadRulesInner(ttlMs, rulesGeneration) };
+    inFlightRulesLoad = load;
     try {
-        return await inFlightRulesLoad;
+        return await load.Result;
     } finally {
-        inFlightRulesLoad = null;
+        if (inFlightRulesLoad === load) {
+            inFlightRulesLoad = null;
+        }
     }
 }
 
-async function loadRulesInner(ttlMs: number): Promise<EntityCatalogRuleSet> {
+async function loadRulesInner(ttlMs: number, generation: number): Promise<EntityCatalogRuleSet> {
     try {
-        const serviceUser = GetSkipServiceUser();
-        const rv = new RunView();
-        const [schemaRes, entityRes, fieldRes] = await rv.RunViews([
-            { EntityName: SCHEMA_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'SchemaName', 'IsIncluded'], ResultType: 'simple' },
-            { EntityName: ENTITY_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityID', 'IsIncluded'], ResultType: 'simple' },
-            { EntityName: ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityFieldID', 'IsIncluded'], ResultType: 'simple' },
-        ], serviceUser);
-
-        if (!schemaRes.Success || !entityRes.Success || !fieldRes.Success) {
-            throw new Error(
-                [schemaRes.ErrorMessage, entityRes.ErrorMessage, fieldRes.ErrorMessage].filter(Boolean).join('; ') ||
-                'RunViews returned Success=false',
-            );
+        const rules = keepIdentityWhenUnchanged(await readRules());
+        if (generation === rulesGeneration) {
+            lastKnownGoodRules = rules;
+            if (ttlMs > 0) {
+                cachedRules = { Value: rules, ExpiresAt: Date.now() + ttlMs };
+            }
         }
-
-        const parsed: EntityCatalogRuleSet = {
-            SchemaRules: ((schemaRes.Results ?? []) as Array<{ ID?: string; SchemaName?: string; IsIncluded?: boolean | number }>)
-                .filter((r) => Boolean(r.SchemaName?.trim()))
-                .map((r) => ({ ID: r.ID, SchemaName: r.SchemaName!.trim(), IsIncluded: Boolean(r.IsIncluded) })),
-            EntityRules: ((entityRes.Results ?? []) as Array<{ ID?: string; EntityID?: string; IsIncluded?: boolean | number }>)
-                .filter((r) => Boolean(r.EntityID?.trim()))
-                .map((r) => ({ ID: r.ID, EntityID: r.EntityID!.trim(), IsIncluded: Boolean(r.IsIncluded) })),
-            FieldRules: ((fieldRes.Results ?? []) as Array<{ ID?: string; EntityFieldID?: string; IsIncluded?: boolean | number }>)
-                .filter((r) => Boolean(r.EntityFieldID?.trim()))
-                .map((r) => ({ ID: r.ID, EntityFieldID: r.EntityFieldID!.trim(), IsIncluded: Boolean(r.IsIncluded) })),
-        };
-
-        lastKnownGoodRules = parsed;
-        if (ttlMs > 0) {
-            cachedRules = { Value: parsed, ExpiresAt: Date.now() + ttlMs };
-        }
-        return parsed;
+        return rules;
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
+        if (!lastKnownGoodRules) {
+            LogError(`[SkipEntityCatalog] Failed to load entity catalog rules: ${msg}; no earlier rules to fall back on.`);
+            throw new Error(`Skip entity catalog rules could not be read, so the catalog cannot be built safely: ${msg}`);
+        }
         LogError(`[SkipEntityCatalog] Failed to load entity catalog rules: ${msg}; retaining last known good rules.`);
         return lastKnownGoodRules;
     }
+}
+
+async function readRules(): Promise<EntityCatalogRuleSet> {
+    const serviceUser = GetSkipServiceUser();
+    const rv = new RunView();
+    const [schemaRes, entityRes, fieldRes] = await rv.RunViews([
+        { EntityName: SCHEMA_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'SchemaName', 'IsIncluded'], ResultType: 'simple' },
+        { EntityName: ENTITY_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityID', 'IsIncluded'], ResultType: 'simple' },
+        { EntityName: ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityFieldID', 'IsIncluded'], ResultType: 'simple' },
+    ], serviceUser);
+
+    if (!schemaRes.Success || !entityRes.Success || !fieldRes.Success) {
+        throw new Error(
+            [schemaRes.ErrorMessage, entityRes.ErrorMessage, fieldRes.ErrorMessage].filter(Boolean).join('; ') ||
+            'RunViews returned Success=false',
+        );
+    }
+
+    return {
+        SchemaRules: ((schemaRes.Results ?? []) as Array<{ ID?: string; SchemaName?: string; IsIncluded?: boolean | number }>)
+            .filter((r) => Boolean(r.SchemaName?.trim()))
+            .map((r) => ({ ID: r.ID, SchemaName: r.SchemaName!.trim(), IsIncluded: Boolean(r.IsIncluded) })),
+        EntityRules: ((entityRes.Results ?? []) as Array<{ ID?: string; EntityID?: string; IsIncluded?: boolean | number }>)
+            .filter((r) => Boolean(r.EntityID?.trim()))
+            .map((r) => ({ ID: r.ID, EntityID: r.EntityID!.trim(), IsIncluded: Boolean(r.IsIncluded) })),
+        FieldRules: ((fieldRes.Results ?? []) as Array<{ ID?: string; EntityFieldID?: string; IsIncluded?: boolean | number }>)
+            .filter((r) => Boolean(r.EntityFieldID?.trim()))
+            .map((r) => ({ ID: r.ID, EntityFieldID: r.EntityFieldID!.trim(), IsIncluded: Boolean(r.IsIncluded) })),
+    };
+}
+
+/** Returns the previous rule set object when `rules` holds the same rows, so identity means "unchanged". */
+function keepIdentityWhenUnchanged(rules: EntityCatalogRuleSet): EntityCatalogRuleSet {
+    return lastKnownGoodRules && rulesSignature(lastKnownGoodRules) === rulesSignature(rules) ? lastKnownGoodRules : rules;
+}
+
+function rulesSignature(rules: EntityCatalogRuleSet): string {
+    const part = (rows: readonly string[]): string => [...rows].sort().join(',');
+    return [
+        part(rules.SchemaRules.map((r) => `${r.SchemaName.toLowerCase()}=${r.IsIncluded}`)),
+        part(rules.EntityRules.map((r) => `${r.EntityID.toLowerCase()}=${r.IsIncluded}`)),
+        part(rules.FieldRules.map((r) => `${r.EntityFieldID.toLowerCase()}=${r.IsIncluded}`)),
+    ].join('|');
 }
 
 /**
@@ -291,4 +333,15 @@ async function loadRulesInner(ttlMs: number): Promise<EntityCatalogRuleSet> {
 export async function IsEntityAllowedInSkipCatalog(entity: Pick<EntityInfo, 'ID' | 'Name' | 'SchemaName' | 'ScopeDefault'>): Promise<boolean> {
     const rules = await LoadEntityCatalogRules();
     return EvaluateEntityInclusion(entity, rules, getSkipConfig().entitiesToSend).Included;
+}
+
+/**
+ * Names of the entity's fields Skip may not see (a field rule or the field's `ScopeDefault`), lowercased.
+ * Resolvers that describe an entity's columns outside the catalog payload leave these out.
+ */
+export async function GetFieldsExcludedFromSkipCatalog(entity: Pick<EntityInfo, 'Fields'>): Promise<ReadonlySet<string>> {
+    const rules = await LoadEntityCatalogRules();
+    return new Set(
+        entity.Fields.filter((f) => !EvaluateFieldInclusion(f, rules).Included).map((f) => f.Name.toLowerCase()),
+    );
 }

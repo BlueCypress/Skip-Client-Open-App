@@ -181,6 +181,18 @@ Create `skip.config.cjs` in your MJAPI working directory using the example above
 
 **After creating or editing `skip.config.cjs`:** restart MJAPI for file changes to take effect (the entity cache has no periodic timer — runtime changes made via Skip Admin's Data Access tables or entity `ScopeDefault` metadata invalidate the cache immediately via MJGlobal events).
 
+### Catalog rules set in Skip Admin
+
+Skip Administrators can include or exclude a schema, an entity or a single field on the Skip Admin **Data Access** page. Each choice is a row in `skip_client.SchemaCatalogRule`, `EntityCatalogRule` or `EntityFieldCatalogRule`. The first match decides:
+
+1. the entity's (or field's) own rule
+2. its schema's rule
+3. `entitiesToSend` in `skip.config.cjs`
+4. the entity's or field's `ScopeDefault` in MJ metadata
+5. otherwise it is sent
+
+With no rules, the catalog is what `skip.config.cjs` and `ScopeDefault` already produce. Rule changes need no restart. Excluded entities and fields are also left out of entity profiles. If the rules cannot be read and MJAPI has not read them before, Skip requests fail rather than send a catalog that ignores them.
+
 ## API Key Management
 
 ### Skip API Key (outbound)

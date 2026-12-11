@@ -1,45 +1,23 @@
 /**
  * Skip Admin — Data Access page domain logic (#24).
  *
- * Computes minimal 3-state (`inherit` / `include` / `exclude`) create/update/delete
- * diffs for `skip_client.SchemaCatalogRule`, `skip_client.EntityCatalogRule`, and
- * `skip_client.EntityFieldCatalogRule` so rows exist ONLY where an admin set an override.
+ * The page shows what the `SkipAdmin.GetEntityCatalogResolution` Remote Operation returns
+ * (`@askskip/core-entities`; the server resolves it with the functions the catalog uses, so the
+ * page matches what Skip receives) and saves 3-state (`inherit` / `include` / `exclude`) choices
+ * as rows in `skip_client.SchemaCatalogRule`, `skip_client.EntityCatalogRule` and
+ * `skip_client.EntityFieldCatalogRule`. A row exists only where an admin chose include or exclude.
  */
+import type { SkipCatalogItemResolution, SkipCatalogOverrideState } from '@askskip/core-entities';
+import type { EntityPermissionCheck } from '../access/skip-access.logic.js';
 
 export const SCHEMA_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Schema Catalog Rules';
 export const ENTITY_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Catalog Rules';
 export const ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Field Catalog Rules';
 
-export type CatalogOverrideState = 'inherit' | 'include' | 'exclude';
-export type CatalogResolutionSource =
-    | 'entity-row'
-    | 'field-row'
-    | 'schema-row'
-    | 'config'
-    | 'scope-default'
-    | 'default';
-
-export interface CatalogItemResolution {
-    /** Stable key: SchemaName (for schemas), EntityID (for entities), or EntityFieldID (for fields). */
-    readonly TargetKey: string;
-    readonly EffectiveIncluded: boolean;
-    readonly InheritedIncluded: boolean;
-    readonly Source: CatalogResolutionSource;
-    readonly OverrideState: CatalogOverrideState;
-    readonly OverrideRowID: string | null;
-}
-
 export interface CatalogOverrideDiff {
     readonly ToCreate: ReadonlyArray<{ readonly TargetKey: string; readonly IsIncluded: boolean }>;
     readonly ToUpdate: ReadonlyArray<{ readonly ID: string; readonly TargetKey: string; readonly IsIncluded: boolean }>;
     readonly ToDelete: readonly string[];
-}
-
-export interface DataAccessEntityPermissions {
-    readonly CanCreate: boolean;
-    readonly CanRead: boolean;
-    readonly CanUpdate: boolean;
-    readonly CanDelete: boolean;
 }
 
 export interface DataAccessPageCapabilities {
@@ -53,7 +31,7 @@ export interface DataAccessPageCapabilities {
  * Separates load-blocking Read checks from edit-blocking Create/Update/Delete checks.
  */
 export function CheckDataAccessCapabilities(
-    perms: DataAccessEntityPermissions | null | undefined,
+    perms: EntityPermissionCheck | null | undefined,
 ): DataAccessPageCapabilities {
     if (!perms || !perms.CanRead) {
         return {
@@ -80,29 +58,30 @@ export function CheckDataAccessCapabilities(
 }
 
 /**
- * Computes minimal create/update/delete operations for 3-state (`inherit` / `include` / `exclude`)
- * schema, entity, or field overrides. Writes ONLY rows that differ from `InheritedIncluded`;
- * resetting to `inherit` or matching `InheritedIncluded` deletes any existing row.
+ * Computes the create/update/delete operations that turn the current rule rows into the admin's
+ * choices. `include` and `exclude` always store the item's own row, even when it matches what the
+ * item inherits today: what it inherits can change in the same save (a schema excluded while one
+ * of its entities is set to include) or later, and the explicit choice must survive that.
+ * `inherit` deletes the row.
  */
 export function ComputeCatalogOverrideDiff(
-    resolutions: readonly CatalogItemResolution[],
-    desiredOverrides: ReadonlyMap<string, CatalogOverrideState>,
+    resolutions: readonly SkipCatalogItemResolution[],
+    desiredOverrides: ReadonlyMap<string, SkipCatalogOverrideState>,
 ): CatalogOverrideDiff {
     const toCreate: Array<{ TargetKey: string; IsIncluded: boolean }> = [];
     const toUpdate: Array<{ ID: string; TargetKey: string; IsIncluded: boolean }> = [];
     const toDelete: string[] = [];
 
     for (const res of resolutions) {
-        const desired = desiredOverrides.get(res.TargetKey) ?? desiredOverrides.get(res.TargetKey.toLowerCase());
+        const desired = desiredOverrides.get(res.TargetKey);
         if (!desired || desired === res.OverrideState) continue;
 
-        const targetIncluded = desired === 'inherit' ? res.InheritedIncluded : desired === 'include';
-        if (desired === 'inherit' || targetIncluded === res.InheritedIncluded) {
+        if (desired === 'inherit') {
             if (res.OverrideRowID) toDelete.push(res.OverrideRowID);
         } else if (res.OverrideRowID) {
-            toUpdate.push({ ID: res.OverrideRowID, TargetKey: res.TargetKey, IsIncluded: targetIncluded });
+            toUpdate.push({ ID: res.OverrideRowID, TargetKey: res.TargetKey, IsIncluded: desired === 'include' });
         } else {
-            toCreate.push({ TargetKey: res.TargetKey, IsIncluded: targetIncluded });
+            toCreate.push({ TargetKey: res.TargetKey, IsIncluded: desired === 'include' });
         }
     }
 

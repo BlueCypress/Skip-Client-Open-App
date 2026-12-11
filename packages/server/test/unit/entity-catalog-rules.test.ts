@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { UserInfo } from '@memberjunction/core';
+import type { EntityInfo, UserInfo } from '@memberjunction/core';
 
 const mockRunViews = vi.fn();
 const mockEntityByName = vi.fn();
@@ -31,6 +31,7 @@ import {
     EMPTY_ENTITY_CATALOG_RULES,
     EvaluateEntityInclusion,
     EvaluateFieldInclusion,
+    GetFieldsExcludedFromSkipCatalog,
     InvalidateEntityCatalogRulesCache,
     LoadEntityCatalogRules,
     ResetEntityCatalogRulesStateForTests,
@@ -121,7 +122,75 @@ describe('entity-catalog-rules (#24)', () => {
         InvalidateEntityCatalogRulesCache();
         mockRunViews.mockRejectedValueOnce(new Error('DB unreachable'));
         const afterError = await LoadEntityCatalogRules({ CacheTtlMs: 60_000 });
-        expect(afterError).toEqual(a);
+        expect(afterError).toBe(a);
         expect(mockLogError).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws when the rules cannot be read and none were read before, instead of sending an unfiltered catalog', async () => {
+        mockRunViews.mockRejectedValueOnce(new Error('DB unreachable'));
+        await expect(LoadEntityCatalogRules()).rejects.toThrow(/could not be read.*DB unreachable/);
+
+        mockRunViews.mockResolvedValueOnce([{ Success: false, ErrorMessage: 'denied' }, { Success: true, Results: [] }, { Success: true, Results: [] }]);
+        await expect(LoadEntityCatalogRules()).rejects.toThrow(/denied/);
+
+        mockGetSkipServiceUser.mockImplementationOnce(() => { throw new Error('no service account'); });
+        await expect(LoadEntityCatalogRules()).rejects.toThrow(/no service account/);
+        expect(mockLogError).toHaveBeenCalledTimes(3);
+    });
+
+    it('returns no rules, without reading, while the rule entities are not installed', async () => {
+        mockEntityByName.mockReturnValue(undefined);
+        expect(await LoadEntityCatalogRules()).toBe(EMPTY_ENTITY_CATALOG_RULES);
+        expect(mockRunViews).not.toHaveBeenCalled();
+    });
+
+    it('returns the same object while the rows are unchanged and a new one when they change', async () => {
+        const rows = (included: boolean) => [
+            { Success: true, Results: [{ ID: 'sr-1', SchemaName: 'hr', IsIncluded: included }] },
+            { Success: true, Results: [] },
+            { Success: true, Results: [] },
+        ];
+        mockRunViews.mockResolvedValueOnce(rows(false)).mockResolvedValueOnce(rows(false)).mockResolvedValueOnce(rows(true));
+
+        const first = await LoadEntityCatalogRules({ CacheTtlMs: 0 });
+        const second = await LoadEntityCatalogRules({ CacheTtlMs: 0 });
+        const third = await LoadEntityCatalogRules({ CacheTtlMs: 0 });
+        expect(second).toBe(first);
+        expect(third).not.toBe(first);
+        expect(third.SchemaRules[0].IsIncluded).toBe(true);
+    });
+
+    it('does not cache a load that an invalidation overtook', async () => {
+        let release: (value: unknown) => void = () => undefined;
+        mockRunViews.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+        const stale = LoadEntityCatalogRules({ CacheTtlMs: 60_000 });
+        InvalidateEntityCatalogRulesCache();
+        release([{ Success: true, Results: [] }, { Success: true, Results: [] }, { Success: true, Results: [] }]);
+        await stale;
+
+        mockRunViews.mockResolvedValueOnce([
+            { Success: true, Results: [{ ID: 'sr-1', SchemaName: 'hr', IsIncluded: false }] },
+            { Success: true, Results: [] },
+            { Success: true, Results: [] },
+        ]);
+        const fresh = await LoadEntityCatalogRules({ CacheTtlMs: 60_000 });
+        expect(fresh.SchemaRules).toHaveLength(1);
+    });
+
+    it('lists the fields a resolver must leave out', async () => {
+        mockRunViews.mockResolvedValueOnce([
+            { Success: true, Results: [] },
+            { Success: true, Results: [] },
+            { Success: true, Results: [{ ID: 'fr-1', EntityFieldID: 'F-SSN', IsIncluded: false }, { ID: 'fr-2', EntityFieldID: 'F-NOTES', IsIncluded: true }] },
+        ]);
+        const excluded = await GetFieldsExcludedFromSkipCatalog({
+            Fields: [
+                { ID: 'f-ssn', Name: 'SSN', ScopeDefault: null },
+                { ID: 'f-notes', Name: 'Notes', ScopeDefault: 'Users' },
+                { ID: 'f-internal', Name: 'Internal', ScopeDefault: 'Users' },
+                { ID: 'f-name', Name: 'Name', ScopeDefault: null },
+            ],
+        } as unknown as Pick<EntityInfo, 'Fields'>);
+        expect([...excluded].sort()).toEqual(['internal', 'ssn']);
     });
 });
