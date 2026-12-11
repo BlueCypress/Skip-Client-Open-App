@@ -1,0 +1,237 @@
+<div class="skip-admin-page">
+  <header class="skip-admin-header">
+    <div>
+      <h1 class="skip-admin-title">Skip Access</h1>
+      <p class="skip-admin-subtitle">
+        Choose which MemberJunction roles can run Skip and any installed Skip Local sub-agents.
+        Changes write directly to <code>MJ: AI Agent Permissions</code> and are enforced server-side.
+      </p>
+    </div>
+    @if (IsSkipAdministrator && Capabilities.CanLoad) {
+      <div class="skip-admin-header-actions">
+        <button kendoButton [disabled]="IsLoading || SavingAgentID !== null" (click)="LoadData()">
+          <i class="fa-solid fa-arrows-rotate"></i>
+          Refresh
+        </button>
+      </div>
+    }
+  </header>
+
+  @if (IsLoading) {
+    <div class="skip-admin-state-card" role="status" aria-live="polite">
+      <i class="fa-solid fa-spinner fa-spin"></i>
+      <span>Loading Skip agent access settings&hellip;</span>
+    </div>
+  } @else if (!IsSkipAdministrator) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-lock"></i>
+      <div>
+        <strong>Access denied.</strong>
+        Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+      </div>
+    </div>
+  } @else if (!Capabilities.CanLoad) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-ban"></i>
+      <div>
+        <strong>Insufficient permissions.</strong>
+        {{ Capabilities.DisabledReason }}
+      </div>
+    </div>
+  } @else if (LoadError) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-circle-exclamation"></i>
+      <div>
+        <strong>Could not load access settings.</strong>
+        {{ LoadError }}
+      </div>
+    </div>
+  } @else {
+    @if (!Capabilities.CanEdit && Capabilities.DisabledReason) {
+      <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+        <i class="fa-solid fa-eye"></i>
+        <div>
+          <strong>Read-only mode.</strong>
+          {{ Capabilities.DisabledReason }}
+        </div>
+      </div>
+    }
+
+    @if (AgentRows.length === 0) {
+      <div class="skip-admin-state-card">
+        <i class="fa-solid fa-robot"></i>
+        <div>
+          <strong>No Skip-managed agents found.</strong>
+          <p class="skip-admin-muted">
+            Ensure the Skip Client Open App post-install hook has seeded the Skip agent record in
+            <code>MJ: AI Agents</code>.
+          </p>
+        </div>
+      </div>
+    } @else {
+      <div class="skip-admin-agent-list">
+        @for (agentRow of AgentRows; track agentRow.AgentID) {
+          @let diff = GetPendingDiff(agentRow);
+          @let dirty = HasPendingChanges(agentRow);
+          @let saving = SavingAgentID === agentRow.AgentID;
+
+          <section class="skip-admin-card">
+            <div class="skip-admin-card-header">
+              <div>
+                <h2 class="skip-admin-card-title">{{ agentRow.AgentName }}</h2>
+                @if (agentRow.AgentDescription) {
+                  <p class="skip-admin-muted">{{ agentRow.AgentDescription }}</p>
+                }
+              </div>
+              <div class="skip-admin-badges">
+                @if (agentRow.HasAnyRestrictions) {
+                  <span class="skip-admin-badge skip-admin-badge-restricted">
+                    <i class="fa-solid fa-shield-halved"></i>
+                    Restricted by role
+                  </span>
+                } @else {
+                  <span class="skip-admin-badge skip-admin-badge-open">
+                    <i class="fa-solid fa-globe"></i>
+                    Open to all users
+                  </span>
+                }
+              </div>
+            </div>
+
+            @if (agentRow.UserSpecificGrantsSummary) {
+              <div class="skip-admin-banner skip-admin-banner-info">
+                <i class="fa-solid fa-user-check"></i>
+                <span>
+                  {{ agentRow.UserSpecificGrantsSummary }} (read-only here; individual user grants are preserved when saving role changes).
+                </span>
+              </div>
+            }
+
+            @if (SaveErrorByAgent.get(agentRow.AgentID); as saveError) {
+              <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <div>
+                  <strong>Save failed.</strong> {{ saveError }}
+                </div>
+              </div>
+            }
+
+            @if (SaveSuccessByAgent.get(agentRow.AgentID); as saveSuccess) {
+              <div class="skip-admin-banner skip-admin-banner-success" role="status">
+                <i class="fa-solid fa-circle-check"></i>
+                <span>{{ saveSuccess }}</span>
+              </div>
+            }
+
+            <div class="skip-admin-role-table-wrapper">
+              <table class="skip-admin-role-table">
+                <thead>
+                  <tr>
+                    <th class="skip-admin-col-check">Can Run</th>
+                    <th>Role</th>
+                    <th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (grant of agentRow.RoleGrants; track grant.RoleID) {
+                    <tr>
+                      <td class="skip-admin-col-check">
+                        <input
+                          type="checkbox"
+                          [checked]="IsRoleSelected(agentRow.AgentID, grant.RoleID)"
+                          [disabled]="!Capabilities.CanEdit || saving"
+                          [attr.aria-label]="'Allow role ' + grant.RoleName + ' to run ' + agentRow.AgentName"
+                          (change)="OnRoleToggle(agentRow.AgentID, grant.RoleID, $any($event.target).checked)"
+                        />
+                      </td>
+                      <td class="skip-admin-role-name">{{ grant.RoleName }}</td>
+                      <td class="skip-admin-role-notes">
+                        @if (grant.ImpliedByEditOrDelete) {
+                          <span class="skip-admin-note-chip">
+                            Has Edit/Delete permission (still permits running)
+                          </span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            @if (diff.TransitionsFromOpenToRestricted) {
+              <div class="skip-admin-banner skip-admin-banner-warning" role="alert">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <div>
+                  <strong>Switching from open to restricted:</strong>
+                  {{ OpenToRestrictedWarning }}
+                </div>
+              </div>
+            }
+
+            @if (diff.RevokeWarnings.length > 0) {
+              <div class="skip-admin-banner skip-admin-banner-warning" role="alert">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <div>
+                  @for (warning of diff.RevokeWarnings; track warning) {
+                    <div>{{ warning }}</div>
+                  }
+                </div>
+              </div>
+            }
+
+            @if (ConfirmOpenAgentID === agentRow.AgentID) {
+              <div class="skip-admin-confirm-box" role="alertdialog" aria-label="Confirm opening agent to all users">
+                <div class="skip-admin-confirm-text">
+                  <i class="fa-solid fa-triangle-exclamation"></i>
+                  <span>{{ RestrictedToOpenWarning }}</span>
+                </div>
+                <div class="skip-admin-confirm-actions">
+                  <button
+                    kendoButton
+                    themeColor="warning"
+                    [disabled]="saving"
+                    (click)="ConfirmAndSaveOpen(agentRow)"
+                  >
+                    Confirm: Open to all users
+                  </button>
+                  <button
+                    kendoButton
+                    fillMode="outline"
+                    [disabled]="saving"
+                    (click)="CancelOpenConfirmation()"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            }
+
+            <div class="skip-admin-card-footer">
+              <button
+                kendoButton
+                themeColor="primary"
+                [disabled]="!Capabilities.CanEdit || !dirty || saving || ConfirmOpenAgentID === agentRow.AgentID"
+                (click)="RequestSave(agentRow)"
+              >
+                @if (saving) {
+                  <i class="fa-solid fa-spinner fa-spin"></i>
+                  Saving&hellip;
+                } @else {
+                  Save Changes
+                }
+              </button>
+              <button
+                kendoButton
+                fillMode="flat"
+                [disabled]="!dirty || saving"
+                (click)="ResetAgent(agentRow)"
+              >
+                Reset
+              </button>
+            </div>
+          </section>
+        }
+      </div>
+    }
+  }
+</div>

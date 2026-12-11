@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { MJGlobal } from '@memberjunction/global';
+import { BaseResourceComponent } from '@memberjunction/ng-shared';
 import {
     FindSkipAdminTab,
     HasSkipAdministratorRole,
@@ -10,6 +12,7 @@ import {
     SKIP_ADMIN_NAV_TABS,
     SKIP_ADMIN_ROLE_ID,
     SKIP_ADMIN_ROLE_NAME,
+    SkipAdminAccessResourceComponent,
 } from '../../src/public-api.js';
 
 describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
@@ -44,5 +47,40 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
         expect(HasSkipAdministratorRole({ UserRoles: [{ RoleID: SKIP_ADMIN_ROLE_ID }] })).toBe(true);
         expect(HasSkipAdministratorRole({ UserRoles: [{ RoleID: SKIP_ADMIN_ROLE_ID.toLowerCase() }] })).toBe(true);
         expect(HasSkipAdministratorRole({ UserRoles: [{ Role: 'UI' }, { Role: 'Skip Administrator' }] })).toBe(true);
+    });
+
+    it('registers SkipAdminAccessResource in MJGlobal ClassFactory and activates the Access tab in SQL Server + PG migrations (#80)', () => {
+        registerSkipAdmin();
+        const reg = MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminAccessResource');
+        expect(reg).toBeDefined();
+        expect(reg?.SubClass).toBe(SkipAdminAccessResourceComponent);
+
+        const sqlServerMigration = readFileSync(
+            resolve(import.meta.dirname, '../../../../migrations/V202612111000__skip_admin_activate_access_tab.sql'),
+            'utf8',
+        );
+        const pgMigration = readFileSync(
+            resolve(import.meta.dirname, '../../../../migrations-pg/V202612111000__skip_admin_activate_access_tab.pg.sql'),
+            'utf8',
+        );
+        for (const migrationSql of [sqlServerMigration, pgMigration]) {
+            expect(migrationSql).toContain(SKIP_ADMIN_APP_ID);
+            expect(migrationSql).toContain('"DriverClass":"SkipAdminAccessResource","Status":"Pending"');
+            expect(migrationSql).toContain('"DriverClass":"SkipAdminAccessResource","Status":"Active"');
+        }
+
+        const pkgJson = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8')) as {
+            scripts?: Record<string, string>;
+            dependencies?: Record<string, string>;
+            peerDependencies?: Record<string, string>;
+        };
+        expect(pkgJson.scripts?.['build']).toContain('ngc');
+        for (const dep of Object.keys(pkgJson.dependencies ?? {})) {
+            expect(dep.startsWith('@angular/')).toBe(false);
+            expect(dep.startsWith('@memberjunction/')).toBe(false);
+        }
+        expect(pkgJson.peerDependencies?.['@angular/core']).toBeDefined();
+        expect(pkgJson.peerDependencies?.['@memberjunction/ng-shared']).toBeDefined();
+        expect(pkgJson.peerDependencies?.['@progress/kendo-angular-buttons']).toBeDefined();
     });
 });
