@@ -2,15 +2,13 @@ import { describe, it, expect } from 'vitest';
 import {
     CheckSettingsPageCapabilities,
     ComputeSettingsDiff,
-    DEFAULT_SKIP_ADMIN_SETTINGS_STATE,
     GetSkipLocalDataSharingNotice,
     NormalizeSkipLocalDependencies,
     ParseSettingsFormState,
-    SKIP_SETTING_DESCRIPTIONS,
-    SKIP_SETTING_KEYS,
     ValidateSettingsFormState,
     type SkipSettingRowRecord,
 } from '../../src/public-api.js';
+import { DEFAULT_SKIP_CLIENT_SETTINGS, FindSkipClientSettingDefinition, SKIP_CLIENT_SETTING_KEYS } from '@askskip/settings';
 
 describe('Skip Admin Settings page domain logic (#69, #67)', () => {
     it('fails closed to schema with a warning on unrecognized stored dataSharingLevel and never rewrites untouched fields', () => {
@@ -32,9 +30,9 @@ describe('Skip Admin Settings page domain logic (#69, #67)', () => {
         expect(notesOnlyDiff.ToDelete).toEqual([]);
         expect(notesOnlyDiff.ToCreate).toEqual([
             {
-                Key: SKIP_SETTING_KEYS.IncludeAgentNotes,
+                Key: SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes,
                 Value: 'false',
-                Description: SKIP_SETTING_DESCRIPTIONS[SKIP_SETTING_KEYS.IncludeAgentNotes],
+                Description: FindSkipClientSettingDefinition(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes)?.Description,
             },
         ]);
     });
@@ -56,7 +54,7 @@ describe('Skip Admin Settings page domain logic (#69, #67)', () => {
             { ID: 'row-3', Key: 'skipLocalColumnMaxLength', Value: '9999' },
         ]);
         expect(parsed.State.EnableSkipLocal).toBe(false);
-        expect(parsed.State.SkipLocalMaxRows).toBe(DEFAULT_SKIP_ADMIN_SETTINGS_STATE.SkipLocalMaxRows);
+        expect(parsed.State.SkipLocalMaxRows).toBe(DEFAULT_SKIP_CLIENT_SETTINGS.SkipLocalMaxRows);
         expect(parsed.State.SkipLocalColumnMaxLength).toBe(250);
         expect(parsed.Warnings).toHaveLength(2);
         expect(parsed.Warnings[0]).toContain('enableSkipLocal');
@@ -68,7 +66,7 @@ describe('Skip Admin Settings page domain logic (#69, #67)', () => {
             { ID: 'row-1', Key: 'dataSharingLevel', Value: 'schema' },
             { ID: 'row-2', Key: 'includeAgentNotes', Value: 'false' },
         ];
-        const diff = ComputeSettingsDiff(rows, DEFAULT_SKIP_ADMIN_SETTINGS_STATE);
+        const diff = ComputeSettingsDiff(rows, DEFAULT_SKIP_CLIENT_SETTINGS);
         expect(diff.ToCreate).toEqual([]);
         expect(diff.ToUpdate).toEqual([]);
         expect(diff.ToDelete.sort()).toEqual(['row-1', 'row-2']);
@@ -76,14 +74,14 @@ describe('Skip Admin Settings page domain logic (#69, #67)', () => {
 
     it('rejects tools on while Skip Local is off, rejects tools below full sharing, and rejects NaN on save', () => {
         const toolsWhileOff = ValidateSettingsFormState({
-            ...DEFAULT_SKIP_ADMIN_SETTINGS_STATE,
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
             EnableSkipLocal: false,
             AllowRunAdHocQuery: true,
         });
         expect(toolsWhileOff.Valid).toBe(false);
 
         const toolsAtSchema = ValidateSettingsFormState({
-            ...DEFAULT_SKIP_ADMIN_SETTINGS_STATE,
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
             DataSharingLevel: 'schema-and-profiles',
             EnableSkipLocal: true,
             AllowExecuteCode: true,
@@ -91,12 +89,12 @@ describe('Skip Admin Settings page domain logic (#69, #67)', () => {
         expect(toolsAtSchema.Valid).toBe(false);
 
         expect(() =>
-            ComputeSettingsDiff([], { ...DEFAULT_SKIP_ADMIN_SETTINGS_STATE, SkipLocalMaxRows: Number.NaN }),
-        ).toThrow(/Max rows/);
+            ComputeSettingsDiff([], { ...DEFAULT_SKIP_CLIENT_SETTINGS, SkipLocalMaxRows: Number.NaN }),
+        ).toThrow(/skipLocalMaxRows must be a whole number/);
 
         // NormalizeSkipLocalDependencies turns both tools off when Skip Local is toggled off
         const normalized = NormalizeSkipLocalDependencies({
-            ...DEFAULT_SKIP_ADMIN_SETTINGS_STATE,
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
             EnableSkipLocal: false,
             AllowRunAdHocQuery: true,
             AllowExecuteCode: true,

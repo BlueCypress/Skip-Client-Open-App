@@ -9,6 +9,7 @@
   },
   "workspaces": [
     "packages/types",
+    "packages/settings",
     "packages/core-entities",
     "packages/core",
     "packages/server",

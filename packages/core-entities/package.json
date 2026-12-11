@@ -18,6 +18,9 @@
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch"
   },
+  "dependencies": {
+    "@askskip/settings": "0.3.11"
+  },
   "peerDependencies": {
     "@memberjunction/core": "^6.1.5",
     "@memberjunction/global": "^6.1.5"

@@ -30,6 +30,7 @@ export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
+export * from './skip-local-settings.js';
 export * from './entity-catalog-rules.js';
 export * from './generated/generated.js';
 

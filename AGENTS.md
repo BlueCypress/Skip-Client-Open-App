@@ -9,6 +9,7 @@ mj-app.json                         # Open App manifest (version, mjVersionRange
 migrations/                         # SQL Server migration (Skip identity seed)
 migrations-pg/                      # PostgreSQL counterpart
 packages/types/                     # @askskip/types — Skip request/response TypeScript types
+packages/settings/                  # @askskip/settings — Skip Client setting definitions, parser and validator (server + Skip Admin pages)
 packages/core/                      # @askskip/core — config, record helpers, install/uninstall hooks
 packages/server/                    # @askskip/server — SkipProxyAgent, SkipSDK, callback provisioner, middleware
 CONFIGURATION.md                    # Full configuration reference (env vars, skip.config.cjs)

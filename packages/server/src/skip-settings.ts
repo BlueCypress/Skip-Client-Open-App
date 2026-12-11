@@ -18,68 +18,29 @@
  */
 import { LogError, Metadata, RunView, type UserInfo } from '@memberjunction/core';
 import { SkipDataSharingLevel } from '@askskip/types';
+import {
+    ApplySkipLocalToolDependencies,
+    DEFAULT_SKIP_CLIENT_SETTINGS,
+    FAIL_CLOSED_SKIP_CLIENT_SETTINGS,
+    ParseSkipClientSettingRows,
+    SKIP_CLIENT_SETTING_ENTITY_NAME,
+    type ResolvedSkipClientSettings,
+    type SkipClientSettingRow,
+} from '@askskip/settings';
 
-export type SkipClientSettingType = 'enum' | 'boolean';
-
-export interface SkipClientSettingDefinition<T = unknown> {
-    readonly Key: string;
-    readonly Type: SkipClientSettingType;
-    readonly Default: T;
-    readonly Description: string;
-    readonly AllowedValues?: readonly string[];
-}
-
-export const SKIP_CLIENT_SETTING_KEYS = {
-    DataSharingLevel: 'dataSharingLevel',
-    IncludeAgentNotes: 'includeAgentNotes',
-} as const;
-
-export const SKIP_CLIENT_SETTING_DEFINITIONS: readonly SkipClientSettingDefinition[] = [
-    {
-        Key: SKIP_CLIENT_SETTING_KEYS.DataSharingLevel,
-        Type: 'enum',
-        Default: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
-        AllowedValues: [
-            SkipDataSharingLevel.Schema,
-            SkipDataSharingLevel.SchemaAndProfiles,
-            SkipDataSharingLevel.SchemaProfilesAndSampleRows,
-        ],
-        Description: 'Controls what client data may reach Skip AI: schema only, schema + profiles, or schema + profiles + sample rows.',
-    },
-    {
-        Key: SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes,
-        Type: 'boolean',
-        Default: true,
-        Description: 'Whether to include organization agent notes in Skip requests.',
-    },
-] as const;
-
-export interface ResolvedSkipClientSettings {
-    readonly DataSharingLevel: SkipDataSharingLevel;
-    readonly IncludeAgentNotes: boolean;
-}
-
-function defaultFor<T>(key: string): T {
-    const def = SKIP_CLIENT_SETTING_DEFINITIONS.find(d => d.Key === key);
-    if (!def) {
-        throw new Error(`Unknown Skip Client setting key: ${key}`);
-    }
-    return def.Default as T;
-}
-
-export const DEFAULT_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
-    DataSharingLevel: defaultFor<SkipDataSharingLevel>(SKIP_CLIENT_SETTING_KEYS.DataSharingLevel),
-    IncludeAgentNotes: defaultFor<boolean>(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes),
-};
-
-/** Fail-closed settings returned when the settings entity is installed but cannot be read. */
-export const FAIL_CLOSED_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
-    ...DEFAULT_SKIP_CLIENT_SETTINGS,
-    DataSharingLevel: SkipDataSharingLevel.Schema,
-};
-
-/** Entity name for `skip_client.Setting` in MJ metadata. */
-export const SKIP_CLIENT_SETTING_ENTITY_NAME = 'Skip Client: Settings';
+// The definitions (keys, defaults, bounds) live in `@askskip/settings`, shared with the Skip Admin Settings page.
+export {
+    DEFAULT_SKIP_CLIENT_SETTINGS,
+    FAIL_CLOSED_SKIP_CLIENT_SETTINGS,
+    SKIP_CLIENT_SETTING_DEFINITIONS,
+    SKIP_CLIENT_SETTING_ENTITY_NAME,
+    SKIP_CLIENT_SETTING_KEYS,
+    SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS,
+    SKIP_LOCAL_MAX_ROWS_BOUNDS,
+    type ResolvedSkipClientSettings,
+    type SkipClientSettingDefinition,
+    type SkipClientSettingType,
+} from '@askskip/settings';
 
 /** Short cache TTL (5s) so admin changes take effect on the next request without an MJAPI restart. */
 const DEFAULT_CACHE_TTL_MS = 5_000;
@@ -103,54 +64,24 @@ export function ResetSkipClientSettingsForTests(): void {
     lastKnownGoodSettings = null;
 }
 
-/** Parses raw `(Key, Value)` rows from `skip_client.Setting` into typed settings with defaults. */
-export function ParseSkipClientSettings(rows: readonly { Key?: string | null; Value?: string | null }[]): ResolvedSkipClientSettings {
-    const byKey = new Map<string, string>();
-    for (const row of rows) {
-        if (row.Key && typeof row.Value === 'string') {
-            byKey.set(row.Key.trim().toLowerCase(), row.Value.trim());
-        }
+/**
+ * Reads `skip_client.Setting` rows into the settings in effect: the stored values, with Run Ad-hoc Query and
+ * Execute Code off unless Skip Local is on and the data-sharing level allows rows (#67 L3). Rows that can't be
+ * read as written are logged.
+ */
+export function ParseSkipClientSettings(rows: readonly SkipClientSettingRow[]): ResolvedSkipClientSettings {
+    const parsed = ParseSkipClientSettingRows(rows);
+    for (const warning of parsed.Warnings) {
+        LogError(`[SkipSettings] ${SKIP_CLIENT_SETTING_ENTITY_NAME}: ${warning}`);
     }
-
-    const rawLevel = byKey.get(SKIP_CLIENT_SETTING_KEYS.DataSharingLevel.toLowerCase());
-    const dataSharingLevel = parseDataSharingLevel(rawLevel);
-    const includeAgentNotes = parseBoolean(
-        byKey.get(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes.toLowerCase()),
-        DEFAULT_SKIP_CLIENT_SETTINGS.IncludeAgentNotes,
-    );
-
-    return {
-        DataSharingLevel: dataSharingLevel,
-        IncludeAgentNotes: includeAgentNotes,
-    };
-}
-
-function parseDataSharingLevel(raw: string | undefined): SkipDataSharingLevel {
-    if (!raw) return DEFAULT_SKIP_CLIENT_SETTINGS.DataSharingLevel;
-    const lower = raw.toLowerCase();
-    if (lower === SkipDataSharingLevel.Schema) return SkipDataSharingLevel.Schema;
-    if (lower === SkipDataSharingLevel.SchemaAndProfiles) return SkipDataSharingLevel.SchemaAndProfiles;
-    if (lower === SkipDataSharingLevel.SchemaProfilesAndSampleRows) return SkipDataSharingLevel.SchemaProfilesAndSampleRows;
-    LogError(
-        `[SkipSettings] Unrecognized dataSharingLevel "${raw}" in ${SKIP_CLIENT_SETTING_ENTITY_NAME}; failing closed to "${SkipDataSharingLevel.Schema}".`,
-    );
-    return SkipDataSharingLevel.Schema;
-}
-
-function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
-    if (raw === undefined) return fallback;
-    const lower = raw.toLowerCase();
-    if (lower === 'true' || lower === '1' || lower === 'yes') return true;
-    if (lower === 'false' || lower === '0' || lower === 'no') return false;
-    LogError(`[SkipSettings] Unrecognized boolean value "${raw}" in ${SKIP_CLIENT_SETTING_ENTITY_NAME}; using the default (${fallback}).`);
-    return fallback;
+    return ApplySkipLocalToolDependencies(parsed.Settings);
 }
 
 export interface LoadSkipClientSettingsOptions {
     /** Override cache TTL in ms (set `0` to bypass cache). */
     CacheTtlMs?: number;
     /** Optional custom loader for testing. */
-    RunViewFn?: (entityName: string, user: UserInfo) => Promise<Array<{ Key?: string | null; Value?: string | null }>>;
+    RunViewFn?: (entityName: string, user: UserInfo) => Promise<SkipClientSettingRow[]>;
     /** Optional override for whether the `Skip Client: Settings` entity is installed in metadata (for testing). */
     IsEntityInstalledFn?: () => boolean;
 }
@@ -219,9 +150,9 @@ export async function LoadSkipClientSettings(
     }
 }
 
-async function defaultRunViewLoader(serviceUser: UserInfo): Promise<Array<{ Key?: string | null; Value?: string | null }>> {
+async function defaultRunViewLoader(serviceUser: UserInfo): Promise<SkipClientSettingRow[]> {
     const rv = new RunView();
-    const result = await rv.RunView<{ Key?: string | null; Value?: string | null }>({
+    const result = await rv.RunView<SkipClientSettingRow>({
         EntityName: SKIP_CLIENT_SETTING_ENTITY_NAME,
         Fields: ['Key', 'Value'],
         ResultType: 'simple',
