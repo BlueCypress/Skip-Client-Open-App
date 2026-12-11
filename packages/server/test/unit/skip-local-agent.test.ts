@@ -29,6 +29,32 @@ const {
     getAgentByNameMock: vi.fn(),
 }));
 
+vi.mock('../../src/skip-settings.js', () => ({
+    LoadSkipClientSettings: vi.fn(async () => ({
+        DataSharingLevel: 'schema-profiles-and-sample-rows',
+        IncludeAgentNotes: true,
+        EnableSkipLocal: true,
+        AllowRunAdHocQuery: true,
+        AllowExecuteCode: true,
+        SkipLocalMaxRows: 100,
+        SkipLocalColumnMaxLength: 250,
+    })),
+}));
+
+vi.mock('../../src/skip-service-user.js', () => ({
+    FindSkipServiceUser: vi.fn(() => undefined),
+}));
+
+vi.mock('@memberjunction/actions', () => ({
+    BaseAction: class {},
+    ActionEngineServer: {
+        Instance: {
+            Config: vi.fn(async () => true),
+            Actions: [],
+        },
+    },
+}));
+
 vi.mock('@memberjunction/ai-agents', () => ({
     BaseAgent: class MockBaseAgent {
         AgentRun: { ID?: string; LastRunID?: string } | null = null;

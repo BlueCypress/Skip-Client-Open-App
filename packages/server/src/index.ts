@@ -15,17 +15,33 @@
  *   - hooks.preRemoveModule   -> "@askskip/core/teardown"
  */
 import { LogStatus } from '@memberjunction/core';
+import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
 import { SkipLocalAgent } from './skip-local-agent.js';
 import { SkipMiddleware } from './skip-middleware.js';
+import {
+    SkipLocalGetRecordsAction,
+    SkipLocalRunAdHocQueryAction,
+    SkipLocalRunStoredQueryAction,
+} from './actions/skip-local-bounded-actions.js';
 
 export * from '@askskip/core';
+export * from '@askskip/core-entities';
 export * from './skip-sdk.js';
 export * from './skip-agent.js';
 export * from './skip-local-agent.js';
 export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
 export * from './notetaker-canon-bridge.js';
+export * from './query-catalog.js';
+export * from './operations/GetEntityCatalogResolutionOperationServer.js';
+export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
+export * from './skip-settings.js';
+export * from './skip-service-user.js';
+export * from './skip-local-settings.js';
+export * from './actions/skip-local-bounded-actions.js';
+export * from './entity-catalog-rules.js';
+export * from './generated/generated.js';
 
 /**
  * Open App server bootstrap entry point — referenced by the manifest as
@@ -39,5 +55,8 @@ export function registerSkip(): void {
     void SkipProxyAgent;
     void SkipLocalAgent;
     void SkipMiddleware;
-    LogStatus('[skip-client] Skip Client Open App server package registered (SkipLocalAgent + SkipProxyAgent + middleware).');
+    void SkipLocalRunStoredQueryAction;
+    void SkipLocalGetRecordsAction;
+    void SkipLocalRunAdHocQueryAction;
+    LogStatus('[skip-client] Skip Client Open App server package registered (SkipLocalAgent + SkipProxyAgent + bounded local actions + middleware).');
 }

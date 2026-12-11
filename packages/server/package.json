@@ -31,11 +31,15 @@
   },
   "dependencies": {
     "@askskip/core": "0.3.11",
+    "@askskip/core-entities": "0.3.11",
+    "@askskip/settings": "0.3.11",
     "@askskip/types": "0.3.11",
     "mssql": "^11.0.1",
     "undici": "^7.30.0"
   },
   "peerDependencies": {
+    "@memberjunction/actions": "^6.1.5",
+    "@memberjunction/actions-base": "^6.1.5",
     "@memberjunction/ai": "^6.1.5",
     "@memberjunction/ai-agents": "^6.1.5",
     "@memberjunction/ai-core-plus": "^6.1.5",
@@ -52,6 +56,7 @@
     "@memberjunction/sql-dialect": "^6.1.5",
     "@memberjunction/sql-parser": "^6.1.5",
     "@memberjunction/sqlserver-dataprovider": "^6.1.5",
+    "class-validator": "^0.14.1",
     "express": "^5.2.1",
     "graphql-type-json": "^0.3.2",
     "type-graphql": "2.0.0-beta.3"

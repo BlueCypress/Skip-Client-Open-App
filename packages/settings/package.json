@@ -1,0 +1,39 @@
+{
+  "name": "@askskip/settings",
+  "version": "0.3.11",
+  "description": "Skip Client setting definitions (keys, defaults, bounds) and the one parser and validator the server and the Skip Admin pages share.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@askskip/types": "0.3.11"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  },
+  "author": "BlueCypress",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BlueCypress/Skip-Client-Open-App"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

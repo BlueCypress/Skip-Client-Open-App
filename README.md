@@ -65,6 +65,10 @@ On the first request, the callback key provisioner will automatically:
 2. Send the key to Skip (one time only)
 3. Skip stores it encrypted for future callbacks
 
+## Upgrading
+
+To move a client environment to a newer version, run `mj app upgrade skip-client` from the client repo root, then build, commit and deploy. See [UPGRADING.md](UPGRADING.md) for the full steps.
+
 ## Uninstalling
 
 ```bash
@@ -197,9 +201,11 @@ mj-app.json                         # Open App manifest
 migrations/                         # Skyway migration: Skip identity -> __mj (SQL Server)
 migrations-pg/                      # PostgreSQL counterpart (see PostgreSQL support above)
 packages/types/                     # @askskip/types — Skip request/response types
+packages/settings/                  # @askskip/settings — Skip Client setting definitions shared by the server and Skip Admin
 packages/core/                      # @askskip/core — config, record helpers, install hooks
 packages/server/                    # @askskip/server — server runtime package
 CONFIGURATION.md                    # Full configuration reference
+UPGRADING.md                        # Upgrading a client environment
 PUBLISHING.md                       # npm publishing guide
 ```
 
