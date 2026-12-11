@@ -10,7 +10,11 @@
  *   1. `mj migrate`
  *   2. `mj codegen`
  *   3. Append `migrations/codegen/CodeGen_Run_<ts>.sql` to the DDL migration
- *   4. `npm run mj:migrate:convert` to generate the PostgreSQL twin in `migrations-pg/`
+ *   4. `npm run mj:migrate:convert:bake` to generate the PostgreSQL twin in `migrations-pg/`, with
+ *      `DB_PLATFORM=postgresql` and `PG_*` pointing at a PostgreSQL database migrated up to the
+ *      previous migration. The plain `mj:migrate:convert` leaves out the base view and CRUD
+ *      functions and writes 0/1 into MJ core boolean columns, so its output fails on PostgreSQL
+ *      for any migration that creates an entity or seeds MJ core tables.
  */
 module.exports = {
     dbHost: process.env.DB_HOST || 'localhost',
@@ -22,33 +26,49 @@ module.exports = {
     codeGenPassword: process.env.CODEGEN_DB_PASSWORD || '',
     mjCoreSchema: process.env.MJ_CORE_SCHEMA || '__mj',
 
+    // Import generated TypeScript entity subclasses in GraphQL resolvers from @askskip/core-entities
+    entityPackageName: '@askskip/core-entities',
+
     includeSchemas: ['skip_client'],
 
-    schemaPrefixRules: [
-        {
-            schema: 'skip_client',
-            prefix: 'Skip Client: ',
+    newEntityDefaults: {
+        NameRulesBySchema: [
+            {
+                SchemaName: 'skip_client',
+                EntityNamePrefix: 'Skip Client: ',
+                EntityNameSuffix: '',
+            },
+        ],
+        // Every skip_client entity is administered only by Skip Administrator (CRUD)
+        // and read by the Skip Service account (Read). No grants for UI, Developer, or Integration.
+        PermissionDefaults: {
+            AutoAddPermissionsForNewEntities: true,
+            Permissions: [
+                {
+                    RoleName: 'Skip Administrator',
+                    CanRead: true,
+                    CanCreate: true,
+                    CanUpdate: true,
+                    CanDelete: true,
+                },
+                {
+                    RoleName: 'Skip Service',
+                    CanRead: true,
+                    CanCreate: false,
+                    CanUpdate: false,
+                    CanDelete: false,
+                },
+            ],
         },
-    ],
+    },
 
-    // Every skip_client entity is administered only by Skip Administrator (CRUD)
-    // and read by the Skip Service account (Read). No grants for UI, Developer, or Integration.
-    PermissionDefaults: {
-        Roles: [
-            {
-                RoleName: 'Skip Administrator',
-                CanCreate: true,
-                CanRead: true,
-                CanUpdate: true,
-                CanDelete: true,
-            },
-            {
-                RoleName: 'Skip Service',
-                CanCreate: false,
-                CanRead: true,
-                CanUpdate: false,
-                CanDelete: false,
-            },
+    SQLOutput: {
+        enabled: true,
+        folderPath: './migrations/codegen',
+        convertCoreSchemaToFlywayMigrationFile: true,
+        schemaPlaceholders: [
+            { schema: '__mj', placeholder: '${mjSchema}' },
+            { schema: 'skip_client', placeholder: '${flyway:defaultSchema}' },
         ],
     },
 
@@ -56,18 +76,14 @@ module.exports = {
         {
             type: 'EntitySubclasses',
             directory: './packages/core-entities/src/generated',
-            appendToFile: false,
         },
         {
             type: 'GraphQLServer',
             directory: './packages/server/src/generated',
-            appendToFile: false,
         },
         {
             type: 'SQL',
-            directory: './migrations/codegen',
-            schemaPlaceholder: '${flyway:defaultSchema}',
-            mjSchemaPlaceholder: '${mjSchema}',
+            directory: './SQL_Scripts/generated',
         },
     ],
 

@@ -139,4 +139,4 @@ onRowClick={(e) => {
 | `Get_Agent_Run_Step_Full_Data` | Full step data to file (use for extracting TargetLogID) |
 | `Get_AI_Prompt_Run_Detail` | See actual prompt messages and model response (use TargetLogID from step) |
 | `Get_AI_Prompt_Run_Full_Data` | Full prompt data to file (for large code generation prompts) |
-| `List_Recent_Agent_Runs` | Browse recent runs by agent name, status, date range |
+| `List_Agent_Runs` | Browse recent runs by agent name, status, date range |
