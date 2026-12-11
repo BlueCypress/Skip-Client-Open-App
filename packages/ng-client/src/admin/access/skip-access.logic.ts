@@ -23,15 +23,14 @@ export const SKIP_MANAGED_DRIVER_CLASSES = ['SkipProxyAgent', 'SkipLocalAgent'] 
 
 /** Warning displayed before saving the first restriction row on an open agent (#66). */
 export const OPEN_TO_RESTRICTED_WARNING =
-    'No permission restrictions are currently configured for this agent — everyone can run it. ' +
-    'Once you save a restriction row, only users holding an allowed role, the agent\'s owner (OwnerUserID, ' +
-    'the system user by default), users with user-specific grants, or holders of Edit/Delete permissions ' +
-    'will be able to run it. Owner-type users are NOT automatically exempt.';
+    'Everyone can run this agent today. After you save, only these users can run it: users in a role you allow, ' +
+    'users in a role that can edit or delete the agent, users with their own grant, and the agent\'s owner. ' +
+    'Users of type Owner get no exception: they need an allowed role like everyone else.';
 
 /** Confirmation prompt displayed before removing the last permission row on a restricted agent (#66). */
 export const RESTRICTED_TO_OPEN_WARNING =
-    'Removing the last remaining permission row will return this agent to open-to-everyone mode. ' +
-    'Confirm that you want to open this agent to all users.';
+    'This removes the last restriction on this agent, so everyone will be able to run it. ' +
+    'Confirm that you want to open it to all users.';
 
 export interface SkipManagedAgent {
     readonly ID: string;
@@ -52,10 +51,11 @@ export interface AIAgentPermissionRecord {
     readonly AgentID: string;
     readonly RoleID?: string | null;
     readonly UserID?: string | null;
-    readonly CanView?: boolean;
+    // All four flags are required: a row loaded without them would read as "Run only" and be deleted on revoke.
+    readonly CanView: boolean;
     readonly CanRun: boolean;
-    readonly CanEdit?: boolean;
-    readonly CanDelete?: boolean;
+    readonly CanEdit: boolean;
+    readonly CanDelete: boolean;
 }
 
 export interface EntityPermissionCheck {
@@ -113,30 +113,31 @@ export interface RoleAccessDiff {
 
 /** True when a single permission row grants effective Run under MJ's hierarchy (`Delete -> Edit -> Run -> View`). */
 export function RowGrantsEffectiveRun(row: AIAgentPermissionRecord): boolean {
-    return row.CanRun === true || row.CanEdit === true || row.CanDelete === true;
+    return row.CanRun || row.CanEdit || row.CanDelete;
 }
 
 /** True when a permission row carries any flag other than `CanRun` and therefore must be updated, not deleted, on revoke. */
 function rowHasOtherFlags(row: AIAgentPermissionRecord): boolean {
-    return row.CanView === true || row.CanEdit === true || row.CanDelete === true;
+    return row.CanView || row.CanEdit || row.CanDelete;
 }
 
 /**
  * Checks whether the signed-in user holds the MJ permissions needed to load and edit the Access page.
  * Separates load-blocking Read requirements (`MJ: AI Agent Permissions`, `MJ: AI Agents`, `MJ: Roles`)
  * from edit-blocking Create/Update/Delete permissions on `MJ: AI Agent Permissions`.
+ * A missing permission object (the entity or the user's permissions on it could not be found) counts as no access.
  */
 export function CheckAgentPermissionCapabilities(
     agentPermRights: EntityPermissionCheck | null | undefined,
-    agentsReadRight?: Pick<EntityPermissionCheck, 'CanRead'> | null,
-    rolesReadRight?: Pick<EntityPermissionCheck, 'CanRead'> | null,
+    agentsReadRight: Pick<EntityPermissionCheck, 'CanRead'> | null | undefined,
+    rolesReadRight: Pick<EntityPermissionCheck, 'CanRead'> | null | undefined,
 ): AccessPageCapabilities {
     const missingRead: string[] = [];
     if (!agentPermRights?.CanRead) missingRead.push(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-    if (agentsReadRight && !agentsReadRight.CanRead) missingRead.push(AI_AGENTS_ENTITY_NAME);
-    if (rolesReadRight && !rolesReadRight.CanRead) missingRead.push(ROLES_ENTITY_NAME);
+    if (!agentsReadRight?.CanRead) missingRead.push(AI_AGENTS_ENTITY_NAME);
+    if (!rolesReadRight?.CanRead) missingRead.push(ROLES_ENTITY_NAME);
 
-    if (missingRead.length > 0) {
+    if (!agentPermRights || missingRead.length > 0) {
         return {
             CanLoad: false,
             CanEdit: false,
@@ -147,9 +148,9 @@ export function CheckAgentPermissionCapabilities(
     }
 
     const missingEdit: string[] = [];
-    if (!agentPermRights!.CanCreate) missingEdit.push('Create');
-    if (!agentPermRights!.CanUpdate) missingEdit.push('Update');
-    if (!agentPermRights!.CanDelete) missingEdit.push('Delete');
+    if (!agentPermRights.CanCreate) missingEdit.push('Create');
+    if (!agentPermRights.CanUpdate) missingEdit.push('Update');
+    if (!agentPermRights.CanDelete) missingEdit.push('Delete');
 
     if (missingEdit.length > 0) {
         return {
@@ -234,7 +235,7 @@ export function BuildRoleAccessMatrix(
         const roleGrants: RoleGrantState[] = effectiveRoles.map((role) => {
             const rows = rowsByRoleId.get(role.ID.toLowerCase()) ?? [];
             const effectiveCanRun = rows.some((r) => RowGrantsEffectiveRun(r));
-            const impliedByEditOrDelete = rows.some((r) => r.CanEdit === true || r.CanDelete === true);
+            const impliedByEditOrDelete = rows.some((r) => r.CanEdit || r.CanDelete);
             return {
                 RoleID: role.ID,
                 RoleName: role.Name,
