@@ -31,12 +31,16 @@
 import { Arg, Ctx, Field, InputType, Int, ObjectType, Query, Resolver } from 'type-graphql';
 import { LogError, Metadata, type EntityInfo } from '@memberjunction/core';
 import { AppContext, GetReadOnlyProvider, ResolverBase } from '@memberjunction/server';
-import type {
-    EntityProfileUnavailableReason,
-    ProfileEntityFieldsInput as ProfileEntityFieldsInputContract,
-    ProfileEntityFieldsResult as ProfileEntityFieldsResultContract,
+import {
+    SkipDataSharingLevel,
+    type EntityProfileUnavailableReason,
+    type ProfileEntityFieldsInput as ProfileEntityFieldsInputContract,
+    type ProfileEntityFieldsResult as ProfileEntityFieldsResultContract,
 } from '@askskip/types';
+import { LoadSkipClientSettings } from '../skip-settings.js';
+import { FindSkipServiceUser } from '../skip-service-user.js';
 import { EntityProfileService } from './entity-profile/entityProfileService.js';
+import { GetFieldsExcludedFromSkipCatalog, IsEntityAllowedInSkipCatalog } from '../entity-catalog-rules.js';
 
 const DEFAULT_WAIT_MS = 2_000;
 const MAX_WAIT_MS = 10_000;
@@ -81,9 +85,19 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
         }
         try {
             const user = context.userPayload.userRecord;
+            const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
+            if (clientSettings.DataSharingLevel === SkipDataSharingLevel.Schema) {
+                return unavailable(
+                    'not-authorized',
+                    'Entity profiling is disabled by the organization\'s dataSharingLevel setting ("schema").',
+                );
+            }
             const entity = new Metadata().EntityByName(input.EntityName);
             const refusal = refusalFor(entity, input.EntityName, user);
             if (refusal) return refusal;
+            if (!(await IsEntityAllowedInSkipCatalog(entity!))) {
+                return unavailable('not-authorized', `Entity "${input.EntityName}" is excluded from the Skip entity catalog.`);
+            }
 
             const provider = GetReadOnlyProvider(context.providers, { allowFallbackToReadWrite: false });
             if (!provider) {
@@ -91,7 +105,9 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
             }
             const waitMs = Math.min(Math.max(input.WaitMs ?? DEFAULT_WAIT_MS, 0), MAX_WAIT_MS);
             const profile = await EntityProfileService.GetProfile(entity!, provider, user, waitMs);
-            return { Success: true, Profile: JSON.stringify(profile) };
+            const excludedFields = await GetFieldsExcludedFromSkipCatalog(entity!);
+            const columns = profile.Columns.filter((column) => !excludedFields.has(column.Name.toLowerCase()));
+            return { Success: true, Profile: JSON.stringify({ ...profile, Columns: columns }) };
         } catch (error: unknown) {
             LogError(error);
             return unavailable('error', `ProfileEntityFields failed: ${error instanceof Error ? error.message : String(error)}`);

@@ -35,12 +35,11 @@ import {
 import { SkipSDK } from './skip-sdk.js';
 import { APP_OWNED_SCOPE_PATHS, REQUIRED_SCOPE_PATHS } from './skip-callback-key-provisioner.js';
 import { markRegistryReconciled } from './registry-reconciler.js';
+import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
 
 // Side-effect imports: ensure SkipProxyAgent's and SkipLocalAgent's @RegisterClass decorators run.
 import './skip-agent.js';
 import './skip-local-agent.js';
-
-const SKIP_SERVICE_EMAIL = 'skip-service@skip.internal';
 
 /** This package is ESM, so `__dirname` does not exist — derive it from the module URL. */
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -91,9 +90,7 @@ export class SkipMiddleware extends BaseServerMiddleware {
                 ? REQUIRED_SCOPE_PATHS.filter((p) => !scopes.some((s) => s.FullPath === p))
                 : [];
 
-            const serviceAccount = UserCache.Instance.Users.find(
-                (u) => u.Email?.toLowerCase() === SKIP_SERVICE_EMAIL,
-            );
+            const serviceAccount = FindSkipServiceUser();
 
             if (!serviceAccount) {
                 LogError(

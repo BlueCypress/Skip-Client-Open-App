@@ -62,14 +62,17 @@ import { GetDialect, type SQLDialect } from '@memberjunction/sql-dialect';
 import { AppContext } from '@memberjunction/server';
 import { GetReadOnlyProvider } from '@memberjunction/server';
 import { ResolverBase } from '@memberjunction/server';
-import type {
-    ProfileSkippedColumn,
-    ProfileUnavailableReason,
-    QueryProfile,
-    QueryDependencySpecInput as QueryDependencySpecContract,
-    TestAndProfileQuerySQLInput as TestAndProfileQuerySQLInputContract,
-    TestAndProfileQuerySQLResult as TestAndProfileQuerySQLResultContract,
+import {
+    SkipDataSharingLevel,
+    type ProfileSkippedColumn,
+    type ProfileUnavailableReason,
+    type QueryProfile,
+    type QueryDependencySpecInput as QueryDependencySpecContract,
+    type TestAndProfileQuerySQLInput as TestAndProfileQuerySQLInputContract,
+    type TestAndProfileQuerySQLResult as TestAndProfileQuerySQLResultContract,
 } from '@askskip/types';
+import { LoadSkipClientSettings } from '../skip-settings.js';
+import { FindSkipServiceUser } from '../skip-service-user.js';
 import { applyWidthCap, classifyColumns, type ProfileColumn } from './profile/columnTypes.js';
 import { buildProfileSQL, planProfileAggregates } from './profile/buildProfileSQL.js';
 import { computeProfileAggregatesInMemory } from './profile/inMemoryProfile.js';
@@ -194,21 +197,38 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
                 return failure('Read-only data source is not available. TestAndProfileQuerySQL requires a read-only connection for security.');
             }
 
+            const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
+            const allowSampleRows = clientSettings.DataSharingLevel === SkipDataSharingLevel.SchemaProfilesAndSampleRows;
+            const allowProfiles = clientSettings.DataSharingLevel !== SkipDataSharingLevel.Schema;
+
             const spec = buildSpec(input);
-            if (!input.Profile) return await this.runTestLeg(provider, spec, context.userPayload.userRecord);
+            if (!input.Profile) {
+                const testResult = await this.runTestLeg(provider, spec, context.userPayload.userRecord);
+                return allowSampleRows ? testResult : stripResultRows(testResult);
+            }
+
+            if (!allowProfiles) {
+                const testResult = await this.runTestLeg(provider, spec, context.userPayload.userRecord);
+                if (!testResult.Success) return testResult;
+                return { ...stripResultRows(testResult), ProfileUnavailableReason: 'not-authorized' };
+            }
 
             // A profiled test fetches enough rows to profile a small result without running the query again; the
-            // caller still receives at most the rows it asked for.
+            // caller still receives at most the rows it asked for (or none when dataSharingLevel disallows rows).
             const fetched = await this.runTestLeg(provider, { ...spec, MaxRows: profileFetchRows(spec.MaxRows) }, context.userPayload.userRecord);
             const rows = parseRows(fetched.Results);
             const testResult = capToRequestedRows(fetched, rows, spec.MaxRows);
             if (!testResult.Success) return testResult;
 
             const refusal = await this.reasonProfilingCannotRun(testResult, context);
-            if (refusal) return { ...testResult, ProfileUnavailableReason: refusal };
+            if (refusal) {
+                const base = allowSampleRows ? testResult : stripResultRows(testResult);
+                return { ...base, ProfileUnavailableReason: refusal };
+            }
 
             const complete = rows.length <= IN_MEMORY_PROFILE_MAX_ROWS;
-            return await this.attachProfile(provider, spec, testResult, complete ? rows : null, context.userPayload.userRecord);
+            const profiled = await this.attachProfile(provider, spec, testResult, complete ? rows : null, context.userPayload.userRecord);
+            return allowSampleRows ? profiled : stripResultRows(profiled);
         } catch (error: unknown) {
             LogError(error);
             return failure(`TestAndProfileQuerySQL failed: ${describe(error)}`);
@@ -452,6 +472,14 @@ function parseRows(serialized: string | undefined): Record<string, unknown>[] {
 
 function failure(message: string): TestAndProfileQuerySQLResult {
     return { Success: false, RowCount: 0, ExecutionTime: 0, ErrorMessage: message };
+}
+
+/**
+ * Withholds the rows when `dataSharingLevel` disallows sample rows from leaving the client database.
+ * `RowCount` is kept: the query ran, and a zero would tell Skip it returned no results.
+ */
+function stripResultRows(result: TestAndProfileQuerySQLResult): TestAndProfileQuerySQLResult {
+    return { ...result, Results: undefined };
 }
 
 function describe(error: unknown): string {

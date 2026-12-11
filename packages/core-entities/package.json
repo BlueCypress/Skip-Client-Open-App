@@ -1,0 +1,40 @@
+{
+  "name": "@askskip/core-entities",
+  "version": "0.3.11",
+  "description": "Generated MemberJunction Entity subclasses for the Skip Client Open App (skip_client schema).",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch"
+  },
+  "dependencies": {
+    "@askskip/settings": "0.3.11"
+  },
+  "peerDependencies": {
+    "@memberjunction/core": "^6.1.5",
+    "@memberjunction/global": "^6.1.5"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "author": "BlueCypress",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BlueCypress/Skip-Client-Open-App"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
