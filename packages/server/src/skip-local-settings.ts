@@ -208,6 +208,7 @@ export function BuildSkipLocalExecutionOverrides(
             SubAgentRemovals: [...SKIP_LOCAL_SUB_AGENTS],
             ActionRemovals: [
                 SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery,
+                'Skip Local: Run Ad-hoc Query',
                 SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode,
             ],
             QueryLimits: queryLimits,
@@ -219,7 +220,7 @@ export function BuildSkipLocalExecutionOverrides(
     );
     const actionRemovals: string[] = [];
     if (!CanUseSkipLocalTool(SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery, settings).Allowed) {
-        actionRemovals.push(SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery);
+        actionRemovals.push(SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery, 'Skip Local: Run Ad-hoc Query');
     }
     if (!CanUseSkipLocalTool(SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode, settings).Allowed) {
         actionRemovals.push(SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode);

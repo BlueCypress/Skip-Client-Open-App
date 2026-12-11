@@ -291,10 +291,10 @@ export const SKIP_AGENT_PROMPT_SPECS: readonly SkipAgentPromptSpec[] = [
         actions: [
             { id: 'F2101111-1111-4111-8111-111111111101', actionName: 'Get Graph Context' },
             { id: 'F2101111-1111-4111-8111-111111111102', actionName: 'Search Query Catalog' },
-            { id: 'F2101111-1111-4111-8111-111111111103', actionName: 'Run Stored Query' },
+            { id: 'F2101111-1111-4111-8111-111111111103', actionName: 'Skip Local: Run Stored Query' },
             { id: 'F2101111-1111-4111-8111-111111111104', actionName: 'Get Entity Details' },
-            { id: 'F2101111-1111-4111-8111-111111111105', actionName: 'Get Records' },
-            { id: 'F2101111-1111-4111-8111-111111111106', actionName: 'Run Ad-hoc Query' },
+            { id: 'F2101111-1111-4111-8111-111111111105', actionName: 'Skip Local: Get Records' },
+            { id: 'F2101111-1111-4111-8111-111111111106', actionName: 'Skip Local: Run Ad-hoc Query' },
         ],
     },
     {
@@ -315,8 +315,8 @@ export const SKIP_AGENT_PROMPT_SPECS: readonly SkipAgentPromptSpec[] = [
         ],
         actions: [
             { id: 'F3101111-1111-4111-8111-111111111101', actionName: 'Get Graph Context' },
-            { id: 'F3101111-1111-4111-8111-111111111102', actionName: 'Run Stored Query' },
-            { id: 'F3101111-1111-4111-8111-111111111103', actionName: 'Get Records' },
+            { id: 'F3101111-1111-4111-8111-111111111102', actionName: 'Skip Local: Run Stored Query' },
+            { id: 'F3101111-1111-4111-8111-111111111103', actionName: 'Skip Local: Get Records' },
             { id: 'F3101111-1111-4111-8111-111111111104', actionName: 'Execute Code' },
         ],
     },
@@ -366,5 +366,42 @@ export const SKIP_AGENT_PROMPT_SPECS: readonly SkipAgentPromptSpec[] = [
             { id: 'F5101111-1111-4111-8111-111111111102', actionName: 'Create SVG Infographic' },
             { id: 'F5101111-1111-4111-8111-111111111103', actionName: 'Create Mermaid Diagram' },
         ],
+    },
+] as const;
+
+export interface SkipLocalWrapperActionSpec {
+    readonly id: string;
+    readonly name: string;
+    readonly driverClass: string;
+    readonly underlyingActionName: string;
+    readonly description: string;
+}
+
+/**
+ * Thin Skip-owned wrapper actions enforcing L4 (`skipLocalMaxRows`, `skipLocalColumnMaxLength`)
+ * around MJ core data-access actions (#67). Seeded by `ensureSkipRecords` so Skip Local sub-agents
+ * bind to bounded wrappers while keeping `mjVersionRange` on `^6.1.5`.
+ */
+export const SKIP_LOCAL_WRAPPER_ACTION_SPECS: readonly SkipLocalWrapperActionSpec[] = [
+    {
+        id: 'E6101111-1111-4111-8111-111111111101',
+        name: 'Skip Local: Run Stored Query',
+        driverClass: 'Skip Local: Run Stored Query',
+        underlyingActionName: 'Run Stored Query',
+        description: 'Skip Local bounded wrapper around Run Stored Query enforcing skipLocalMaxRows and skipLocalColumnMaxLength.',
+    },
+    {
+        id: 'E6101111-1111-4111-8111-111111111102',
+        name: 'Skip Local: Get Records',
+        driverClass: 'Skip Local: Get Records',
+        underlyingActionName: 'Get Records',
+        description: 'Skip Local bounded wrapper around Get Records enforcing skipLocalMaxRows and skipLocalColumnMaxLength.',
+    },
+    {
+        id: 'E6101111-1111-4111-8111-111111111103',
+        name: 'Skip Local: Run Ad-hoc Query',
+        driverClass: 'Skip Local: Run Ad-hoc Query',
+        underlyingActionName: 'Run Ad-hoc Query',
+        description: 'Skip Local bounded wrapper around Run Ad-hoc Query enforcing allowRunAdHocQuery, skipLocalMaxRows, and skipLocalColumnMaxLength.',
     },
 ] as const;

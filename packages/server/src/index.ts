@@ -19,6 +19,11 @@ import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
 import { SkipLocalAgent } from './skip-local-agent.js';
 import { SkipMiddleware } from './skip-middleware.js';
+import {
+    SkipLocalGetRecordsAction,
+    SkipLocalRunAdHocQueryAction,
+    SkipLocalRunStoredQueryAction,
+} from './actions/skip-local-bounded-actions.js';
 
 export * from '@askskip/core';
 export * from '@askskip/core-entities';
@@ -34,6 +39,7 @@ export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js'
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
+export * from './actions/skip-local-bounded-actions.js';
 export * from './entity-catalog-rules.js';
 export * from './generated/generated.js';
 
@@ -49,5 +55,8 @@ export function registerSkip(): void {
     void SkipProxyAgent;
     void SkipLocalAgent;
     void SkipMiddleware;
-    LogStatus('[skip-client] Skip Client Open App server package registered (SkipLocalAgent + SkipProxyAgent + middleware).');
+    void SkipLocalRunStoredQueryAction;
+    void SkipLocalGetRecordsAction;
+    void SkipLocalRunAdHocQueryAction;
+    LogStatus('[skip-client] Skip Client Open App server package registered (SkipLocalAgent + SkipProxyAgent + bounded local actions + middleware).');
 }

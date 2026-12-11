@@ -43,6 +43,7 @@ import {
     SKIP_SCHEMA_GUIDE_AGENT_ID,
     SKIP_VISUALIZER_AGENT_ID,
     SKIP_AGENT_PROMPT_SPECS,
+    SKIP_LOCAL_WRAPPER_ACTION_SPECS,
 } from './skip-local-prompts.js';
 
 export {
@@ -759,6 +760,9 @@ async function ensureSkipPromptsAndActions(
         return id;
     };
 
+    // 0. Ensure the 3 thin Skip Local bounded wrapper actions exist before binding sub-agent actions (#67 L4)
+    await ensureSkipLocalWrapperActions(provider, contextUser);
+
     for (const spec of SKIP_AGENT_PROMPT_SPECS) {
         // 1. Template
         const existingTemplate = await rv.RunView<MJTemplateEntity>(
@@ -1127,5 +1131,87 @@ async function deleteMatching(
         }
     } catch (e) {
         log(`  ⚠ Error removing ${entityName}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+}
+
+/**
+ * Idempotently seeds the 3 thin Skip Local bounded wrapper actions (`Skip Local: Run Stored Query`,
+ * `Skip Local: Get Records`, `Skip Local: Run Ad-hoc Query`) in `MJ: Actions` and clones their
+ * `MJ: Action Params` from the underlying MJ core actions so Skip Local sub-agents bind to bounded
+ * wrappers while staying compatible with MJ `^6.1.5` (#67 L4).
+ */
+async function ensureSkipLocalWrapperActions(
+    provider: IMetadataProvider,
+    contextUser: UserInfo,
+): Promise<void> {
+    const rv = new RunView();
+    for (const spec of SKIP_LOCAL_WRAPPER_ACTION_SPECS) {
+        const existing = await rv.RunView<Record<string, unknown>>(
+            {
+                EntityName: 'MJ: Actions',
+                ExtraFilter: `ID='${spec.id}' OR Name='${spec.name.replace(/'/g, "''")}'`,
+                Fields: ['ID'],
+                MaxRows: 1,
+                ResultType: 'simple',
+            },
+            contextUser,
+        );
+        if (existing.Success && existing.Results?.length) {
+            continue;
+        }
+
+        const baseRes = await rv.RunView<Record<string, unknown>>(
+            {
+                EntityName: 'MJ: Actions',
+                ExtraFilter: `Name='${spec.underlyingActionName.replace(/'/g, "''")}'`,
+                Fields: ['ID', 'CategoryID'],
+                MaxRows: 1,
+                ResultType: 'simple',
+            },
+            contextUser,
+        );
+        const baseAction = baseRes.Success ? baseRes.Results?.[0] : undefined;
+        const baseActionID = typeof baseAction?.['ID'] === 'string' ? baseAction['ID'] : null;
+
+        const actionEntity = await provider.GetEntityObject<BaseEntity>('MJ: Actions', contextUser);
+        actionEntity.NewRecord();
+        actionEntity.Set('ID', spec.id);
+        actionEntity.Set('Name', spec.name);
+        actionEntity.Set('Description', spec.description);
+        actionEntity.Set('Type', 'Custom');
+        actionEntity.Set('DriverClass', spec.driverClass);
+        actionEntity.Set('Status', 'Active');
+        if (baseAction?.['CategoryID']) {
+            actionEntity.Set('CategoryID', baseAction['CategoryID']);
+        }
+        if (!(await actionEntity.Save())) {
+            LogError(`[skip-client] Failed to create wrapper action "${spec.name}": ${actionEntity.LatestResult?.Message ?? 'unknown error'}`);
+            continue;
+        }
+
+        if (baseActionID) {
+            const paramsRes = await rv.RunView<Record<string, unknown>>(
+                {
+                    EntityName: 'MJ: Action Params',
+                    ExtraFilter: `ActionID='${baseActionID}'`,
+                    Fields: ['Name', 'DefaultValue', 'Type', 'ValueType', 'IsArray', 'Description', 'IsRequired'],
+                    ResultType: 'simple',
+                },
+                contextUser,
+            );
+            for (const p of paramsRes.Success ? (paramsRes.Results ?? []) : []) {
+                const paramEntity = await provider.GetEntityObject<BaseEntity>('MJ: Action Params', contextUser);
+                paramEntity.NewRecord();
+                paramEntity.Set('ActionID', spec.id);
+                paramEntity.Set('Name', p['Name']);
+                if (p['DefaultValue'] !== undefined) paramEntity.Set('DefaultValue', p['DefaultValue']);
+                if (p['Type'] !== undefined) paramEntity.Set('Type', p['Type']);
+                if (p['ValueType'] !== undefined) paramEntity.Set('ValueType', p['ValueType']);
+                if (p['IsArray'] !== undefined) paramEntity.Set('IsArray', p['IsArray']);
+                if (p['Description'] !== undefined) paramEntity.Set('Description', p['Description']);
+                if (p['IsRequired'] !== undefined) paramEntity.Set('IsRequired', p['IsRequired']);
+                await paramEntity.Save();
+            }
+        }
     }
 }
