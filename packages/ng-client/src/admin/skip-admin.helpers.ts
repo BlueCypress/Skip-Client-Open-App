@@ -6,6 +6,7 @@ import {
 } from '../shared/skip-client-ui.constants.js';
 import { SkipAdminAccessResourceComponent } from './access/skip-admin-access-resource.component.js';
 import { SkipAdminQueriesResourceComponent } from './queries/skip-admin-queries-resource.component.js';
+import { SkipAdminSettingsResourceComponent } from './settings/skip-admin-settings-resource.component.js';
 
 /** Minimal user-role shape needed to check whether a signed-in MJ user holds Skip Administrator. */
 export interface UserWithRoles {
@@ -45,4 +46,5 @@ export function registerSkipAdmin(): void {
     void SKIP_ADMIN_NAV_TABS;
     void SkipAdminAccessResourceComponent;
     void SkipAdminQueriesResourceComponent;
+    void SkipAdminSettingsResourceComponent;
 }

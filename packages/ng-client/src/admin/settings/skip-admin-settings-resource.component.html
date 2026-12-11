@@ -1,0 +1,329 @@
+<div class="skip-admin-page">
+  <header class="skip-admin-header">
+    <div>
+      <h1 class="skip-admin-title">Skip Settings</h1>
+      <p class="skip-admin-subtitle">
+        Configure what data may reach Skip's AI, whether organization agent notes are included,
+        and opt-in Skip Local behavior. Changes write to <code>Skip Client: Settings</code> and take effect on the next request.
+      </p>
+    </div>
+    @if (IsSkipAdministrator && Capabilities.CanView) {
+      <div class="skip-admin-header-actions">
+        <button kendoButton [disabled]="IsLoading || IsSaving" (click)="LoadData()">
+          <i class="fa-solid fa-arrows-rotate"></i>
+          Refresh
+        </button>
+      </div>
+    }
+  </header>
+
+  @if (IsLoading) {
+    <div class="skip-admin-state-card" role="status" aria-live="polite">
+      <i class="fa-solid fa-spinner fa-spin"></i>
+      <span>Loading Skip settings&hellip;</span>
+    </div>
+  } @else if (!IsSkipAdministrator) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-lock"></i>
+      <div>
+        <strong>Access denied.</strong>
+        Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+      </div>
+    </div>
+  } @else if (!Capabilities.CanView) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-ban"></i>
+      <div>
+        <strong>Insufficient permissions.</strong>
+        {{ Capabilities.DisabledReason }}
+      </div>
+    </div>
+  } @else if (LoadError) {
+    <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+      <i class="fa-solid fa-circle-exclamation"></i>
+      <div>
+        <strong>Could not load Skip settings.</strong>
+        {{ LoadError }}
+      </div>
+    </div>
+  } @else {
+    @if (!Capabilities.CanSave && Capabilities.DisabledReason) {
+      <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+        <i class="fa-solid fa-eye"></i>
+        <div>
+          <strong>Read-only mode.</strong> {{ Capabilities.DisabledReason }}
+        </div>
+      </div>
+    }
+
+    @if (ParseWarnings.length > 0) {
+      <div class="skip-admin-banner skip-admin-banner-warning" role="alert">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <div>
+          <strong>Stored setting warning:</strong>
+          @for (warning of ParseWarnings; track warning) {
+            <div>{{ warning }}</div>
+          }
+        </div>
+      </div>
+    }
+
+    @if (SaveError) {
+      <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        <div><strong>Save failed.</strong> {{ SaveError }}</div>
+      </div>
+    }
+
+    @if (SaveSuccess) {
+      <div class="skip-admin-banner skip-admin-banner-success" role="status">
+        <i class="fa-solid fa-circle-check"></i>
+        <span>{{ SaveSuccess }}</span>
+      </div>
+    }
+
+    <!-- ── S1: Data-Sharing Level ──────────────────────────────────────────── -->
+    <section class="skip-admin-card">
+      <h2 class="skip-admin-card-title">Data-Sharing Level</h2>
+      <p class="skip-admin-muted skip-admin-section-desc">
+        Controls what client information may leave MemberJunction to reach Skip's AI.
+        Lowering this setting reduces what Skip can inspect and may lower Data Expert accuracy.
+      </p>
+
+      <div class="skip-admin-radio-group" role="radiogroup" aria-label="Data-sharing level">
+        @for (opt of DataSharingOptions; track opt.Value) {
+          <label
+            class="skip-admin-radio-card"
+            [class.skip-admin-radio-card-selected]="FormState.DataSharingLevel === opt.Value"
+          >
+            <input
+              type="radio"
+              name="dataSharingLevel"
+              [value]="opt.Value"
+              [checked]="FormState.DataSharingLevel === opt.Value"
+              [disabled]="!Capabilities.CanSave || IsSaving"
+              (change)="OnDataSharingLevelChange(opt.Value)"
+            />
+            <div class="skip-admin-radio-body">
+              <div class="skip-admin-radio-label">{{ opt.Label }}</div>
+              <div class="skip-admin-radio-desc">{{ opt.Description }}</div>
+              @if (opt.AccuracyNotice) {
+                <div class="skip-admin-radio-notice">
+                  <i class="fa-solid fa-circle-info"></i>
+                  {{ opt.AccuracyNotice }}
+                </div>
+              }
+            </div>
+          </label>
+        }
+      </div>
+    </section>
+
+    <!-- ── S2: Agent Notes ─────────────────────────────────────────────────── -->
+    <section class="skip-admin-card">
+      <h2 class="skip-admin-card-title">Context &amp; Notes</h2>
+      <label class="skip-admin-toggle-row">
+        <input
+          type="checkbox"
+          [checked]="FormState.IncludeAgentNotes"
+          [disabled]="!Capabilities.CanSave || IsSaving"
+          (change)="OnIncludeAgentNotesChange($any($event.target).checked)"
+        />
+        <div>
+          <div class="skip-admin-strong">Include organization agent notes</div>
+          <div class="skip-admin-muted">
+            When enabled (default), MJ organization agent notes are included with Skip requests.
+          </div>
+        </div>
+      </label>
+    </section>
+
+    <!-- ── L1 / L3 / L4: Skip Local Settings ───────────────────────────────── -->
+    <section class="skip-admin-card">
+      <h2 class="skip-admin-card-title">Skip Local (Opt-In)</h2>
+      <p class="skip-admin-muted skip-admin-section-desc">
+        Skip Local sub-agents send real query rows to your own configured LLM vendors inside MJ.
+        Off by default on every fresh install and upgrade.
+      </p>
+
+      @if (SkipLocalDataSharingNotice) {
+        <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          <span>{{ SkipLocalDataSharingNotice }}</span>
+        </div>
+      }
+
+      <div class="skip-admin-toggle-stack">
+        <label class="skip-admin-toggle-row">
+          <input
+            type="checkbox"
+            [checked]="FormState.EnableSkipLocal"
+            [disabled]="!Capabilities.CanSave || IsSaving"
+            (change)="OnEnableSkipLocalChange($any($event.target).checked)"
+          />
+          <div>
+            <div class="skip-admin-strong">Enable Skip Local</div>
+            <div class="skip-admin-muted">
+              Master switch for Skip Local sub-agents. When off, all requests route to Skip-Brain.
+            </div>
+          </div>
+        </label>
+
+        <label class="skip-admin-toggle-row" [class.skip-admin-disabled-row]="!SkipLocalToolsAllowed">
+          <input
+            type="checkbox"
+            [checked]="FormState.AllowRunAdHocQuery"
+            [disabled]="!Capabilities.CanSave || IsSaving || !SkipLocalToolsAllowed"
+            (change)="OnAllowRunAdHocQueryChange($any($event.target).checked)"
+          />
+          <div>
+            <div class="skip-admin-strong">Allow Run Ad-hoc Query</div>
+            <div class="skip-admin-muted">
+              Permits Skip Local to execute ad-hoc SQL queries. Requires Skip Local enabled and full data sharing.
+            </div>
+          </div>
+        </label>
+
+        <label class="skip-admin-toggle-row" [class.skip-admin-disabled-row]="!SkipLocalToolsAllowed">
+          <input
+            type="checkbox"
+            [checked]="FormState.AllowExecuteCode"
+            [disabled]="!Capabilities.CanSave || IsSaving || !SkipLocalToolsAllowed"
+            (change)="OnAllowExecuteCodeChange($any($event.target).checked)"
+          />
+          <div>
+            <div class="skip-admin-strong">Allow Execute Code</div>
+            <div class="skip-admin-muted">
+              Permits Skip Local to execute analysis code against query results. Requires Skip Local enabled and full data sharing.
+            </div>
+          </div>
+        </label>
+      </div>
+
+      <div class="skip-admin-limits-grid">
+        <label class="skip-admin-field">
+          <span>Max rows returned to Skip Local ({{ MaxRowsBounds.Min }}&ndash;{{ MaxRowsBounds.Max }}, default {{ MaxRowsBounds.Default }})</span>
+          <input
+            type="number"
+            class="skip-admin-input"
+            [min]="MaxRowsBounds.Min"
+            [max]="MaxRowsBounds.Max"
+            [ngModel]="FormState.SkipLocalMaxRows"
+            [disabled]="!Capabilities.CanSave || IsSaving"
+            (ngModelChange)="OnMaxRowsChange($event)"
+          />
+        </label>
+
+        <label class="skip-admin-field">
+          <span>Max column length ({{ ColumnMaxLengthBounds.Min }}&ndash;{{ ColumnMaxLengthBounds.Max }}, default {{ ColumnMaxLengthBounds.Default }})</span>
+          <input
+            type="number"
+            class="skip-admin-input"
+            [min]="ColumnMaxLengthBounds.Min"
+            [max]="ColumnMaxLengthBounds.Max"
+            [ngModel]="FormState.SkipLocalColumnMaxLength"
+            [disabled]="!Capabilities.CanSave || IsSaving"
+            (ngModelChange)="OnColumnMaxLengthChange($event)"
+          />
+        </label>
+      </div>
+    </section>
+
+    @if (ValidationErrors.length > 0) {
+      <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        <div>
+          @for (err of ValidationErrors; track err) {
+            <div>{{ err }}</div>
+          }
+        </div>
+      </div>
+    }
+
+    <div class="skip-admin-save-bar">
+      <button
+        kendoButton
+        themeColor="primary"
+        [disabled]="!Capabilities.CanSave || !HasPendingChanges || ValidationErrors.length > 0 || IsSaving"
+        (click)="SaveSettings()"
+      >
+        @if (IsSaving) {
+          <i class="fa-solid fa-spinner fa-spin"></i>
+          Saving&hellip;
+        } @else {
+          Save Settings
+        }
+      </button>
+      <button kendoButton fillMode="flat" [disabled]="!HasPendingChanges || IsSaving" (click)="ResetForm()">
+        Reset
+      </button>
+    </div>
+
+    <!-- ── L5: Skip Local Models (read-only with links to edit) ────────────── -->
+    <section class="skip-admin-card">
+      <h2 class="skip-admin-card-title">Skip Local Sub-Agent Models</h2>
+      <p class="skip-admin-muted skip-admin-section-desc">
+        Read-only summary of the <code>MJ: AI Prompt Models</code> configured for each Skip Local sub-agent.
+        Use <strong>Edit Prompt</strong> to change models or priorities in MemberJunction.
+      </p>
+
+      @if (ModelsLoadError) {
+        <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          <span>{{ ModelsLoadError }}</span>
+        </div>
+      } @else if (SubAgentModels.length === 0) {
+        <div class="skip-admin-state-card">
+          <i class="fa-solid fa-microchip"></i>
+          <span>No Skip Local sub-agent prompt models found.</span>
+        </div>
+      } @else {
+        <div class="skip-admin-models-list">
+          @for (subAgent of SubAgentModels; track subAgent.AgentName) {
+            <div class="skip-admin-model-group">
+              <div class="skip-admin-model-group-header">
+                <strong>{{ subAgent.AgentName }}</strong>
+                @if (subAgent.ReadsRows) {
+                  <span class="skip-admin-badge skip-admin-badge-rows">Reads rows</span>
+                } @else {
+                  <span class="skip-admin-badge skip-admin-badge-schema">Schema only</span>
+                }
+              </div>
+
+              @if (subAgent.PromptModels.length === 0) {
+                <p class="skip-admin-muted">No AI Prompt Model records configured for this sub-agent.</p>
+              } @else {
+                <table class="skip-admin-table">
+                  <thead>
+                    <tr>
+                      <th>Priority</th>
+                      <th>Model</th>
+                      <th>Vendor</th>
+                      <th>Prompt</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (pm of subAgent.PromptModels; track pm.PromptModelID) {
+                      <tr>
+                        <td>{{ pm.Priority ?? '&mdash;' }}</td>
+                        <td class="skip-admin-strong">{{ pm.ModelName }}</td>
+                        <td>{{ pm.VendorName || '&mdash;' }}</td>
+                        <td>{{ pm.PromptName }}</td>
+                        <td class="skip-admin-col-action">
+                          <button kendoButton size="small" fillMode="outline" (click)="OpenPromptRecord(pm.PromptID)">
+                            Edit Prompt
+                          </button>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              }
+            </div>
+          }
+        </div>
+      }
+    </section>
+  }
+</div>
