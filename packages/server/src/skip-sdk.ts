@@ -65,8 +65,13 @@ type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 /** This package's version, sent to Skip as `skipSDKVersion`. */
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
+import { LoadPublishedModelSummaries } from './predictive-models.js';
+
 /** Features this SDK acts on, sent to Skip as `clientCapabilities`. */
-const CLIENT_CAPABILITIES: string[] = [SkipClientCapability.ArtifactDirective];
+const CLIENT_CAPABILITIES: string[] = [
+    SkipClientCapability.ArtifactDirective,
+    SkipClientCapability.PredictiveModels,
+];
 
 /**
  * Configuration options for Skip SDK
@@ -652,7 +657,10 @@ export class SkipSDK {
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
-            skipSDKVersion: SKIP_SDK_VERSION
+            skipSDKVersion: SKIP_SDK_VERSION,
+            ...(baseRequest.publishedModels && baseRequest.publishedModels.length > 0
+                ? { publishedModels: baseRequest.publishedModels }
+                : {}),
         };
 
         return request;
@@ -675,6 +683,15 @@ export class SkipSDK {
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
         const queries = includeQueries ? this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
+        let publishedModels: SkipAPIRequest['publishedModels'];
+        if (includeEntities) {
+            try {
+                const loaded = await LoadPublishedModelSummaries(contextUser, this.Provider);
+                if (loaded.length > 0) publishedModels = loaded;
+            } catch (err) {
+                LogError(`[skip-client] Failed to load Predictive Studio published models (continuing without): ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -704,6 +721,7 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            publishedModels,
         };
     }
 
