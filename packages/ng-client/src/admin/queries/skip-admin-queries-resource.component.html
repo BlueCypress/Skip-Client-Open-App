@@ -85,6 +85,14 @@
       >
         Skip/* Review Queue ({{ CatalogView.SkipReviewQueries.length }})
       </button>
+      <button
+        kendoButton
+        [themeColor]="ActiveSection === 'health' ? 'primary' : 'base'"
+        [fillMode]="ActiveSection === 'health' ? 'solid' : 'flat'"
+        (click)="ActiveSection = 'health'"
+      >
+        Query Health &amp; Stats ({{ HealthView.OverallScore }}/100)
+      </button>
     </nav>
 
     <!-- ── Section 1: Category Exposure Overrides ──────────────────────────── -->
@@ -438,6 +446,81 @@
                           Delete
                         </button>
                       </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+      </section>
+    }
+
+    <!-- ── Section 4: Query Health & Optimizer Stats (Step 5D) ────────────── -->
+    @if (ActiveSection === 'health') {
+      <section class="skip-admin-card">
+        <div class="skip-admin-card-header">
+          <div>
+            <h2 class="skip-admin-card-title">Query Health &amp; Optimizer Stats</h2>
+            <p class="skip-admin-muted">
+              Overall score: <strong>{{ HealthView.OverallScore }}/100 ({{ HealthView.StatusLabel }})</strong>
+              &middot; {{ HealthView.CriticalCount }} critical &middot; {{ HealthView.WarningCount }} warnings.
+              All index and statistics recommendations are read-only advisories requiring DBA review.
+            </p>
+          </div>
+        </div>
+
+        @if (HealthView.ProposedIndices.length === 0 && HealthView.StaleStatsTables.length === 0 && HealthView.SlowQueries.length === 0) {
+          <div class="skip-admin-state-card">
+            <i class="fa-solid fa-heart-pulse"></i>
+            <span>No proposed index advisories or stale optimizer statistics alerts detected.</span>
+          </div>
+        } @else {
+          @if (HealthView.ProposedIndices.length > 0) {
+            <h3 class="skip-admin-card-title">Proposed Entity Indices ({{ HealthView.ProposedIndices.length }})</h3>
+            <div class="skip-admin-table-wrapper">
+              <table class="skip-admin-table">
+                <thead>
+                  <tr>
+                    <th>Index</th>
+                    <th>Entity / Table</th>
+                    <th>Source</th>
+                    <th>Copy-Paste DBA DDL (Dry-Run)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (ix of HealthView.ProposedIndices; track ix.ID) {
+                    <tr>
+                      <td class="skip-admin-strong">{{ ix.IndexName }}</td>
+                      <td class="skip-admin-mono">{{ ix.SchemaName }}.{{ ix.TableName }}</td>
+                      <td>{{ ix.Source }}</td>
+                      <td class="skip-admin-mono"><code>{{ ix.DdlStatement }}</code></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
+          @if (HealthView.StaleStatsTables.length > 0) {
+            <h3 class="skip-admin-card-title">Stale Optimizer Statistics ({{ HealthView.StaleStatsTables.length }})</h3>
+            <div class="skip-admin-table-wrapper">
+              <table class="skip-admin-table">
+                <thead>
+                  <tr>
+                    <th>Table</th>
+                    <th>Rows</th>
+                    <th>Modified %</th>
+                    <th>Recommended Refresh DDL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (st of HealthView.StaleStatsTables; track st.SchemaName + '.' + st.TableName) {
+                    <tr>
+                      <td class="skip-admin-mono">{{ st.SchemaName }}.{{ st.TableName }}</td>
+                      <td>{{ st.RowCount }}</td>
+                      <td>{{ st.ModificationRatioPct }}%</td>
+                      <td class="skip-admin-mono"><code>{{ st.RecommendedDdl }}</code></td>
                     </tr>
                   }
                 </tbody>

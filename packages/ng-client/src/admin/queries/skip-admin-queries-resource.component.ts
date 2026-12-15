@@ -32,6 +32,12 @@ import {
     type SkipAdminQueryCatalogView,
     type SkipAdminQueryRow,
 } from './skip-queries.logic.js';
+import {
+    BuildSkipAdminQueryHealthView,
+    ENTITY_INDICES_ENTITY_NAME,
+    type RawProposedIndexInput,
+    type SkipAdminQueryHealthView,
+} from './skip-query-health.logic.js';
 
 export const EXPOSED_QUERY_CATEGORIES_ENTITY_NAME = 'Skip Client: Exposed Query Categories';
 const QUERY_PERMISSIONS_ENTITY_NAME = 'MJ: Query Permissions';
@@ -69,7 +75,7 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
     public CategoryOverrideDisabledReason: string | null = null;
     public QueryCapabilities: QueryPageCapabilities = CheckQueryPageCapabilities(null, false);
 
-    public ActiveSection: 'categories' | 'exposed' | 'review' = 'categories';
+    public ActiveSection: 'categories' | 'exposed' | 'review' | 'health' = 'categories';
 
     public CategoryResolutions: SkipQueryCategoryExposureResolution[] = [];
     public UnmatchedConfiguredCategories: string[] = [];
@@ -78,6 +84,10 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         SkipReviewQueries: [],
         UnmatchedConfiguredCategories: [],
     };
+    public HealthView: SkipAdminQueryHealthView = BuildSkipAdminQueryHealthView({
+        Dialect: 'sqlserver',
+        ProposedIndices: [],
+    });
 
     public IsSavingCategories = false;
     public CategorySaveError: string | null = null;
@@ -203,6 +213,34 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
                 this.CategoryResolutions,
                 this.UnmatchedConfiguredCategories,
             );
+
+            // 3. Load proposed MJ: Entity Indices advisories when present on MJ 6.3+ (graceful fallback on 6.2)
+            let proposedRaw: RawProposedIndexInput[] = [];
+            const idxEntityMeta = md.EntityByName(ENTITY_INDICES_ENTITY_NAME);
+            if (idxEntityMeta?.GetUserPermisions(currentUser)?.CanRead) {
+                const idxRv = new RunView();
+                const idxRes = await idxRv.RunView<Record<string, unknown>>({
+                    EntityName: ENTITY_INDICES_ENTITY_NAME,
+                    ExtraFilter: `Status = 'Proposed'`,
+                    OrderBy: 'Name ASC',
+                    ResultType: 'simple',
+                });
+                if (idxRes.Success && Array.isArray(idxRes.Results)) {
+                    proposedRaw = idxRes.Results.map((row) => ({
+                        ID: row['ID'] != null ? String(row['ID']) : undefined,
+                        Entity: row['Entity'] != null ? String(row['Entity']) : null,
+                        SchemaName: row['SchemaName'] != null ? String(row['SchemaName']) : 'dbo',
+                        TableName: row['TableName'] != null ? String(row['TableName']) : (row['Entity'] != null ? String(row['Entity']) : null),
+                        Name: row['Name'] != null ? String(row['Name']) : null,
+                        Source: row['Source'] != null ? String(row['Source']) : 'SkipAdvisor',
+                        Status: row['Status'] != null ? String(row['Status']) : 'Proposed',
+                    }));
+                }
+            }
+            this.HealthView = BuildSkipAdminQueryHealthView({
+                Dialect: 'sqlserver',
+                ProposedIndices: proposedRaw,
+            });
         } catch (err: unknown) {
             this.LoadError = err instanceof Error ? err.message : 'Unexpected error loading Skip Queries settings.';
         } finally {

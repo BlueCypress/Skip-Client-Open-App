@@ -35,6 +35,20 @@ export {
     SkipAdminQueriesResourceComponent,
 } from './queries/skip-admin-queries-resource.component.js';
 export {
+    ENTITY_INDICES_ENTITY_NAME,
+    BuildIndexCopyPasteDdl,
+    BuildSkipAdminQueryHealthView,
+    BuildStatsRefreshDdl,
+    type ProposedIndexRow,
+    type QueryHealthSeverity,
+    type RawProposedIndexInput,
+    type RawSlowQueryInput,
+    type RawTableStatsInput,
+    type SkipAdminQueryHealthView,
+    type SlowQueryHealthRow,
+    type StaleStatsTableRow,
+} from './queries/skip-query-health.logic.js';
+export {
     APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
     QUERIES_ENTITY_NAME,
     SKIP_QUERY_DELETE_WARNING,
