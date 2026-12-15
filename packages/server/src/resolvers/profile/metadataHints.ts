@@ -17,8 +17,10 @@
  * disclosure gate further. It never sinks the profile.
  *
  * `query-extraction` is not re-exported from `@memberjunction/core-entities-server`'s
- * root barrel at 5.51.0, so it is deep-imported. That coupling is deliberately
- * confined to this one file.
+ * root barrel, so it is deep-imported. That coupling is deliberately confined to
+ * this one file. Both imports go through `query-extraction/index.js`: from 6.3 the
+ * package's `exports` map lists that one path and Node refuses every other file
+ * under `dist/`, so a value or type import from any sibling file fails there.
  */
 
 import { LogError } from '@memberjunction/core';
@@ -26,7 +28,7 @@ import type { IMetadataProvider, EntityFieldInfo } from '@memberjunction/core';
 import { SQLParser } from '@memberjunction/sql-parser';
 import type { SQLDialect } from '@memberjunction/sql-dialect';
 import { EnrichFieldTypesFromEntityMetadata } from '@memberjunction/core-entities-server/dist/custom/query-extraction/index.js';
-import type { ExtractedField } from '@memberjunction/core-entities-server/dist/custom/query-extraction/types.js';
+import type { ExtractedField } from '@memberjunction/core-entities-server/dist/custom/query-extraction/index.js';
 import type { ColumnMetadataHint } from './columnTypes.js';
 
 /**
