@@ -23,6 +23,8 @@ export interface SkipPublishedModelSummary {
     targetSchemaName?: string;
     /** SQL base view name of the target entity (when resolvable from metadata). */
     targetBaseView?: string;
+    /** Single-column primary key field name of the target entity (for 1:1 `RecordID` joins; omitted for composite PKs). */
+    targetEntityPrimaryKey?: string;
     /** Feature name stored in `MJ: Feature Values` / `vwLatestFeatureValues` (`Source = 'Model'`, `Role = 'Champion'`). */
     featureName: string;
     /** Optional materialized column on the target entity if the binding writes directly to it. */

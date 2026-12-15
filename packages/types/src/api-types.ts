@@ -277,7 +277,10 @@ export class SkipAPIRequest {
 export const SkipClientCapability = {
     /** The client forwards a response's `artifactRequest` to MJ as an `artifactDirective`. */
     ArtifactDirective: 'artifactDirective',
-    /** The client discovers published Predictive Studio models and sends `publishedModels`. */
+    /**
+     * This SDK understands the `publishedModels` request field and runs discovery when the client's
+     * MJ instance has Predictive Studio 6.3+ installed (does not imply the client currently has models).
+     */
     PredictiveModels: 'predictiveModels',
 } as const;
 

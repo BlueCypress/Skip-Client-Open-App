@@ -686,17 +686,18 @@ export class SkipSDK {
         let publishedModels: SkipAPIRequest['publishedModels'];
         if (includeEntities) {
             try {
-                const allowedEntityIds = new Set(
-                    entities.map(e => (e.ID ?? '').trim().toLowerCase()).filter(Boolean),
-                );
+                // Pass the exact Skip-exposed entities array (fail-closed when empty, with field exclusions applied)
                 const loaded = await LoadPublishedModelSummaries(
                     contextUser,
                     this.Provider,
-                    allowedEntityIds.size > 0 ? allowedEntityIds : undefined,
+                    entities,
                 );
                 if (loaded.length > 0) publishedModels = loaded;
             } catch (err) {
-                LogError(`[skip-client] Failed to load Predictive Studio published models (continuing without): ${err instanceof Error ? err.message : String(err)}`);
+                LogError(
+                    `[skip-client] Failed to load Predictive Studio published models for user=${contextUser?.ID ?? 'unknown'} ` +
+                    `(entities=${entities.length}, continuing without publishedModels): ${err instanceof Error ? err.message : String(err)}`,
+                );
             }
         }
         // Note: requests would be built here if includeRequests is true
