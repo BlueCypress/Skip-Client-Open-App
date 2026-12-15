@@ -160,4 +160,116 @@ describe('LoadPublishedModelSummaries', () => {
         const summaries = await LoadPublishedModelSummaries(mockUser, provider);
         expect(summaries).toEqual([]);
     });
+
+    it('matches real PS_Honest_Serving_Schema columns (PipelineID, Pipeline, OutputSemantics, HoldoutMetrics), skips DryRun/ViewAuthorizationID/excluded entities, and gates pre-#6517 schemas', async () => {
+        // 1. Pre-#6517 schema (no FeatureName on bindings) -> returns [] with zero DB calls
+        const preGateProvider = {
+            Entities: [
+                { ID: 'e-models', Name: ML_MODELS_ENTITY_NAME, Fields: [{ Name: 'PipelineID' }] },
+                { ID: 'e-bindings', Name: ML_SCORING_BINDINGS_ENTITY_NAME, Fields: [{ Name: 'MLModelID' }, { Name: 'TargetEntityID' }] },
+            ],
+        } as unknown as IMetadataProvider;
+        expect(await LoadPublishedModelSummaries(mockUser, preGateProvider)).toEqual([]);
+        expect(mockRunViews).not.toHaveBeenCalled();
+
+        // 2. Real PS_Honest_Serving_Schema columns + DryRun skip + ViewAuthorizationID skip + allowedEntityIds filter
+        const provider = makeProvider([
+            { ID: 'e-models', Name: ML_MODELS_ENTITY_NAME },
+            { ID: 'e-bindings', Name: ML_SCORING_BINDINGS_ENTITY_NAME },
+            { ID: 'e-runs', Name: ML_SCORING_RUNS_ENTITY_NAME },
+            { ID: 'e-members', Name: 'Members', SchemaName: 'AssociationDemo', BaseView: 'vwMembers' },
+            { ID: 'e-secret', Name: 'HR Salaries', SchemaName: 'hr', BaseView: 'vwSalaries' },
+        ]);
+
+        mockRunViews.mockResolvedValue([
+            {
+                Success: true,
+                Results: [
+                    {
+                        ID: 'm-real',
+                        PipelineID: 'pipe-real',
+                        Pipeline: 'Member Churn Pipeline',
+                        Version: 2,
+                        Status: 'Published',
+                        OutputSemantics: JSON.stringify({ task: 'classification', adverseClass: 'Churned' }),
+                        HoldoutMetrics: JSON.stringify({ auc: 0.871, logLoss: 0.312 }),
+                    },
+                    {
+                        ID: 'm-nonserving',
+                        PipelineID: 'pipe-nonserving',
+                        Pipeline: 'Demoted Unserved',
+                        Version: 1,
+                        Status: 'Unevaluated',
+                        ServingWhileUnevaluated: false,
+                    },
+                ],
+            },
+            {
+                Success: true,
+                Results: [
+                    {
+                        ID: 'b-ok',
+                        MLTrainingPipelineID: 'pipe-real',
+                        TargetEntityID: 'e-members',
+                        FeatureName: 'churn_prob',
+                        Mode: 'Scheduled',
+                        Status: 'Active',
+                        ViewAuthorizationID: null,
+                    },
+                    {
+                        ID: 'b-auth-restricted',
+                        MLTrainingPipelineID: 'pipe-real',
+                        TargetEntityID: 'e-members',
+                        FeatureName: 'restricted_churn',
+                        Mode: 'Scheduled',
+                        Status: 'Active',
+                        ViewAuthorizationID: 'auth-guid-1',
+                    },
+                    {
+                        ID: 'b-excluded-entity',
+                        MLTrainingPipelineID: 'pipe-real',
+                        TargetEntityID: 'e-secret',
+                        FeatureName: 'salary_risk',
+                        Mode: 'Scheduled',
+                        Status: 'Active',
+                    },
+                ],
+            },
+            {
+                Success: true,
+                Results: [
+                    {
+                        ID: 'r-dry',
+                        ModelID: 'm-real',
+                        AsOfDate: '2026-12-14T12:00:00.000Z',
+                        Written: 0,
+                        DryRun: 1,
+                        Status: 'completed',
+                    },
+                    {
+                        ID: 'r-live',
+                        ModelID: 'm-real',
+                        AsOfDate: '2026-12-10T06:00:00.000Z',
+                        Written: 1850,
+                        DryRun: 0,
+                        Status: 'completed',
+                    },
+                ],
+            },
+        ]);
+
+        const allowed = new Set(['e-members']);
+        const summaries = await LoadPublishedModelSummaries(mockUser, provider, allowed);
+        expect(summaries).toHaveLength(1);
+        expect(summaries[0]).toMatchObject({
+            modelId: 'm-real',
+            name: 'Member Churn Pipeline',
+            pipelineId: 'pipe-real',
+            featureName: 'churn_prob',
+            lastScoredAt: '2026-12-10T06:00:00.000Z',
+            lastScoredRowCount: 1850,
+            outputSemantics: 'task=classification, adverseClass=Churned',
+            holdoutMetricsSummary: 'auc=0.871, logLoss=0.312',
+        });
+    });
 });
