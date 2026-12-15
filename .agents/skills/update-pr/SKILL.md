@@ -1,3 +1,14 @@
+---
+name: update-pr
+description: Only when the user explicitly asks to update a pull request's title and description. Rebuilds both from the PR's commits and changed files with the gh CLI.
+disable-model-invocation: true
+argument-hint: <PR number or URL>
+---
+
+# Update Pull Request
+
+The PR to update: $ARGUMENTS (if this still reads as a `$` placeholder, your tool doesn't substitute arguments; take it from the user's message).
+
 - Update the PR specified by the user either by URL or by PR # in the current repo. If not specified, ask the user to provide the PR#
 - use `gh` cli command to do the following
   - first check to make sure this PR is open, do **not** modify closed or merged PRs, notify the user if they are asking for this that you can't do that

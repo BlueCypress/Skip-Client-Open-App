@@ -1,3 +1,9 @@
+---
+name: create-pr
+description: Only when the user explicitly asks to create a pull request. Analyzes the current branch's commits against `next`, writes a title and a description with a test plan, pushes the branch if needed, and opens the PR against `next` with the gh CLI.
+disable-model-invocation: true
+---
+
 # Create Pull Request
 
 Create a GitHub pull request for the current branch targeting the `next` branch.

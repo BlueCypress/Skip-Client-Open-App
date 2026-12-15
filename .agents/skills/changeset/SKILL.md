@@ -1,3 +1,9 @@
+---
+name: changeset
+description: Only when the user explicitly asks to create a changeset. Writes a `.changeset/` file for the current branch's changes against `next` (one lockstep bump for all `@askskip/*` packages, minor if the branch adds migrations and patch otherwise) and commits it.
+disable-model-invocation: true
+---
+
 # Generate Changeset
 
 Create a changeset file for the current branch's changes following Skip Client Open App's versioning conventions.

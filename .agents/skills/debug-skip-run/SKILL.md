@@ -1,6 +1,6 @@
 ---
 name: debug-skip-run
-description: Debug a Skip-Brain agent run by analyzing execution logs, tracing the agent hierarchy, identifying linter false positives vs real errors, and recommending fixes. Use when given an agent run ID to investigate.
+description: Only when the user explicitly asks to debug a specific Skip agent run by ID. Analyzes the run's execution logs, traces the agent hierarchy, separates linter false positives from real errors, and recommends fixes.
 disable-model-invocation: true
 arguments: agentRunId context
 argument-hint: <agent-run-id> [optional context]
@@ -11,6 +11,12 @@ argument-hint: <agent-run-id> [optional context]
 Analyze agent run **$agentRunId** to identify what went wrong and recommend fixes.
 
 $context
+
+If the run ID above still reads as a `$` placeholder, your tool doesn't substitute arguments: take the run ID
+and any extra context from the user's message. The `Get_Agent_Run_*` tools below come from Skip-Brain's
+`skip-mcp-server` (port 3100). Claude Code connects through the repo's `.mcp.json`. Antigravity needs a `serverUrl`
+entry for `http://localhost:3100/mcp` (Streamable HTTP; it can't use the legacy `/mcp/sse` endpoint) in
+`.agents/mcp_config.json` or `~/.gemini/config/mcp_config.json`.
 
 ## Quick Start
 
