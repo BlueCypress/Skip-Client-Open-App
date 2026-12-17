@@ -85,6 +85,9 @@ vi.mock('@memberjunction/core', () => ({
     LogError: vi.fn(),
     RunView: class {
         RunView = runViewMock;
+        RunViews = vi.fn(async (views: Array<{ EntityName: string; ExtraFilter?: string }>, contextUser?: unknown) =>
+            Promise.all(views.map((v) => runViewMock(v, contextUser))),
+        );
     },
     RunQuery: class {
         RunQuery = runQueryMock;

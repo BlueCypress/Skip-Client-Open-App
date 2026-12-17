@@ -9,6 +9,7 @@
 import { ActionEngineServer, BaseAction } from '@memberjunction/actions';
 import { type ActionParam, type ActionResultSimple, type RunActionParams } from '@memberjunction/actions-base';
 import { RegisterClass } from '@memberjunction/global';
+import { SKIP_LOCAL_WRAPPER_ACTION_NAMES } from '@askskip/core';
 import { DoesDataSharingAllowRows } from '@askskip/settings';
 import { FindSkipServiceUser } from '../skip-service-user.js';
 import { LoadSkipClientSettings } from '../skip-settings.js';
@@ -21,35 +22,80 @@ import {
     type SkipLocalQueryLimits,
 } from '../skip-local-settings.js';
 
-export const SKIP_LOCAL_WRAPPER_ACTION_NAMES = {
-    RunStoredQuery: 'Skip Local: Run Stored Query',
-    GetRecords: 'Skip Local: Get Records',
-    RunAdHocQuery: 'Skip Local: Run Ad-hoc Query',
-} as const;
+export { SKIP_LOCAL_WRAPPER_ACTION_NAMES };
 
 const ROW_RESULT_PARAM_NAMES = new Set(['results', 'records', 'rows', 'data', 'queryresults']);
 
 function extractNumericParam(params: readonly ActionParam[], names: readonly string[]): number | undefined {
     const lowerSet = new Set(names.map((n) => n.toLowerCase()));
-    const match = params.find((p) => lowerSet.has((p.Name ?? '').trim().toLowerCase()));
+    const match = params.find(
+        (p) => p.Type !== 'Output' && lowerSet.has((p.Name ?? '').trim().toLowerCase()),
+    );
     if (!match || match.Value == null || match.Value === '') return undefined;
     const n = Number(match.Value);
     return Number.isFinite(n) ? n : undefined;
 }
 
-function clampMaxRowsParam(params: readonly ActionParam[], maxRows: number): ActionParam[] {
-    let found = false;
-    const next = params.map((p) => {
+interface ForwardedParamOptions {
+    readonly enforceColumnMaxLength: boolean;
+    readonly stripAnalysisParams: boolean;
+}
+
+function prepareForwardedParams(
+    params: readonly ActionParam[],
+    limits: SkipLocalQueryLimits,
+    options: ForwardedParamOptions,
+): ActionParam[] {
+    let hasInputMaxRows = false;
+    let hasInputColumnMaxLength = false;
+    const next: ActionParam[] = [];
+
+    for (const p of params) {
         const lower = (p.Name ?? '').trim().toLowerCase();
-        if (lower === 'maxrows' || lower === 'limit') {
-            found = true;
-            return { ...p, Value: maxRows };
+
+        if (options.stripAnalysisParams && (lower === 'analysisrequest' || lower === 'returntype')) {
+            continue;
         }
-        return { ...p };
-    });
-    if (!found) {
-        next.push({ Name: 'MaxRows', Type: 'Input', Value: maxRows });
+
+        if (lower === 'maxrows') {
+            if (p.Type === 'Input') {
+                if (hasInputMaxRows) continue;
+                hasInputMaxRows = true;
+            }
+            next.push({ ...p, Value: limits.MaxRows });
+            continue;
+        }
+
+        if (lower === 'limit') {
+            next.push({ ...p, Value: limits.MaxRows });
+            continue;
+        }
+
+        if (options.enforceColumnMaxLength && lower === 'columnmaxlength') {
+            if (p.Type === 'Input') {
+                if (hasInputColumnMaxLength) continue;
+                hasInputColumnMaxLength = true;
+            }
+            next.push({ ...p, Value: limits.ColumnMaxLength });
+            continue;
+        }
+
+        if (options.enforceColumnMaxLength && lower === 'dataformat' && p.Type === 'Input') {
+            const normalized = typeof p.Value === 'string' ? p.Value.trim().toLowerCase() : '';
+            next.push({ ...p, Value: normalized === 'json' ? 'json' : 'csv' });
+            continue;
+        }
+
+        next.push({ ...p });
     }
+
+    if (!hasInputMaxRows) {
+        next.push({ Name: 'MaxRows', Type: 'Input', Value: limits.MaxRows });
+    }
+    if (options.enforceColumnMaxLength && !hasInputColumnMaxLength) {
+        next.push({ Name: 'ColumnMaxLength', Type: 'Input', Value: limits.ColumnMaxLength });
+    }
+
     return next;
 }
 
@@ -111,6 +157,8 @@ export function ApplySkipLocalLimitsToActionParams(
 abstract class SkipLocalBoundedActionBase extends BaseAction {
     protected abstract readonly UnderlyingActionName: string;
     protected readonly RequiresAdHocQueryPermission: boolean = false;
+    protected readonly SupportsColumnMaxLengthParam: boolean = false;
+    protected readonly StripAnalysisParams: boolean = false;
 
     protected override async InternalRunAction(params: RunActionParams): Promise<ActionResultSimple> {
         const settings = await LoadSkipClientSettings(FindSkipServiceUser());
@@ -161,7 +209,10 @@ abstract class SkipLocalBoundedActionBase extends BaseAction {
             };
         }
 
-        const forwardedParams = clampMaxRowsParam(params.Params ?? [], limits.MaxRows);
+        const forwardedParams = prepareForwardedParams(params.Params ?? [], limits, {
+            enforceColumnMaxLength: this.SupportsColumnMaxLengthParam,
+            stripAnalysisParams: this.StripAnalysisParams,
+        });
         const result = await ActionEngineServer.Instance.RunAction({
             Action: underlying,
             Params: forwardedParams,
@@ -177,22 +228,26 @@ abstract class SkipLocalBoundedActionBase extends BaseAction {
             ResultCode: result.Result?.ResultCode ?? (result.Success ? 'SUCCESS' : 'FAILED'),
             Message: result.Message,
             Params: limited.Params,
+            ...(result.AIDirectives ? { AIDirectives: result.AIDirectives } : {}),
         };
     }
 }
 
-@RegisterClass(BaseAction, 'Skip Local: Run Stored Query')
+@RegisterClass(BaseAction, SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery)
 export class SkipLocalRunStoredQueryAction extends SkipLocalBoundedActionBase {
     protected override readonly UnderlyingActionName = 'Run Stored Query';
+    protected override readonly SupportsColumnMaxLengthParam = true;
 }
 
-@RegisterClass(BaseAction, 'Skip Local: Get Records')
+@RegisterClass(BaseAction, SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords)
 export class SkipLocalGetRecordsAction extends SkipLocalBoundedActionBase {
     protected override readonly UnderlyingActionName = 'Get Records';
 }
 
-@RegisterClass(BaseAction, 'Skip Local: Run Ad-hoc Query')
+@RegisterClass(BaseAction, SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery)
 export class SkipLocalRunAdHocQueryAction extends SkipLocalBoundedActionBase {
     protected override readonly UnderlyingActionName = 'Run Ad-hoc Query';
     protected override readonly RequiresAdHocQueryPermission = true;
+    protected override readonly SupportsColumnMaxLengthParam = true;
+    protected override readonly StripAnalysisParams = true;
 }

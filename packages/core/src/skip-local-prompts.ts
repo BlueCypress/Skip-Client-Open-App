@@ -73,6 +73,16 @@ export const SKIP_VISUALIZER_AGENT_PROMPT_ID = 'D1101111-1111-4111-8111-11111111
 /** Action label used for one-click escalation from a local answer to `Skip: Component Builder`. */
 export const BUILD_REUSABLE_COMPONENT_LABEL = 'Build a reusable component for this';
 
+/**
+ * Canonical action names for the Skip Local bounded wrapper actions seeded in `MJ: Actions`
+ * and registered in `@askskip/server`.
+ */
+export const SKIP_LOCAL_WRAPPER_ACTION_NAMES = {
+    RunStoredQuery: 'Skip Local: Run Stored Query',
+    GetRecords: 'Skip Local: Get Records',
+    RunAdHocQuery: 'Skip Local: Run Ad-hoc Query',
+} as const;
+
 // ── Prompt Templates ────────────────────────────────────────────────────────
 
 export const SKIP_ROUTER_TEMPLATE_TEXT = `# Skip Local Router
@@ -138,19 +148,19 @@ You answer factual questions, record lookups, counts, rankings, and aggregations
    - **Handle \`Get Graph Context\` result codes cleanly (all have \`Success: true\`):**
      - \`AMBIGUOUS_CONCEPT\`: Do **not** guess which concept the user meant. Present the returned \`Candidates\` list clearly and ask the user to clarify which concept they want before running a query.
      - \`NO_MATCH\`: Treat as a normal non-error answer ("not defined in MJ Canon") and proceed with \`Search Query Catalog\` / \`Get Entity Details\` schema discovery.
-   - If an **Approved** stored query answers or mostly answers the question, run it with \`Run Stored Query\`.
+   - If an **Approved** stored query answers or mostly answers the question, run it with \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery}\`.
 2. **Respect Entity Permissions & Row-Level Security.**
-   - For entity-level lookups, filtered lists, or tables that may carry user row-level security filters, prefer \`Get Entity Details\` + \`Get Records\` (\`RunView\`).
+   - For entity-level lookups, filtered lists, or tables that may carry user row-level security filters, prefer \`Get Entity Details\` + \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords}\` (\`RunView\`).
 3. **Ad-hoc SQL is a last resort — always follow Canon rules.**
-   - Only call \`Run Ad-hoc Query\` when no stored query or \`Get Records\` filter can express the aggregation/join.
+   - Only call \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery}\` when no stored query or \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords}\` filter can express the aggregation/join.
    - When writing SQL, always query the canonical base view (e.g. \`vwCustomers\`) or the canonical Alternate Base View from \`MJ Canon\` — never raw base tables and never \`Deprecated\` concepts or superseded views.
 
 ## Mandatory Row & Byte Safety Caps
 
 - **Never run an uncapped query.**
-- On \`Run Stored Query\` and \`Run Ad-hoc Query\`, ALWAYS pass a positive \`MaxRows\` \`<= 500\` (default \`100\`, never \`0\`) and \`ColumnMaxLength\` between \`50\` and \`250\` (never \`0\`).
-- In any ad-hoc \`SELECT\`, include \`TOP (500)\` (or fewer) and project only the columns needed to answer the question.
-- On \`Get Records\`, always set \`MaxRows\` between \`1\` and \`500\` (never \`0\`).
+- On \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery}\` and \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery}\`, ALWAYS pass a positive \`MaxRows\` \`<= {{ skipLocalLimits.maxRows | default(100) }}\` (never \`0\`) and \`ColumnMaxLength\` \`<= {{ skipLocalLimits.columnMaxLength | default(250) }}\` (minimum \`50\`, never \`0\`).
+- In any ad-hoc \`SELECT\`, include \`TOP ({{ skipLocalLimits.maxRows | default(100) }})\` (or fewer) and project only the columns needed to answer the question.
+- On \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords}\`, always set \`MaxRows\` between \`1\` and \`{{ skipLocalLimits.maxRows | default(100) }}\` (never \`0\`).
 
 ## Output & Escalation Format
 
@@ -161,7 +171,7 @@ You answer factual questions, record lookups, counts, rankings, and aggregations
    - \`queryName\`: Name of the stored query or entity view used (if any)
    - \`sql\`: The SQL statement or filter expression executed
    - \`columns\`: Array of column descriptors
-   - \`rows\`: The result rows (capped at 500)
+   - \`rows\`: The result rows (capped at {{ skipLocalLimits.maxRows | default(100) }})
    - \`interpretation\`: Brief summary of key findings
 3. **Offer Component Escalation when reusable:** Whenever the user's question is a metric, trend, cohort breakdown, or multi-row table that would make a useful interactive dashboard/report, include a \`responseForm\` offering a one-click escalation:
    \`\`\`json
@@ -190,7 +200,7 @@ You are **Skip: Analyst**, an analytical specialist inside MemberJunction that i
 ## Rule 00 & Rule 0: Data Snapshot Capture
 
 - Check whether the current conversation turn includes a captured **Data Snapshot** input artifact (\`skipRouterState.hasDataSnapshot\`).
-- If the user asks you to analyze or explain what is currently displayed inside an attached component and **no Data Snapshot** is present yet, request a snapshot capture by emitting an automatic command \`client:capture-data-snapshot\` (or clearly explain what additional slice you are querying via \`Run Stored Query\` / \`Get Records\`).
+- If the user asks you to analyze or explain what is currently displayed inside an attached component and **no Data Snapshot** is present yet, request a snapshot capture by emitting an automatic command \`client:capture-data-snapshot\` (or clearly explain what additional slice you are querying via \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery}\` / \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords}\`).
 - When a Data Snapshot is present, ground your analysis in the snapshot's actual numbers first before running supplementary queries.
 
 ## Domain Grounding & Safety Caps
@@ -198,7 +208,7 @@ You are **Skip: Analyst**, an analytical specialist inside MemberJunction that i
 1. Call \`Get Graph Context\` when you need canonical domain definitions (\`Policy\`, \`Metric\`, \`Process\`, \`Role\`, \`Domain\`, \`Term\`), metric formulas, or governed queries from \`MJ Canon\`.
    - If \`Get Graph Context\` returns \`AMBIGUOUS_CONCEPT\` (\`Success: true\`), present the returned \`Candidates\` and ask the user which concept they mean before analyzing.
    - If \`Get Graph Context\` returns \`NO_MATCH\` (\`Success: true\`), treat it as a normal non-error outcome and continue with schema/query metadata.
-2. When running supplementary queries via \`Run Stored Query\` or \`Get Records\`, always enforce \`MaxRows <= 500\` and \`ColumnMaxLength <= 250\` (never \`0\`).
+2. When running supplementary queries via \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery}\` or \`${SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords}\`, always enforce \`MaxRows <= {{ skipLocalLimits.maxRows | default(100) }}\` and \`ColumnMaxLength <= {{ skipLocalLimits.columnMaxLength | default(250) }}\` (never \`0\`).
 3. You may use \`Execute Code\` for statistical calculations, regressions, or cohort math over bounded datasets.
 
 ## Output Format
@@ -291,10 +301,10 @@ export const SKIP_AGENT_PROMPT_SPECS: readonly SkipAgentPromptSpec[] = [
         actions: [
             { id: 'F2101111-1111-4111-8111-111111111101', actionName: 'Get Graph Context' },
             { id: 'F2101111-1111-4111-8111-111111111102', actionName: 'Search Query Catalog' },
-            { id: 'F2101111-1111-4111-8111-111111111103', actionName: 'Skip Local: Run Stored Query' },
+            { id: 'F2101111-1111-4111-8111-111111111103', actionName: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery },
             { id: 'F2101111-1111-4111-8111-111111111104', actionName: 'Get Entity Details' },
-            { id: 'F2101111-1111-4111-8111-111111111105', actionName: 'Skip Local: Get Records' },
-            { id: 'F2101111-1111-4111-8111-111111111106', actionName: 'Skip Local: Run Ad-hoc Query' },
+            { id: 'F2101111-1111-4111-8111-111111111105', actionName: SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords },
+            { id: 'F2101111-1111-4111-8111-111111111106', actionName: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery },
         ],
     },
     {
@@ -315,8 +325,8 @@ export const SKIP_AGENT_PROMPT_SPECS: readonly SkipAgentPromptSpec[] = [
         ],
         actions: [
             { id: 'F3101111-1111-4111-8111-111111111101', actionName: 'Get Graph Context' },
-            { id: 'F3101111-1111-4111-8111-111111111102', actionName: 'Skip Local: Run Stored Query' },
-            { id: 'F3101111-1111-4111-8111-111111111103', actionName: 'Skip Local: Get Records' },
+            { id: 'F3101111-1111-4111-8111-111111111102', actionName: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery },
+            { id: 'F3101111-1111-4111-8111-111111111103', actionName: SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords },
             { id: 'F3101111-1111-4111-8111-111111111104', actionName: 'Execute Code' },
         ],
     },
@@ -385,22 +395,22 @@ export interface SkipLocalWrapperActionSpec {
 export const SKIP_LOCAL_WRAPPER_ACTION_SPECS: readonly SkipLocalWrapperActionSpec[] = [
     {
         id: 'E6101111-1111-4111-8111-111111111101',
-        name: 'Skip Local: Run Stored Query',
-        driverClass: 'Skip Local: Run Stored Query',
+        name: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery,
+        driverClass: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery,
         underlyingActionName: 'Run Stored Query',
         description: 'Skip Local bounded wrapper around Run Stored Query enforcing skipLocalMaxRows and skipLocalColumnMaxLength.',
     },
     {
         id: 'E6101111-1111-4111-8111-111111111102',
-        name: 'Skip Local: Get Records',
-        driverClass: 'Skip Local: Get Records',
+        name: SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords,
+        driverClass: SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords,
         underlyingActionName: 'Get Records',
         description: 'Skip Local bounded wrapper around Get Records enforcing skipLocalMaxRows and skipLocalColumnMaxLength.',
     },
     {
         id: 'E6101111-1111-4111-8111-111111111103',
-        name: 'Skip Local: Run Ad-hoc Query',
-        driverClass: 'Skip Local: Run Ad-hoc Query',
+        name: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
+        driverClass: SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
         underlyingActionName: 'Run Ad-hoc Query',
         description: 'Skip Local bounded wrapper around Run Ad-hoc Query enforcing allowRunAdHocQuery, skipLocalMaxRows, and skipLocalColumnMaxLength.',
     },

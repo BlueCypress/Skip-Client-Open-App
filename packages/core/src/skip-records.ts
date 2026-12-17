@@ -16,6 +16,8 @@ import { createHash } from 'crypto';
 import { LogError, RunView } from '@memberjunction/core';
 import type { IMetadataProvider, UserInfo, BaseEntity } from '@memberjunction/core';
 import {
+    MJActionEntity,
+    MJActionParamEntity,
     MJAIAgentEntity,
     MJAIAgentActionEntity,
     MJAIAgentPromptEntity,
@@ -940,11 +942,31 @@ async function ensureSkipPromptsAndActions(
                 },
                 contextUser,
             );
-            if (existingAA.Success && existingAA.Results?.length) {
+            if (!existingAA.Success) {
+                LogError(
+                    `[skip-client] Failed to look up AI Agent Action "${actionSpec.actionName}" for "${spec.agentName}": ` +
+                    `${existingAA.ErrorMessage ?? 'RunView returned Success=false'}`,
+                );
+                continue;
+            }
+            if (existingAA.Results?.length) {
                 const aa = existingAA.Results[0];
+                let aaChanged = false;
                 if (aa.Status !== 'Active') {
                     aa.Status = 'Active';
-                    await aa.Save();
+                    aaChanged = true;
+                }
+                if (aa.ActionID?.toUpperCase() !== actionID.toUpperCase()) {
+                    aa.ActionID = actionID;
+                    aaChanged = true;
+                }
+                if (aaChanged) {
+                    if (!(await aa.Save())) {
+                        LogError(
+                            `[skip-client] Failed to update AI Agent Action "${actionSpec.actionName}" for "${spec.agentName}": ` +
+                            `${aa.LatestResult?.Message ?? 'Save returned false'}`,
+                        );
+                    }
                 }
             } else {
                 const aa = await provider.GetEntityObject<MJAIAgentActionEntity>('MJ: AI Agent Actions', contextUser);
@@ -953,7 +975,12 @@ async function ensureSkipPromptsAndActions(
                 aa.AgentID = spec.agentId;
                 aa.ActionID = actionID;
                 aa.Status = 'Active';
-                await aa.Save();
+                if (!(await aa.Save())) {
+                    LogError(
+                        `[skip-client] Failed to create AI Agent Action "${actionSpec.actionName}" for "${spec.agentName}": ` +
+                        `${aa.LatestResult?.Message ?? 'Save returned false'}`,
+                    );
+                }
             }
         }
     }
@@ -1136,81 +1163,204 @@ async function deleteMatching(
 
 /**
  * Idempotently seeds the 3 thin Skip Local bounded wrapper actions (`Skip Local: Run Stored Query`,
- * `Skip Local: Get Records`, `Skip Local: Run Ad-hoc Query`) in `MJ: Actions` and clones their
- * `MJ: Action Params` from the underlying MJ core actions so Skip Local sub-agents bind to bounded
- * wrappers while staying compatible with MJ `^6.1.5` (#67 L4).
+ * `Skip Local: Get Records`, `Skip Local: Run Ad-hoc Query`) in `MJ: Actions` and reconciles any
+ * missing `MJ: Action Params` from the underlying MJ core actions so Skip Local sub-agents bind
+ * to bounded wrappers while staying compatible with MJ `^6.1.5` (#67 L4).
+ *
+ * Existing wrapper action rows are left untouched to preserve administrator customizations, while
+ * any missing action parameter definitions are still added to repair partial seeds.
  */
 async function ensureSkipLocalWrapperActions(
     provider: IMetadataProvider,
     contextUser: UserInfo,
 ): Promise<void> {
     const rv = new RunView();
+    const wrapperIdsSql = SKIP_LOCAL_WRAPPER_ACTION_SPECS.map((s) => `'${s.id}'`).join(', ');
+    const wrapperNamesSql = SKIP_LOCAL_WRAPPER_ACTION_SPECS.map((s) => `'${s.name.replace(/'/g, "''")}'`).join(', ');
+    const underlyingNamesSql = SKIP_LOCAL_WRAPPER_ACTION_SPECS.map(
+        (s) => `'${s.underlyingActionName.replace(/'/g, "''")}'`,
+    ).join(', ');
+
+    const [existingRes, baseRes] = await rv.RunViews<MJActionEntity>(
+        [
+            {
+                EntityName: 'MJ: Actions',
+                ExtraFilter: `ID IN (${wrapperIdsSql}) OR Name IN (${wrapperNamesSql})`,
+                ResultType: 'entity_object',
+            },
+            {
+                EntityName: 'MJ: Actions',
+                ExtraFilter: `Name IN (${underlyingNamesSql})`,
+                ResultType: 'entity_object',
+            },
+        ],
+        contextUser,
+    );
+
+    if (!existingRes?.Success) {
+        LogError(
+            `[skip-client] Failed to query existing Skip Local wrapper actions: ` +
+            `${existingRes?.ErrorMessage ?? 'RunViews returned Success=false'}`,
+        );
+        return;
+    }
+    if (!baseRes?.Success) {
+        LogError(
+            `[skip-client] Failed to query underlying MJ core actions for Skip Local wrappers: ` +
+            `${baseRes?.ErrorMessage ?? 'RunViews returned Success=false'}`,
+        );
+        return;
+    }
+
+    const existingActions = existingRes.Results ?? [];
+    const baseActions = baseRes.Results ?? [];
+
+    const specsToReconcileParams: Array<{
+        specName: string;
+        wrapperActionID: string;
+        baseActionID: string;
+    }> = [];
+
     for (const spec of SKIP_LOCAL_WRAPPER_ACTION_SPECS) {
-        const existing = await rv.RunView<Record<string, unknown>>(
-            {
-                EntityName: 'MJ: Actions',
-                ExtraFilter: `ID='${spec.id}' OR Name='${spec.name.replace(/'/g, "''")}'`,
-                Fields: ['ID'],
-                MaxRows: 1,
-                ResultType: 'simple',
-            },
-            contextUser,
+        const existingWrapper = existingActions.find(
+            (a) =>
+                a.ID?.toUpperCase() === spec.id.toUpperCase() ||
+                a.Name?.trim().toLowerCase() === spec.name.toLowerCase(),
         );
-        if (existing.Success && existing.Results?.length) {
-            continue;
-        }
-
-        const baseRes = await rv.RunView<Record<string, unknown>>(
-            {
-                EntityName: 'MJ: Actions',
-                ExtraFilter: `Name='${spec.underlyingActionName.replace(/'/g, "''")}'`,
-                Fields: ['ID', 'CategoryID'],
-                MaxRows: 1,
-                ResultType: 'simple',
-            },
-            contextUser,
+        const baseAction = baseActions.find(
+            (a) => a.Name?.trim().toLowerCase() === spec.underlyingActionName.toLowerCase(),
         );
-        const baseAction = baseRes.Success ? baseRes.Results?.[0] : undefined;
-        const baseActionID = typeof baseAction?.['ID'] === 'string' ? baseAction['ID'] : null;
 
-        const actionEntity = await provider.GetEntityObject<BaseEntity>('MJ: Actions', contextUser);
-        actionEntity.NewRecord();
-        actionEntity.Set('ID', spec.id);
-        actionEntity.Set('Name', spec.name);
-        actionEntity.Set('Description', spec.description);
-        actionEntity.Set('Type', 'Custom');
-        actionEntity.Set('DriverClass', spec.driverClass);
-        actionEntity.Set('Status', 'Active');
-        if (baseAction?.['CategoryID']) {
-            actionEntity.Set('CategoryID', baseAction['CategoryID']);
-        }
-        if (!(await actionEntity.Save())) {
-            LogError(`[skip-client] Failed to create wrapper action "${spec.name}": ${actionEntity.LatestResult?.Message ?? 'unknown error'}`);
-            continue;
+        let wrapperActionID: string | null = existingWrapper?.ID ?? null;
+
+        if (!existingWrapper) {
+            const actionEntity = await provider.GetEntityObject<MJActionEntity>('MJ: Actions', contextUser);
+            actionEntity.NewRecord();
+            actionEntity.ID = spec.id;
+            actionEntity.Name = spec.name;
+            actionEntity.Description = spec.description;
+            actionEntity.Type = 'Custom';
+            actionEntity.DriverClass = spec.driverClass;
+            actionEntity.Status = 'Active';
+            if (baseAction?.CategoryID) {
+                actionEntity.CategoryID = baseAction.CategoryID;
+            }
+            if (!(await actionEntity.Save())) {
+                LogError(
+                    `[skip-client] Failed to create wrapper action "${spec.name}": ` +
+                    `${actionEntity.LatestResult?.Message ?? 'Save returned false'}`,
+                );
+                continue;
+            }
+            wrapperActionID = actionEntity.ID || spec.id;
         }
 
-        if (baseActionID) {
-            const paramsRes = await rv.RunView<Record<string, unknown>>(
-                {
-                    EntityName: 'MJ: Action Params',
-                    ExtraFilter: `ActionID='${baseActionID}'`,
-                    Fields: ['Name', 'DefaultValue', 'Type', 'ValueType', 'IsArray', 'Description', 'IsRequired'],
-                    ResultType: 'simple',
-                },
-                contextUser,
-            );
-            for (const p of paramsRes.Success ? (paramsRes.Results ?? []) : []) {
-                const paramEntity = await provider.GetEntityObject<BaseEntity>('MJ: Action Params', contextUser);
-                paramEntity.NewRecord();
-                paramEntity.Set('ActionID', spec.id);
-                paramEntity.Set('Name', p['Name']);
-                if (p['DefaultValue'] !== undefined) paramEntity.Set('DefaultValue', p['DefaultValue']);
-                if (p['Type'] !== undefined) paramEntity.Set('Type', p['Type']);
-                if (p['ValueType'] !== undefined) paramEntity.Set('ValueType', p['ValueType']);
-                if (p['IsArray'] !== undefined) paramEntity.Set('IsArray', p['IsArray']);
-                if (p['Description'] !== undefined) paramEntity.Set('Description', p['Description']);
-                if (p['IsRequired'] !== undefined) paramEntity.Set('IsRequired', p['IsRequired']);
-                await paramEntity.Save();
+        if (wrapperActionID && baseAction?.ID) {
+            specsToReconcileParams.push({
+                specName: spec.name,
+                wrapperActionID,
+                baseActionID: baseAction.ID,
+            });
+        }
+    }
+
+    if (specsToReconcileParams.length === 0) {
+        return;
+    }
+
+    const uniqueWrapperIdsSql = Array.from(new Set(specsToReconcileParams.map((s) => s.wrapperActionID)))
+        .map((id) => `'${id}'`)
+        .join(', ');
+    const uniqueBaseIdsSql = Array.from(new Set(specsToReconcileParams.map((s) => s.baseActionID)))
+        .map((id) => `'${id}'`)
+        .join(', ');
+
+    const [existingParamsRes, baseParamsRes] = await rv.RunViews<MJActionParamEntity>(
+        [
+            {
+                EntityName: 'MJ: Action Params',
+                ExtraFilter: `ActionID IN (${uniqueWrapperIdsSql})`,
+                ResultType: 'entity_object',
+            },
+            {
+                EntityName: 'MJ: Action Params',
+                ExtraFilter: `ActionID IN (${uniqueBaseIdsSql})`,
+                ResultType: 'entity_object',
+            },
+        ],
+        contextUser,
+    );
+
+    if (!existingParamsRes?.Success) {
+        LogError(
+            `[skip-client] Failed to query existing Skip Local wrapper action params: ` +
+            `${existingParamsRes?.ErrorMessage ?? 'RunViews returned Success=false'}`,
+        );
+        return;
+    }
+    if (!baseParamsRes?.Success) {
+        LogError(
+            `[skip-client] Failed to query underlying MJ core action params: ` +
+            `${baseParamsRes?.ErrorMessage ?? 'RunViews returned Success=false'}`,
+        );
+        return;
+    }
+
+    const existingParamNamesByAction = new Map<string, Set<string>>();
+    for (const existingParam of existingParamsRes.Results ?? []) {
+        const actionKey = existingParam.ActionID?.toUpperCase();
+        if (!actionKey || !existingParam.Name) continue;
+        let names = existingParamNamesByAction.get(actionKey);
+        if (!names) {
+            names = new Set<string>();
+            existingParamNamesByAction.set(actionKey, names);
+        }
+        names.add(existingParam.Name.trim().toLowerCase());
+    }
+
+    const baseParamsByAction = new Map<string, MJActionParamEntity[]>();
+    for (const baseParam of baseParamsRes.Results ?? []) {
+        const actionKey = baseParam.ActionID?.toUpperCase();
+        if (!actionKey) continue;
+        let list = baseParamsByAction.get(actionKey);
+        if (!list) {
+            list = [];
+            baseParamsByAction.set(actionKey, list);
+        }
+        list.push(baseParam);
+    }
+
+    for (const entry of specsToReconcileParams) {
+        const wrapperKey = entry.wrapperActionID.toUpperCase();
+        let existingNames = existingParamNamesByAction.get(wrapperKey);
+        if (!existingNames) {
+            existingNames = new Set<string>();
+            existingParamNamesByAction.set(wrapperKey, existingNames);
+        }
+
+        const underlyingParams = baseParamsByAction.get(entry.baseActionID.toUpperCase()) ?? [];
+        for (const p of underlyingParams) {
+            const normalizedParamName = p.Name?.trim().toLowerCase();
+            if (!normalizedParamName || existingNames.has(normalizedParamName)) {
+                continue;
+            }
+            const paramEntity = await provider.GetEntityObject<MJActionParamEntity>('MJ: Action Params', contextUser);
+            paramEntity.NewRecord();
+            paramEntity.ActionID = entry.wrapperActionID;
+            paramEntity.Name = p.Name;
+            if (p.DefaultValue !== undefined) paramEntity.DefaultValue = p.DefaultValue;
+            if (p.Type !== undefined) paramEntity.Type = p.Type;
+            if (p.ValueType !== undefined) paramEntity.ValueType = p.ValueType;
+            if (p.IsArray !== undefined) paramEntity.IsArray = p.IsArray;
+            if (p.Description !== undefined) paramEntity.Description = p.Description;
+            if (p.IsRequired !== undefined) paramEntity.IsRequired = p.IsRequired;
+            if (await paramEntity.Save()) {
+                existingNames.add(normalizedParamName);
+            } else {
+                LogError(
+                    `[skip-client] Failed to create action param "${p.Name}" on wrapper action "${entry.specName}": ` +
+                    `${paramEntity.LatestResult?.Message ?? 'Save returned false'}`,
+                );
             }
         }
     }

@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { SKIP_LOCAL_WRAPPER_ACTION_NAMES } from '@askskip/core';
 import { SkipDataSharingLevel } from '@askskip/types';
 import {
     DEFAULT_SKIP_CLIENT_SETTINGS,
     ParseSkipClientSettings,
 } from '../../src/skip-settings.js';
 import {
+    BuildSkipLocalExecutionOverrides,
     BuildSkipLocalModelSummaries,
     CanRunSkipLocalSubAgent,
     CanUseSkipLocalTool,
@@ -16,6 +18,7 @@ import {
     SKIP_LOCAL_ROW_READING_SUB_AGENTS,
     SKIP_LOCAL_SCHEMA_ONLY_SUB_AGENTS,
     SKIP_LOCAL_SUB_AGENTS,
+    SKIP_LOCAL_TOOL_ACTION_NAMES,
 } from '../../src/skip-local-settings.js';
 
 describe('skip-local-settings (#67)', () => {
@@ -210,5 +213,79 @@ describe('skip-local-settings (#67)', () => {
 
         const analyst = summaries.find(s => s.AgentName === 'Skip: Analyst')!;
         expect(analyst.PromptModels).toEqual([]);
+    });
+
+    it('BuildSkipLocalExecutionOverrides includes both raw and wrapper Run Ad-hoc Query names in ActionRemovals when disallowed', () => {
+        // 1. Skip Local disabled -> RouteToSkipBrainOnly + all 4 sub-agents + both ad-hoc names + Execute Code
+        const offOverrides = BuildSkipLocalExecutionOverrides({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            EnableSkipLocal: false,
+            AllowRunAdHocQuery: true,
+            AllowExecuteCode: true,
+        });
+        expect(offOverrides.RouteToSkipBrainOnly).toBe(true);
+        expect(offOverrides.SubAgentRemovals).toEqual([...SKIP_LOCAL_SUB_AGENTS]);
+        expect(offOverrides.ActionRemovals).toEqual([
+            SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery,
+            SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
+            SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode,
+        ]);
+
+        // 2. Skip Local enabled below full data sharing -> row-reading sub-agents + all 3 tool actions removed
+        const schemaOverrides = BuildSkipLocalExecutionOverrides({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            EnableSkipLocal: true,
+            DataSharingLevel: SkipDataSharingLevel.Schema,
+            AllowRunAdHocQuery: true,
+            AllowExecuteCode: true,
+        });
+        expect(schemaOverrides.RouteToSkipBrainOnly).toBe(false);
+        expect(schemaOverrides.SubAgentRemovals).toEqual([...SKIP_LOCAL_ROW_READING_SUB_AGENTS]);
+        expect(schemaOverrides.ActionRemovals).toEqual([
+            SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery,
+            SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
+            SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode,
+        ]);
+
+        // 3. Skip Local enabled with full sharing, Run Ad-hoc Query off, Execute Code on -> both ad-hoc names removed
+        const noAdHocOverrides = BuildSkipLocalExecutionOverrides({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            EnableSkipLocal: true,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
+            AllowRunAdHocQuery: false,
+            AllowExecuteCode: true,
+        });
+        expect(noAdHocOverrides.RouteToSkipBrainOnly).toBe(false);
+        expect(noAdHocOverrides.SubAgentRemovals).toEqual([]);
+        expect(noAdHocOverrides.ActionRemovals).toEqual([
+            SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery,
+            SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
+        ]);
+
+        // 4. Skip Local enabled with full sharing, Run Ad-hoc Query on, Execute Code off -> only Execute Code removed
+        const noCodeOverrides = BuildSkipLocalExecutionOverrides({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            EnableSkipLocal: true,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
+            AllowRunAdHocQuery: true,
+            AllowExecuteCode: false,
+            SkipLocalMaxRows: 75,
+            SkipLocalColumnMaxLength: 120,
+        });
+        expect(noCodeOverrides.SubAgentRemovals).toEqual([]);
+        expect(noCodeOverrides.ActionRemovals).toEqual([SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode]);
+        expect(noCodeOverrides.QueryLimits).toEqual({ MaxRows: 75, ColumnMaxLength: 120 });
+
+        // 5. Skip Local enabled with full sharing and both tools on -> no removals
+        const allEnabledOverrides = BuildSkipLocalExecutionOverrides({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            EnableSkipLocal: true,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
+            AllowRunAdHocQuery: true,
+            AllowExecuteCode: true,
+        });
+        expect(allEnabledOverrides.RouteToSkipBrainOnly).toBe(false);
+        expect(allEnabledOverrides.SubAgentRemovals).toEqual([]);
+        expect(allEnabledOverrides.ActionRemovals).toEqual([]);
     });
 });

@@ -12,9 +12,9 @@
  *    (`SKIP_LOCAL_ROW_READING_SUB_AGENTS`), Run Ad-hoc Query and Execute Code are unavailable even when
  *    Skip Local is enabled.
  *
- * Nothing calls these helpers yet: `SkipLocalAgent` arrives with #50, and wiring them into it is required
- * before Skip Local can ship.
+ * Wired into `SkipLocalAgent` and the Skip Local bounded wrapper actions.
  */
+import { SKIP_LOCAL_WRAPPER_ACTION_NAMES } from '@askskip/core';
 import {
     DoesDataSharingAllowRows,
     SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS,
@@ -208,7 +208,7 @@ export function BuildSkipLocalExecutionOverrides(
             SubAgentRemovals: [...SKIP_LOCAL_SUB_AGENTS],
             ActionRemovals: [
                 SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery,
-                'Skip Local: Run Ad-hoc Query',
+                SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
                 SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode,
             ],
             QueryLimits: queryLimits,
@@ -220,7 +220,10 @@ export function BuildSkipLocalExecutionOverrides(
     );
     const actionRemovals: string[] = [];
     if (!CanUseSkipLocalTool(SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery, settings).Allowed) {
-        actionRemovals.push(SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery, 'Skip Local: Run Ad-hoc Query');
+        actionRemovals.push(
+            SKIP_LOCAL_TOOL_ACTION_NAMES.RunAdHocQuery,
+            SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery,
+        );
     }
     if (!CanUseSkipLocalTool(SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode, settings).Allowed) {
         actionRemovals.push(SKIP_LOCAL_TOOL_ACTION_NAMES.ExecuteCode);
