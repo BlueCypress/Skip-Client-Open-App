@@ -263,12 +263,164 @@ export class SkipAPIRequest {
      * a Skip run to a client build — gate behavior on `clientCapabilities`, not on this.
      */
     skipSDKVersion?: string;
+
+    /**
+     * Optional governed Canon metadata from the client's `"MJ Canon"` semantic graph
+     * (`MJ: Graph Concepts`, `MJ: Graph Edges`, `MJ: Entity Alternate Base Views`, and
+     * optional deterministic Markdown domain document from `CanonGraphEngine.RenderCanonDocument`).
+     */
+    canon?: SkipCanonMetadata;
+
+    /**
+     * Optional routing hint passed from `SkipLocalAgent` when escalating to Skip Brain.
+     */
+    routingHint?: SkipRoutingHint;
+
+    /**
+     * Optional validated query and findings context carried when `SkipLocalAgent` escalates
+     * a local answer to `Skip: Component Builder` so Skip Brain does not repeat completed work.
+     */
+    promotionContext?: SkipPromotionContext;
+}
+
+/**
+ * Routing hint passed from `SkipLocalAgent` to Skip Brain.
+ */
+export interface SkipRoutingHint {
+    intent: 'build' | 'modify' | 'approve' | 'analyze';
+    confidence: 'high' | 'medium' | 'low';
+    targetArtifactId?: string;
+}
+
+/**
+ * Validated query and summary context carried when a local answer is promoted to
+ * `Skip: Component Builder`.
+ */
+export interface SkipPromotionContext {
+    queryName?: string;
+    categoryPath?: string;
+    sql?: string;
+    title?: string;
+    summary?: string;
+    sourceSubAgent?: string | null;
+}
+
+/**
+ * Shipped `MJ: Graph Concepts` concept types (per MJ #6675 Decision 5).
+ */
+export type SkipCanonConceptType = 'Policy' | 'Metric' | 'Process' | 'Role' | 'Domain' | 'Term' | (string & {});
+
+/**
+ * Shipped `MJ: Graph Concepts` statuses (per MJ #6675 Decision 5 & Canon Wave 8 D40).
+ */
+export type SkipCanonConceptStatus =
+    | 'Draft'
+    | 'Proposed'
+    | 'Provisional'
+    | 'Approved'
+    | 'Deprecated'
+    | 'Rejected'
+    | (string & {});
+
+/** Explicit Canon resolution outcome surfaced to Skip per Decision D40 / Wave 8 Slice 8.3. */
+export type SkipCanonResolutionStatus =
+    | 'Matched'
+    | 'NO_MATCH'
+    | 'AMBIGUOUS_CONCEPT'
+    | 'ACCESS_DENIED';
+
+/** Disambiguation candidate surfaced when CanonContextResolver reports `AMBIGUOUS_CONCEPT`. */
+export interface SkipCanonAmbiguousCandidate {
+    term: string;
+    conceptId: string;
+    name: string;
+    graphId: string;
+    graphName: string;
+    status?: SkipCanonConceptStatus | null;
+    statusLabel?: string;
+    score: number;
+    citationToken: string;
+}
+
+/** Summary of a governed concept in the client's `"MJ Canon"` graph. */
+export interface SkipCanonConceptSummary {
+    id: string;
+    name: string;
+    displayName?: string | null;
+    conceptType: SkipCanonConceptType;
+    status: SkipCanonConceptStatus;
+    /** Explicit D40 governance label (`[Approved Canon]`, `[Provisional Canon — Unratified]`, `[Proposed — Not Canon]`). */
+    statusLabel?: string;
+    /** Canonical inline wiki citation token (`[[MJ: Graph Concepts|ID|Name]]`). */
+    citationToken?: string;
+    definition: string;
+    antiDefinition?: string | null;
+    synonyms?: string[];
+    authorityTier?: string | null;
+    ownerEntityName?: string | null;
+    precedenceRank: number;
+    confidenceScore?: number | null;
+}
+
+/** Summary of a semantic edge in the client's `"MJ Canon"` graph. */
+export interface SkipCanonEdgeSummary {
+    id: string;
+    edgeType: string;
+    sourceEntityName: string;
+    sourceRecordID: string;
+    targetEntityName: string;
+    targetRecordID: string;
+    direction: string;
+    weight: number;
+    confidenceScore?: number | null;
+    status: string;
+    rationale?: string | null;
+    predicate?: string | null;
+    origin: string;
+}
+
+/** Summary of an alternate base view (ABV) in the client's `"MJ Canon"` graph. */
+export interface SkipCanonAlternateBaseViewSummary {
+    id: string;
+    entityID: string;
+    entityName?: string;
+    name: string;
+    viewName: string;
+    viewSchema: string;
+    description?: string | null;
+    filterSummary: string;
+    priority: number;
+    isDefaultForAI: boolean;
+    status: string;
+}
+
+/** Canonical domain knowledge payload carried in the `canon` request field. */
+export interface SkipCanonMetadata {
+    concepts: SkipCanonConceptSummary[];
+    edges: SkipCanonEdgeSummary[];
+    alternateBaseViews?: SkipCanonAlternateBaseViewSummary[];
+    /** Deterministic collapsed Markdown domain document rendered by CanonGraphEngine. */
+    domainDocument?: string;
+    /** Explicit D40 resolution outcome from `CanonContextResolver` (`BuildSkipCanonContextPayload`). */
+    resolutionStatus?: SkipCanonResolutionStatus;
+    /** Disambiguation candidates when `resolutionStatus === 'AMBIGUOUS_CONCEPT'`. */
+    ambiguousCandidates?: SkipCanonAmbiguousCandidate[];
+    /** Prompt text guiding Skip to ask the user to disambiguate when `AMBIGUOUS_CONCEPT`. */
+    disambiguationPrompt?: string | null;
+    /** Prompt guidance when `resolutionStatus === 'NO_MATCH'`. */
+    noMatchGuidance?: string | null;
+    /** Pre-rendered status-labelled Markdown section produced by `BuildSkipCanonContextPayload`. */
+    renderedPromptNote?: string;
+    /** True when resolved per-question via MJ Core's `CanonContextResolver` (Decision D40). */
+    resolvedViaContextResolver?: boolean;
 }
 
 /** Optional features a Skip SDK declares in {@link SkipAPIRequest.clientCapabilities}. */
 export const SkipClientCapability = {
     /** The client forwards a response's `artifactRequest` to MJ as an `artifactDirective`. */
     ArtifactDirective: 'artifactDirective',
+    /** The client runs `SkipLocalAgent` for local data answers, schema guide, analysis, and quick charts. */
+    SkipLocal: 'skipLocal',
 } as const;
 
 export type SkipClientCapability = typeof SkipClientCapability[keyof typeof SkipClientCapability];
