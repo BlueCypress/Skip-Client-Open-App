@@ -124,10 +124,11 @@
       <h2 class="skip-admin-card-title">Context &amp; Notes</h2>
       <label class="skip-admin-toggle-row">
         <input
+          #includeAgentNotesCb
           type="checkbox"
           [checked]="FormState.IncludeAgentNotes"
           [disabled]="!Capabilities.CanSave || IsSaving"
-          (change)="OnIncludeAgentNotesChange($any($event.target).checked)"
+          (change)="OnIncludeAgentNotesChange(includeAgentNotesCb.checked)"
         />
         <div>
           <div class="skip-admin-strong">Include organization agent notes</div>
@@ -156,10 +157,11 @@
       <div class="skip-admin-toggle-stack">
         <label class="skip-admin-toggle-row">
           <input
+            #enableSkipLocalCb
             type="checkbox"
             [checked]="FormState.EnableSkipLocal"
             [disabled]="!Capabilities.CanSave || IsSaving"
-            (change)="OnEnableSkipLocalChange($any($event.target).checked)"
+            (change)="OnEnableSkipLocalChange(enableSkipLocalCb.checked)"
           />
           <div>
             <div class="skip-admin-strong">Enable Skip Local</div>
@@ -171,10 +173,11 @@
 
         <label class="skip-admin-toggle-row" [class.skip-admin-disabled-row]="!SkipLocalToolsAllowed">
           <input
+            #allowRunAdHocQueryCb
             type="checkbox"
             [checked]="FormState.AllowRunAdHocQuery"
             [disabled]="!Capabilities.CanSave || IsSaving || !SkipLocalToolsAllowed"
-            (change)="OnAllowRunAdHocQueryChange($any($event.target).checked)"
+            (change)="OnAllowRunAdHocQueryChange(allowRunAdHocQueryCb.checked)"
           />
           <div>
             <div class="skip-admin-strong">Allow Run Ad-hoc Query</div>
@@ -186,10 +189,11 @@
 
         <label class="skip-admin-toggle-row" [class.skip-admin-disabled-row]="!SkipLocalToolsAllowed">
           <input
+            #allowExecuteCodeCb
             type="checkbox"
             [checked]="FormState.AllowExecuteCode"
             [disabled]="!Capabilities.CanSave || IsSaving || !SkipLocalToolsAllowed"
-            (change)="OnAllowExecuteCodeChange($any($event.target).checked)"
+            (change)="OnAllowExecuteCodeChange(allowExecuteCodeCb.checked)"
           />
           <div>
             <div class="skip-admin-strong">Allow Execute Code</div>

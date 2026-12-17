@@ -28,8 +28,13 @@ import {
  * Skip Admin — Access page (`SkipAdminAccessResource`, #66 / #80).
  *
  * Thin Angular resource component over `skip-access.logic.ts`. Reads and writes
- * `MJ: AI Agent Permissions` exclusively through MJ `RunView` and `BaseEntity`
+ * `MJ: AI Agent Permissions` exclusively through MJ `RunView` and `MJAIAgentPermissionEntity`
  * objects so MJAPI enforces entity permissions on every request.
+ *
+ * Requires explicit confirmation before both high-impact transitions:
+ * - Restricted -> Open (`ConfirmOpenAgentID`): removing the last restriction opens Skip to everyone.
+ * - Open -> Restricted (`ConfirmRestrictAgentID`): adding the first role restriction locks out
+ *   every unselected role (explicitly named in the confirmation dialog).
  */
 @RegisterClass(BaseResourceComponent, 'SkipAdminAccessResource')
 @Component({
@@ -57,10 +62,11 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
 
     public SavingAgentID: string | null = null;
     public ConfirmOpenAgentID: string | null = null;
+    public ConfirmRestrictAgentID: string | null = null;
     public SaveErrorByAgent = new Map<string, string>();
     public SaveSuccessByAgent = new Map<string, string>();
 
-    /** Desired allowed role IDs (original casing) per agent ID (lowercase). */
+    /** Desired allowed role IDs (lowercased) per agent ID (lowercased). */
     private selectedRolesByAgent = new Map<string, Set<string>>();
 
     override ngOnInit(): void {
@@ -80,6 +86,7 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         this.IsLoading = true;
         this.LoadError = null;
         this.ConfirmOpenAgentID = null;
+        this.ConfirmRestrictAgentID = null;
         this.NotifyLoadStarted();
 
         try {
@@ -139,23 +146,12 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
 
             const agents = (agentsResult.Results ?? []) as SkipManagedAgent[];
             const roles = (rolesResult.Results ?? []) as MJRoleSummary[];
-            const permissions = ((permsResult.Results ?? []) as Array<Record<string, unknown>>).map(
-                (row): AIAgentPermissionRecord => ({
-                    ID: String(row['ID'] ?? ''),
-                    AgentID: String(row['AgentID'] ?? ''),
-                    RoleID: row['RoleID'] != null ? String(row['RoleID']) : null,
-                    UserID: row['UserID'] != null ? String(row['UserID']) : null,
-                    CanView: Boolean(row['CanView']),
-                    CanRun: Boolean(row['CanRun']),
-                    CanEdit: Boolean(row['CanEdit']),
-                    CanDelete: Boolean(row['CanDelete']),
-                }),
-            );
+            const permissions = this.mapPermissionRows((permsResult.Results ?? []) as Array<Record<string, unknown>>);
 
             this.AgentRows = BuildRoleAccessMatrix(agents, roles, permissions);
             this.resetSelectionsFromRows();
         } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : 'Unexpected error loading Skip Access settings.';
+            this.LoadError = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsLoading = false;
             this.NotifyLoadComplete();
@@ -184,6 +180,9 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         if (this.ConfirmOpenAgentID === agentId) {
             this.ConfirmOpenAgentID = null;
         }
+        if (this.ConfirmRestrictAgentID === agentId) {
+            this.ConfirmRestrictAgentID = null;
+        }
         this.SaveErrorByAgent.delete(agentId);
         this.SaveSuccessByAgent.delete(agentId);
     }
@@ -209,6 +208,9 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         if (this.ConfirmOpenAgentID === agentRow.AgentID) {
             this.ConfirmOpenAgentID = null;
         }
+        if (this.ConfirmRestrictAgentID === agentRow.AgentID) {
+            this.ConfirmRestrictAgentID = null;
+        }
         this.SaveErrorByAgent.delete(agentRow.AgentID);
         this.SaveSuccessByAgent.delete(agentRow.AgentID);
     }
@@ -220,6 +222,13 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
 
         if (diff.TransitionsFromRestrictedToOpen && this.ConfirmOpenAgentID !== agentRow.AgentID) {
             this.ConfirmOpenAgentID = agentRow.AgentID;
+            this.ConfirmRestrictAgentID = null;
+            return;
+        }
+
+        if (diff.TransitionsFromOpenToRestricted && this.ConfirmRestrictAgentID !== agentRow.AgentID) {
+            this.ConfirmRestrictAgentID = agentRow.AgentID;
+            this.ConfirmOpenAgentID = null;
             return;
         }
 
@@ -234,6 +243,31 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         if (!this.Capabilities.CanEdit || this.SavingAgentID !== null) return;
         const diff = this.GetPendingDiff(agentRow);
         void this.saveAgentDiff(agentRow, diff);
+    }
+
+    public CancelRestrictConfirmation(): void {
+        this.ConfirmRestrictAgentID = null;
+    }
+
+    public ConfirmAndSaveRestricted(agentRow: AgentRoleAccessRow): void {
+        if (!this.Capabilities.CanEdit || this.SavingAgentID !== null) return;
+        const diff = this.GetPendingDiff(agentRow);
+        void this.saveAgentDiff(agentRow, diff);
+    }
+
+    private mapPermissionRows(rows: readonly Record<string, unknown>[]): AIAgentPermissionRecord[] {
+        return rows.map(
+            (row): AIAgentPermissionRecord => ({
+                ID: String(row['ID'] ?? ''),
+                AgentID: String(row['AgentID'] ?? ''),
+                RoleID: row['RoleID'] != null ? String(row['RoleID']) : null,
+                UserID: row['UserID'] != null ? String(row['UserID']) : null,
+                CanView: Boolean(row['CanView']),
+                CanRun: Boolean(row['CanRun']),
+                CanEdit: Boolean(row['CanEdit']),
+                CanDelete: Boolean(row['CanDelete']),
+            }),
+        );
     }
 
     private resetSelectionsFromRows(): void {
@@ -252,64 +286,20 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
     private async saveAgentDiff(agentRow: AgentRoleAccessRow, diff: RoleAccessDiff): Promise<void> {
         this.SavingAgentID = agentRow.AgentID;
         this.ConfirmOpenAgentID = null;
+        this.ConfirmRestrictAgentID = null;
         this.SaveErrorByAgent.delete(agentRow.AgentID);
         this.SaveSuccessByAgent.delete(agentRow.AgentID);
         this.RefreshView();
 
-        const md = new Metadata();
         let failedMessage: string | null = null;
-
         try {
-            for (const create of diff.ToCreate) {
-                const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-                entity.NewRecord();
-                entity.AgentID = create.AgentID;
-                entity.RoleID = create.RoleID;
-                entity.CanView = false;
-                entity.CanRun = true;
-                entity.CanEdit = false;
-                entity.CanDelete = false;
-                const ok = await entity.Save();
-                if (!ok) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to create agent permission row.';
-                    break;
-                }
-            }
-
-            if (!failedMessage) {
-                for (const update of diff.ToUpdate) {
-                    const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-                    const loaded = await entity.Load(update.PermissionID);
-                    if (!loaded) {
-                        failedMessage = `Failed to load permission row ${update.PermissionID} for update.`;
-                        break;
-                    }
-                    entity.CanRun = update.CanRun;
-                    const ok = await entity.Save();
-                    if (!ok) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to update agent permission row.';
-                        break;
-                    }
-                }
-            }
-
-            if (!failedMessage) {
-                for (const deleteId of diff.ToDelete) {
-                    const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-                    const loaded = await entity.Load(deleteId);
-                    if (!loaded) {
-                        failedMessage = `Failed to load permission row ${deleteId} for deletion.`;
-                        break;
-                    }
-                    const ok = await entity.Delete();
-                    if (!ok) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to delete agent permission row.';
-                        break;
-                    }
-                }
-            }
+            const md = new Metadata();
+            failedMessage =
+                (await this.createAgentPermissions(md, diff.ToCreate)) ??
+                (await this.updateAgentPermissions(md, diff.ToUpdate)) ??
+                (await this.deleteAgentPermissions(md, diff.ToDelete));
         } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error saving permission changes.';
+            failedMessage = err instanceof Error ? err.message : String(err);
         } finally {
             this.SavingAgentID = null;
         }
@@ -322,5 +312,55 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
             this.SaveSuccessByAgent.set(agentRow.AgentID, `Saved role access changes for ${agentRow.AgentName}.`);
         }
         this.RefreshView();
+    }
+
+    private async createAgentPermissions(
+        md: Metadata,
+        toCreate: RoleAccessDiff['ToCreate'],
+    ): Promise<string | null> {
+        for (const create of toCreate) {
+            const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
+            entity.NewRecord();
+            entity.AgentID = create.AgentID;
+            entity.RoleID = create.RoleID;
+            entity.CanView = false;
+            entity.CanRun = true;
+            entity.CanEdit = false;
+            entity.CanDelete = false;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to create agent permission row.';
+            }
+        }
+        return null;
+    }
+
+    private async updateAgentPermissions(
+        md: Metadata,
+        toUpdate: RoleAccessDiff['ToUpdate'],
+    ): Promise<string | null> {
+        for (const update of toUpdate) {
+            const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
+            if (!(await entity.Load(update.PermissionID))) {
+                return `Failed to load permission row ${update.PermissionID} for update.`;
+            }
+            entity.CanRun = update.CanRun;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to update agent permission row.';
+            }
+        }
+        return null;
+    }
+
+    private async deleteAgentPermissions(md: Metadata, toDelete: readonly string[]): Promise<string | null> {
+        for (const deleteId of toDelete) {
+            const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
+            if (!(await entity.Load(deleteId))) {
+                return `Failed to load permission row ${deleteId} for deletion.`;
+            }
+            if (!(await entity.Delete())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to delete agent permission row.';
+            }
+        }
+        return null;
     }
 }

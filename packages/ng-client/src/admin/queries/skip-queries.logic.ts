@@ -9,9 +9,10 @@
  *    and reporting of unmatched `skip.config.cjs` entries.
  *  - `Skip/*` review queue with breakage warnings on delete, SQL edit, and rename, plus a hard
  *    block on moving `Skip/*` queries (directing admins to promote-as-copy instead).
- *  - Full promote-as-copy builder preserving all entity fields (including `SQLDialectID` and
- *    `Reusable`), `QueryPermissions`, `QuerySQLs`, and parameter samples, defaulting to `Pending`
- *    unless the user can approve, and rejecting empty SQL or name collisions.
+ *  - Promote-as-copy builder preserving entity fields (including `SQLDialectID` and `Reusable`),
+ *    `QueryPermissions`, and `QuerySQLs` (leaving `QueryParameters` to MJ's server-side SQL
+ *    extraction so it never collides on `(QueryID, Name)`), defaulting to `Pending` unless the
+ *    user can approve, and rejecting empty SQL or name collisions.
  *  - Per-query `UserCanRun` and split `CanEdit` vs. `CanApprove` capabilities.
  */
 import type {
@@ -118,7 +119,6 @@ export interface PromotedQueryPayload {
     readonly Fields: Readonly<Record<string, unknown>>;
     readonly Permissions: readonly QueryPermissionCopy[];
     readonly QuerySQLs: readonly QuerySQLCopy[];
-    readonly Parameters: readonly QueryParameterSampleCopy[];
 }
 
 export interface PromoteQueryOptions {
@@ -167,19 +167,43 @@ export function CheckQueryPageCapabilities(
     return {
         CanBrowse: p.CanRead
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Viewing queries is disabled: missing Read permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Viewing queries is disabled: missing Read permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `The Skip Administrator role only grants access to skip_client tables (such as Category Exposure); pair it with an MJ role that grants Read on "${QUERIES_ENTITY_NAME}" (such as UI or Developer).`,
+              },
         CanEdit: p.CanUpdate
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Editing queries is disabled: missing Update permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Editing queries is disabled: missing Update permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `Assign an MJ role with Update permission on "${QUERIES_ENTITY_NAME}" (such as Developer).`,
+              },
         CanApprove: canApproveQueries
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: 'Approving queries is disabled: you do not have permission to approve queries.' },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      'Approving queries is disabled: requires Update permission on "MJ: Queries" and an MJ Owner account.',
+              },
         CanPromote: p.CanCreate
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Promoting (copying) queries is disabled: missing Create permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Promoting (copying) queries is disabled: missing Create permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `The Skip Administrator role only grants access to skip_client tables; assign an MJ role with Create permissions on "${QUERIES_ENTITY_NAME}", "MJ: Query Permissions", and "MJ: Query SQLs" (such as Developer).`,
+              },
         CanDelete: p.CanDelete
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Deleting queries is disabled: missing Delete permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Deleting queries is disabled: missing Delete permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `The Skip Administrator role only grants access to skip_client tables; assign an MJ role with Delete permission on "${QUERIES_ENTITY_NAME}" (such as Developer).`,
+              },
     };
 }
 
@@ -251,9 +275,10 @@ export function BuildSkipAdminQueryCatalogView(
 }
 
 /**
- * Builds a complete promote-as-copy payload:
+ * Builds a promote-as-copy payload:
  * - Copies all fields from `sourceQuery.Fields` (`GetAll()`) minus ID/timestamps/approval/extraction columns.
- * - Preserves `SQLDialectID`, `Reusable`, `Permissions`, `QuerySQLs`, and `Parameters` (samples).
+ * - Preserves `SQLDialectID`, `Reusable`, `Permissions`, and `QuerySQLs` (leaving `MJ: Query Parameters`
+ *   to MJ's server-side SQL extraction pipeline so it never collides on `(QueryID, Name)`).
  * - Defaults `Status` to `'Pending'` unless `options.CanApprove` is true and `'Approved'` is requested.
  * - Rejects missing SQL, empty target name, or name collisions in the target category.
  */
@@ -293,7 +318,6 @@ export function BuildPromotedQueryPayload(
         Fields: copiedFields,
         Permissions: [...(sourceQuery.Permissions ?? [])],
         QuerySQLs: [...(sourceQuery.QuerySQLs ?? [])],
-        Parameters: [...(sourceQuery.Parameters ?? [])],
     };
 }
 

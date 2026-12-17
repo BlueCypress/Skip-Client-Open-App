@@ -110,4 +110,36 @@ describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)',
         expect(guide?.ReadsRows).toBe(false);
         expect(guide?.PromptModels).toEqual([]);
     });
+
+    it('propagates RunView failures as Success=false errors instead of returning empty summaries', async () => {
+        const op = new GetSkipLocalModelSummariesOperationServer();
+        const fakeUser = { ID: 'u1', Name: 'Admin' } as unknown as UserInfo;
+        mockGetUserPermisions.mockReturnValue({ CanRead: true });
+
+        // 1. Failure loading MJ: AI Agents
+        mockRunView.mockResolvedValueOnce({ Success: false, ErrorMessage: 'AI Agents DB timeout' });
+        const agentsFailed = await op.ExecuteServer({}, { provider: {} as never, user: fakeUser, emitProgress: () => undefined });
+        expect(agentsFailed.Success).toBe(false);
+        expect(agentsFailed.Output).toBeUndefined();
+        expect(agentsFailed.ErrorMessage).toContain('AI Agents DB timeout');
+
+        // 2. Failure loading MJ: AI Agent Prompts
+        mockRunView
+            .mockResolvedValueOnce({ Success: true, Results: [{ ID: 'agent-1', Name: 'Skip: Data Answerer' }] })
+            .mockResolvedValueOnce({ Success: false, ErrorMessage: 'Agent Prompts permission denied' });
+        const promptsFailed = await op.ExecuteServer({}, { provider: {} as never, user: fakeUser, emitProgress: () => undefined });
+        expect(promptsFailed.Success).toBe(false);
+        expect(promptsFailed.Output).toBeUndefined();
+        expect(promptsFailed.ErrorMessage).toContain('Agent Prompts permission denied');
+
+        // 3. Failure loading MJ: AI Prompt Models
+        mockRunView
+            .mockResolvedValueOnce({ Success: true, Results: [{ ID: 'agent-1', Name: 'Skip: Data Answerer' }] })
+            .mockResolvedValueOnce({ Success: true, Results: [{ AgentID: 'agent-1', PromptID: 'prompt-1', Prompt: 'P1' }] })
+            .mockResolvedValueOnce({ Success: false, ErrorMessage: 'Prompt Models query failed' });
+        const modelsFailed = await op.ExecuteServer({}, { provider: {} as never, user: fakeUser, emitProgress: () => undefined });
+        expect(modelsFailed.Success).toBe(false);
+        expect(modelsFailed.Output).toBeUndefined();
+        expect(modelsFailed.ErrorMessage).toContain('Prompt Models query failed');
+    });
 });

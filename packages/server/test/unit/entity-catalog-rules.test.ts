@@ -31,6 +31,7 @@ import {
     EMPTY_ENTITY_CATALOG_RULES,
     EvaluateEntityInclusion,
     EvaluateFieldInclusion,
+    EvaluateSchemaInclusion,
     GetFieldsExcludedFromSkipCatalog,
     InvalidateEntityCatalogRulesCache,
     LoadEntityCatalogRules,
@@ -83,6 +84,68 @@ describe('entity-catalog-rules (#24)', () => {
             Included: false,
             InheritedIncluded: false,
             Source: 'scope-default',
+        });
+    });
+
+    it('excludes skip_client entities and schema by default even when skip.config.cjs only excludes __mj, and allows explicit overrides', () => {
+        const settingEntity = { ID: 'e-setting', Name: 'Skip Client: Settings', SchemaName: 'skip_client', ScopeDefault: null };
+        const upperSchemaEntity = { ID: 'e-upper', Name: 'Skip Client: Rules', SchemaName: 'SKIP_CLIENT', ScopeDefault: null };
+        const existingInstallConfig = { excludeSchemas: ['__mj'], includeEntitiesFromExcludedSchemas: [] };
+
+        // Excluded with no DB rows and no config
+        expect(EvaluateEntityInclusion(settingEntity, EMPTY_ENTITY_CATALOG_RULES, undefined)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+        expect(EvaluateSchemaInclusion('skip_client', EMPTY_ENTITY_CATALOG_RULES, undefined)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+
+        // Still excluded with an existing skip.config.cjs that only excludes ['__mj'] (case-insensitively)
+        expect(EvaluateEntityInclusion(settingEntity, EMPTY_ENTITY_CATALOG_RULES, existingInstallConfig)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+        expect(EvaluateEntityInclusion(upperSchemaEntity, EMPTY_ENTITY_CATALOG_RULES, existingInstallConfig)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+        expect(EvaluateSchemaInclusion('SKIP_CLIENT', EMPTY_ENTITY_CATALOG_RULES, existingInstallConfig)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+
+        // Explicit schema Include row overrides the default app-schema exclusion
+        const schemaIncluded = {
+            ...EMPTY_ENTITY_CATALOG_RULES,
+            SchemaRules: [{ SchemaName: 'skip_client', IsIncluded: true }],
+        };
+        expect(EvaluateEntityInclusion(settingEntity, schemaIncluded, existingInstallConfig)).toEqual({
+            Included: true,
+            InheritedIncluded: true,
+            Source: 'schema-row',
+        });
+        expect(EvaluateSchemaInclusion('skip_client', schemaIncluded, existingInstallConfig)).toEqual({
+            Included: true,
+            InheritedIncluded: false,
+            Source: 'schema-row',
+        });
+
+        // Explicit entity Include row overrides the default app-schema exclusion without a schema row
+        const entityIncluded = {
+            ...EMPTY_ENTITY_CATALOG_RULES,
+            EntityRules: [{ EntityID: 'e-setting', IsIncluded: true }],
+        };
+        expect(EvaluateEntityInclusion(settingEntity, entityIncluded, existingInstallConfig)).toEqual({
+            Included: true,
+            InheritedIncluded: false,
+            Source: 'entity-row',
         });
     });
 

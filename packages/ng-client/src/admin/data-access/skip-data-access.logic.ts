@@ -87,3 +87,32 @@ export function ComputeCatalogOverrideDiff(
 
     return { ToCreate: toCreate, ToUpdate: toUpdate, ToDelete: toDelete };
 }
+
+/**
+ * Rebuilds a section's desired-override map from freshly reloaded server resolutions while
+ * preserving any unsaved pending edits the admin had made against the previous snapshot.
+ *
+ * A key counts as a pending edit when `previousDesired.get(key)` differs from its
+ * `OverrideState` in `previousItems`. Pending edits for items still present in `nextItems`
+ * are preserved; all untouched items take their fresh server `OverrideState`.
+ */
+export function ReconcileDesiredOverridesAfterReload(
+    previousItems: readonly SkipCatalogItemResolution[],
+    previousDesired: ReadonlyMap<string, SkipCatalogOverrideState>,
+    nextItems: readonly SkipCatalogItemResolution[],
+): Map<string, SkipCatalogOverrideState> {
+    const pendingEdits = new Map<string, SkipCatalogOverrideState>();
+    for (const prev of previousItems) {
+        const desired = previousDesired.get(prev.TargetKey);
+        if (desired !== undefined && desired !== prev.OverrideState) {
+            pendingEdits.set(prev.TargetKey, desired);
+        }
+    }
+
+    const nextMap = new Map<string, SkipCatalogOverrideState>();
+    for (const item of nextItems) {
+        const pending = pendingEdits.get(item.TargetKey);
+        nextMap.set(item.TargetKey, pending ?? item.OverrideState);
+    }
+    return nextMap;
+}

@@ -11,3 +11,4 @@ export * from './custom/SkipClientSettingEntityExtended.js';
 export * from './operations/GetEntityCatalogResolutionOperation.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperation.js';
 export * from './operations/GetSkipLocalModelSummariesOperation.js';
+export * from './operations/PromoteSkipQueryOperation.js';

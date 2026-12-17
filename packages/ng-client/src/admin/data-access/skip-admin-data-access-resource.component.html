@@ -4,8 +4,8 @@
       <h1 class="skip-admin-title">Skip Data Access</h1>
       <p class="skip-admin-subtitle">
         Control which schemas, entities, and entity fields are sent to Skip's catalog.
-        Effective inclusion and source (rule row, <code>skip.config.cjs</code>, or MJ <code>ScopeDefault</code>)
-        are resolved authoritatively by MJAPI.
+        Effective inclusion and source (rule row, <code>skip_client</code> app schema default,
+        <code>skip.config.cjs</code>, or MJ <code>ScopeDefault</code>) are resolved authoritatively by MJAPI.
       </p>
     </div>
     @if (IsSkipAdministrator && Capabilities.CanLoad) {

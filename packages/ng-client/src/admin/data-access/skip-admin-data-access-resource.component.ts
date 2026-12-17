@@ -21,6 +21,7 @@ import {
     ComputeCatalogOverrideDiff,
     ENTITY_CATALOG_RULE_ENTITY_NAME,
     ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
+    ReconcileDesiredOverridesAfterReload,
     SCHEMA_CATALOG_RULE_ENTITY_NAME,
     type CatalogOverrideDiff,
     type DataAccessPageCapabilities,
@@ -28,6 +29,17 @@ import {
 
 export const SCHEMA_INCLUDE_WARNING =
     'Saving a schema Include rule overrides ScopeDefault for the entire schema (for example, including "__mj" sends all MemberJunction core entities to Skip).';
+
+export type DataAccessSection = 'schemas' | 'entities' | 'fields';
+
+export interface LoadDataAccessOptions {
+    readonly PreserveEntityId?: string;
+    /**
+     * When set, only this section resets to fresh server overrides; unsaved pending edits in
+     * the other two sections are preserved across the reload.
+     */
+    readonly ResetSection?: DataAccessSection;
+}
 
 /**
  * Skip Admin — Data Access page (`SkipAdminDataAccessResource`, #24 / #80).
@@ -37,6 +49,7 @@ export const SCHEMA_INCLUDE_WARNING =
  *   from `SkipAdmin.GetEntityCatalogResolution` (never re-computed in the browser).
  * - Persists 3-state (`inherit` / `include` / `exclude`) overrides via `Skip Client: Schema Catalog Rules`,
  *   `Skip Client: Entity Catalog Rules`, and `Skip Client: Entity Field Catalog Rules`.
+ * - Preserves unsaved edits in untouched sections when saving one section.
  * - Warns before saving any schema Include row because it overrides `ScopeDefault` for the whole schema.
  */
 @RegisterClass(BaseResourceComponent, 'SkipAdminDataAccessResource')
@@ -56,7 +69,7 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     public Capabilities: DataAccessPageCapabilities = { CanLoad: false, CanEdit: false, DisabledReason: null };
     public LoadError: string | null = null;
 
-    public ActiveSection: 'schemas' | 'entities' | 'fields' = 'schemas';
+    public ActiveSection: DataAccessSection = 'schemas';
     public EntitySearch = '';
     public SchemaFilter = '';
 
@@ -95,10 +108,17 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
         return 'fa-solid fa-database';
     }
 
-    public async LoadData(preserveEntityId?: string): Promise<void> {
+    public async LoadData(optionsOrEntityId?: string | LoadDataAccessOptions): Promise<void> {
+        const options: LoadDataAccessOptions =
+            typeof optionsOrEntityId === 'string'
+                ? { PreserveEntityId: optionsOrEntityId }
+                : (optionsOrEntityId ?? {});
+
         this.IsLoading = true;
         this.LoadError = null;
-        this.ConfirmSchemaInclude = false;
+        if (!options.ResetSection || options.ResetSection === 'schemas') {
+            this.ConfirmSchemaInclude = false;
+        }
         this.NotifyLoadStarted();
 
         try {
@@ -107,35 +127,17 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
 
             this.IsSkipAdministrator = HasSkipAdministratorRole(currentUser);
             if (!this.IsSkipAdministrator) {
-                this.Schemas = [];
-                this.Entities = [];
-                this.Fields = [];
+                this.clearCatalogState();
                 return;
             }
 
-            const schemaPerms = md.EntityByName(SCHEMA_CATALOG_RULE_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            const entityPerms = md.EntityByName(ENTITY_CATALOG_RULE_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            const fieldPerms = md.EntityByName(ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME)?.GetUserPermisions(currentUser);
-
-            const combinedPerms =
-                schemaPerms && entityPerms && fieldPerms
-                    ? {
-                          CanRead: schemaPerms.CanRead && entityPerms.CanRead && fieldPerms.CanRead,
-                          CanCreate: schemaPerms.CanCreate && entityPerms.CanCreate && fieldPerms.CanCreate,
-                          CanUpdate: schemaPerms.CanUpdate && entityPerms.CanUpdate && fieldPerms.CanUpdate,
-                          CanDelete: schemaPerms.CanDelete && entityPerms.CanDelete && fieldPerms.CanDelete,
-                      }
-                    : null;
-
-            this.Capabilities = CheckDataAccessCapabilities(combinedPerms);
+            this.Capabilities = this.resolveCapabilities(md);
             if (!this.Capabilities.CanLoad) {
-                this.Schemas = [];
-                this.Entities = [];
-                this.Fields = [];
+                this.clearCatalogState();
                 return;
             }
 
-            const targetEntityId = preserveEntityId ?? this.SelectedEntity?.TargetKey;
+            const targetEntityId = options.PreserveEntityId ?? this.SelectedEntity?.TargetKey;
             const res = await new GetEntityCatalogResolutionOperation().Execute(
                 targetEntityId ? { EntityID: targetEntityId } : {},
             );
@@ -146,6 +148,10 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
                 return;
             }
 
+            const previousSchemas = this.Schemas;
+            const previousEntities = this.Entities;
+            const previousFields = this.Fields;
+
             this.Schemas = res.Output.Schemas ?? [];
             this.Entities = res.Output.Entities ?? [];
             this.Fields = res.Output.Fields ?? [];
@@ -155,11 +161,9 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
                     this.Entities.find((e) => e.TargetKey.toLowerCase() === targetEntityId.toLowerCase()) ?? null;
             }
 
-            this.resetMap(this.desiredSchemaOverrides, this.Schemas);
-            this.resetMap(this.desiredEntityOverrides, this.Entities);
-            this.resetMap(this.desiredFieldOverrides, this.Fields);
+            this.reconcileOverrideMaps(previousSchemas, previousEntities, previousFields, options.ResetSection);
         } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : 'Unexpected error loading Data Access settings.';
+            this.LoadError = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsLoading = false;
             this.NotifyLoadComplete();
@@ -187,6 +191,8 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
                 return 'Field rule';
             case 'schema-row':
                 return 'Schema rule';
+            case 'app-schema':
+                return 'Skip Client app schema';
             case 'config':
                 return 'skip.config.cjs';
             case 'scope-default':
@@ -215,8 +221,7 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     }
 
     public HasSchemaChanges(): boolean {
-        const d = this.GetSchemaDiff();
-        return d.ToCreate.length > 0 || d.ToUpdate.length > 0 || d.ToDelete.length > 0;
+        return this.hasDiffChanges(this.GetSchemaDiff());
     }
 
     public get PendingSchemaIncludes(): readonly string[] {
@@ -250,7 +255,7 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     public async SaveSchemaOverrides(): Promise<void> {
         if (!this.Capabilities.CanEdit || this.IsSavingSchemas) return;
         const diff = this.GetSchemaDiff();
-        if (diff.ToCreate.length === 0 && diff.ToUpdate.length === 0 && diff.ToDelete.length === 0) return;
+        if (!this.hasDiffChanges(diff)) return;
 
         this.IsSavingSchemas = true;
         this.ConfirmSchemaInclude = false;
@@ -258,54 +263,10 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
         this.SchemaSaveSuccess = null;
         this.RefreshView();
 
-        const md = new Metadata();
-        let failedMessage: string | null = null;
+        const failedMessage = await this.executeRuleWrite(() => this.applySchemaRuleDiff(diff));
+        this.IsSavingSchemas = false;
 
-        try {
-            for (const item of diff.ToCreate) {
-                const entity = await md.GetEntityObject<skipclientSchemaCatalogRuleEntity>(SCHEMA_CATALOG_RULE_ENTITY_NAME);
-                entity.NewRecord();
-                entity.SchemaName = item.TargetKey;
-                entity.IsIncluded = item.IsIncluded;
-                if (!(await entity.Save())) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || `Failed to create schema rule for "${item.TargetKey}".`;
-                    break;
-                }
-            }
-            if (!failedMessage) {
-                for (const item of diff.ToUpdate) {
-                    const entity = await md.GetEntityObject<skipclientSchemaCatalogRuleEntity>(SCHEMA_CATALOG_RULE_ENTITY_NAME);
-                    if (!(await entity.Load(item.ID))) {
-                        failedMessage = `Failed to load schema rule ${item.ID}.`;
-                        break;
-                    }
-                    entity.IsIncluded = item.IsIncluded;
-                    if (!(await entity.Save())) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || `Failed to update schema rule for "${item.TargetKey}".`;
-                        break;
-                    }
-                }
-            }
-            if (!failedMessage) {
-                for (const id of diff.ToDelete) {
-                    const entity = await md.GetEntityObject<skipclientSchemaCatalogRuleEntity>(SCHEMA_CATALOG_RULE_ENTITY_NAME);
-                    if (!(await entity.Load(id))) {
-                        failedMessage = `Failed to load schema rule ${id} for deletion.`;
-                        break;
-                    }
-                    if (!(await entity.Delete())) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || `Failed to delete schema rule ${id}.`;
-                        break;
-                    }
-                }
-            }
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error saving schema rules.';
-        } finally {
-            this.IsSavingSchemas = false;
-        }
-
-        await this.LoadData();
+        await this.LoadData({ ResetSection: 'schemas' });
         if (failedMessage) {
             this.SchemaSaveError = failedMessage;
         } else {
@@ -332,8 +293,7 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     }
 
     public HasEntityChanges(): boolean {
-        const d = this.GetEntityDiff();
-        return d.ToCreate.length > 0 || d.ToUpdate.length > 0 || d.ToDelete.length > 0;
+        return this.hasDiffChanges(this.GetEntityDiff());
     }
 
     public ResetEntityOverrides(): void {
@@ -345,61 +305,17 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     public async SaveEntityOverrides(): Promise<void> {
         if (!this.Capabilities.CanEdit || this.IsSavingEntities) return;
         const diff = this.GetEntityDiff();
-        if (diff.ToCreate.length === 0 && diff.ToUpdate.length === 0 && diff.ToDelete.length === 0) return;
+        if (!this.hasDiffChanges(diff)) return;
 
         this.IsSavingEntities = true;
         this.EntitySaveError = null;
         this.EntitySaveSuccess = null;
         this.RefreshView();
 
-        const md = new Metadata();
-        let failedMessage: string | null = null;
+        const failedMessage = await this.executeRuleWrite(() => this.applyEntityRuleDiff(diff));
+        this.IsSavingEntities = false;
 
-        try {
-            for (const item of diff.ToCreate) {
-                const entity = await md.GetEntityObject<skipclientEntityCatalogRuleEntity>(ENTITY_CATALOG_RULE_ENTITY_NAME);
-                entity.NewRecord();
-                entity.EntityID = item.TargetKey;
-                entity.IsIncluded = item.IsIncluded;
-                if (!(await entity.Save())) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to create entity catalog rule.';
-                    break;
-                }
-            }
-            if (!failedMessage) {
-                for (const item of diff.ToUpdate) {
-                    const entity = await md.GetEntityObject<skipclientEntityCatalogRuleEntity>(ENTITY_CATALOG_RULE_ENTITY_NAME);
-                    if (!(await entity.Load(item.ID))) {
-                        failedMessage = `Failed to load entity rule ${item.ID}.`;
-                        break;
-                    }
-                    entity.IsIncluded = item.IsIncluded;
-                    if (!(await entity.Save())) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to update entity catalog rule.';
-                        break;
-                    }
-                }
-            }
-            if (!failedMessage) {
-                for (const id of diff.ToDelete) {
-                    const entity = await md.GetEntityObject<skipclientEntityCatalogRuleEntity>(ENTITY_CATALOG_RULE_ENTITY_NAME);
-                    if (!(await entity.Load(id))) {
-                        failedMessage = `Failed to load entity rule ${id} for deletion.`;
-                        break;
-                    }
-                    if (!(await entity.Delete())) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to delete entity catalog rule.';
-                        break;
-                    }
-                }
-            }
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error saving entity rules.';
-        } finally {
-            this.IsSavingEntities = false;
-        }
-
-        await this.LoadData();
+        await this.LoadData({ ResetSection: 'entities' });
         if (failedMessage) {
             this.EntitySaveError = failedMessage;
         } else {
@@ -428,7 +344,7 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
                 this.resetMap(this.desiredFieldOverrides, this.Fields);
             }
         } catch (err: unknown) {
-            this.FieldSaveError = err instanceof Error ? err.message : 'Unexpected error loading entity fields.';
+            this.FieldSaveError = err instanceof Error ? err.message : String(err);
             this.Fields = [];
         } finally {
             this.IsLoadingFields = false;
@@ -452,8 +368,7 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     }
 
     public HasFieldChanges(): boolean {
-        const d = this.GetFieldDiff();
-        return d.ToCreate.length > 0 || d.ToUpdate.length > 0 || d.ToDelete.length > 0;
+        return this.hasDiffChanges(this.GetFieldDiff());
     }
 
     public ResetFieldOverrides(): void {
@@ -465,74 +380,205 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     public async SaveFieldOverrides(): Promise<void> {
         if (!this.Capabilities.CanEdit || this.IsSavingFields || !this.SelectedEntity) return;
         const diff = this.GetFieldDiff();
-        if (diff.ToCreate.length === 0 && diff.ToUpdate.length === 0 && diff.ToDelete.length === 0) return;
+        if (!this.hasDiffChanges(diff)) return;
 
         this.IsSavingFields = true;
         this.FieldSaveError = null;
         this.FieldSaveSuccess = null;
         this.RefreshView();
 
-        const md = new Metadata();
-        let failedMessage: string | null = null;
-
-        try {
-            for (const item of diff.ToCreate) {
-                const entity = await md.GetEntityObject<skipclientEntityFieldCatalogRuleEntity>(
-                    ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
-                );
-                entity.NewRecord();
-                entity.EntityFieldID = item.TargetKey;
-                entity.IsIncluded = item.IsIncluded;
-                if (!(await entity.Save())) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to create field catalog rule.';
-                    break;
-                }
-            }
-            if (!failedMessage) {
-                for (const item of diff.ToUpdate) {
-                    const entity = await md.GetEntityObject<skipclientEntityFieldCatalogRuleEntity>(
-                        ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
-                    );
-                    if (!(await entity.Load(item.ID))) {
-                        failedMessage = `Failed to load field rule ${item.ID}.`;
-                        break;
-                    }
-                    entity.IsIncluded = item.IsIncluded;
-                    if (!(await entity.Save())) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to update field catalog rule.';
-                        break;
-                    }
-                }
-            }
-            if (!failedMessage) {
-                for (const id of diff.ToDelete) {
-                    const entity = await md.GetEntityObject<skipclientEntityFieldCatalogRuleEntity>(
-                        ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
-                    );
-                    if (!(await entity.Load(id))) {
-                        failedMessage = `Failed to load field rule ${id} for deletion.`;
-                        break;
-                    }
-                    if (!(await entity.Delete())) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to delete field catalog rule.';
-                        break;
-                    }
-                }
-            }
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error saving field rules.';
-        } finally {
-            this.IsSavingFields = false;
-        }
+        const failedMessage = await this.executeRuleWrite(() => this.applyFieldRuleDiff(diff));
+        this.IsSavingFields = false;
 
         const entityId = this.SelectedEntity.TargetKey;
-        await this.LoadData(entityId);
+        await this.LoadData({ PreserveEntityId: entityId, ResetSection: 'fields' });
         if (failedMessage) {
             this.FieldSaveError = failedMessage;
         } else {
             this.FieldSaveSuccess = `Saved field catalog rules for ${this.SelectedEntity?.Name ?? 'entity'}.`;
         }
         this.RefreshView();
+    }
+
+    // ── Private helpers ──────────────────────────────────────────────────────
+
+    private resolveCapabilities(md: Metadata): DataAccessPageCapabilities {
+        const currentUser = md.CurrentUser;
+        const schemaPerms = md.EntityByName(SCHEMA_CATALOG_RULE_ENTITY_NAME)?.GetUserPermisions(currentUser);
+        const entityPerms = md.EntityByName(ENTITY_CATALOG_RULE_ENTITY_NAME)?.GetUserPermisions(currentUser);
+        const fieldPerms = md.EntityByName(ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME)?.GetUserPermisions(currentUser);
+
+        const combinedPerms =
+            schemaPerms && entityPerms && fieldPerms
+                ? {
+                      CanRead: schemaPerms.CanRead && entityPerms.CanRead && fieldPerms.CanRead,
+                      CanCreate: schemaPerms.CanCreate && entityPerms.CanCreate && fieldPerms.CanCreate,
+                      CanUpdate: schemaPerms.CanUpdate && entityPerms.CanUpdate && fieldPerms.CanUpdate,
+                      CanDelete: schemaPerms.CanDelete && entityPerms.CanDelete && fieldPerms.CanDelete,
+                  }
+                : null;
+
+        return CheckDataAccessCapabilities(combinedPerms);
+    }
+
+    private clearCatalogState(): void {
+        this.Schemas = [];
+        this.Entities = [];
+        this.Fields = [];
+    }
+
+    private reconcileOverrideMaps(
+        previousSchemas: readonly SkipCatalogItemResolution[],
+        previousEntities: readonly SkipCatalogItemResolution[],
+        previousFields: readonly SkipCatalogItemResolution[],
+        resetSection: DataAccessSection | undefined,
+    ): void {
+        if (!resetSection || resetSection === 'schemas') {
+            this.resetMap(this.desiredSchemaOverrides, this.Schemas);
+        } else {
+            this.desiredSchemaOverrides = ReconcileDesiredOverridesAfterReload(
+                previousSchemas,
+                this.desiredSchemaOverrides,
+                this.Schemas,
+            );
+        }
+
+        if (!resetSection || resetSection === 'entities') {
+            this.resetMap(this.desiredEntityOverrides, this.Entities);
+        } else {
+            this.desiredEntityOverrides = ReconcileDesiredOverridesAfterReload(
+                previousEntities,
+                this.desiredEntityOverrides,
+                this.Entities,
+            );
+        }
+
+        if (!resetSection || resetSection === 'fields') {
+            this.resetMap(this.desiredFieldOverrides, this.Fields);
+        } else {
+            this.desiredFieldOverrides = ReconcileDesiredOverridesAfterReload(
+                previousFields,
+                this.desiredFieldOverrides,
+                this.Fields,
+            );
+        }
+    }
+
+    private hasDiffChanges(diff: CatalogOverrideDiff): boolean {
+        return diff.ToCreate.length > 0 || diff.ToUpdate.length > 0 || diff.ToDelete.length > 0;
+    }
+
+    private async executeRuleWrite(writeFn: () => Promise<string | null>): Promise<string | null> {
+        try {
+            return await writeFn();
+        } catch (err: unknown) {
+            return err instanceof Error ? err.message : String(err);
+        }
+    }
+
+    private async applySchemaRuleDiff(diff: CatalogOverrideDiff): Promise<string | null> {
+        const md = new Metadata();
+        for (const item of diff.ToCreate) {
+            const entity = await md.GetEntityObject<skipclientSchemaCatalogRuleEntity>(SCHEMA_CATALOG_RULE_ENTITY_NAME);
+            entity.NewRecord();
+            entity.SchemaName = item.TargetKey;
+            entity.IsIncluded = item.IsIncluded;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || `Failed to create schema rule for "${item.TargetKey}".`;
+            }
+        }
+        for (const item of diff.ToUpdate) {
+            const entity = await md.GetEntityObject<skipclientSchemaCatalogRuleEntity>(SCHEMA_CATALOG_RULE_ENTITY_NAME);
+            if (!(await entity.Load(item.ID))) {
+                return `Failed to load schema rule ${item.ID}.`;
+            }
+            entity.IsIncluded = item.IsIncluded;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || `Failed to update schema rule for "${item.TargetKey}".`;
+            }
+        }
+        for (const id of diff.ToDelete) {
+            const entity = await md.GetEntityObject<skipclientSchemaCatalogRuleEntity>(SCHEMA_CATALOG_RULE_ENTITY_NAME);
+            if (!(await entity.Load(id))) {
+                return `Failed to load schema rule ${id} for deletion.`;
+            }
+            if (!(await entity.Delete())) {
+                return entity.LatestResult?.CompleteMessage || `Failed to delete schema rule ${id}.`;
+            }
+        }
+        return null;
+    }
+
+    private async applyEntityRuleDiff(diff: CatalogOverrideDiff): Promise<string | null> {
+        const md = new Metadata();
+        for (const item of diff.ToCreate) {
+            const entity = await md.GetEntityObject<skipclientEntityCatalogRuleEntity>(ENTITY_CATALOG_RULE_ENTITY_NAME);
+            entity.NewRecord();
+            entity.EntityID = item.TargetKey;
+            entity.IsIncluded = item.IsIncluded;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to create entity catalog rule.';
+            }
+        }
+        for (const item of diff.ToUpdate) {
+            const entity = await md.GetEntityObject<skipclientEntityCatalogRuleEntity>(ENTITY_CATALOG_RULE_ENTITY_NAME);
+            if (!(await entity.Load(item.ID))) {
+                return `Failed to load entity rule ${item.ID}.`;
+            }
+            entity.IsIncluded = item.IsIncluded;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to update entity catalog rule.';
+            }
+        }
+        for (const id of diff.ToDelete) {
+            const entity = await md.GetEntityObject<skipclientEntityCatalogRuleEntity>(ENTITY_CATALOG_RULE_ENTITY_NAME);
+            if (!(await entity.Load(id))) {
+                return `Failed to load entity rule ${id} for deletion.`;
+            }
+            if (!(await entity.Delete())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to delete entity catalog rule.';
+            }
+        }
+        return null;
+    }
+
+    private async applyFieldRuleDiff(diff: CatalogOverrideDiff): Promise<string | null> {
+        const md = new Metadata();
+        for (const item of diff.ToCreate) {
+            const entity = await md.GetEntityObject<skipclientEntityFieldCatalogRuleEntity>(
+                ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
+            );
+            entity.NewRecord();
+            entity.EntityFieldID = item.TargetKey;
+            entity.IsIncluded = item.IsIncluded;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to create field catalog rule.';
+            }
+        }
+        for (const item of diff.ToUpdate) {
+            const entity = await md.GetEntityObject<skipclientEntityFieldCatalogRuleEntity>(
+                ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
+            );
+            if (!(await entity.Load(item.ID))) {
+                return `Failed to load field rule ${item.ID}.`;
+            }
+            entity.IsIncluded = item.IsIncluded;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to update field catalog rule.';
+            }
+        }
+        for (const id of diff.ToDelete) {
+            const entity = await md.GetEntityObject<skipclientEntityFieldCatalogRuleEntity>(
+                ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
+            );
+            if (!(await entity.Load(id))) {
+                return `Failed to load field rule ${id} for deletion.`;
+            }
+            if (!(await entity.Delete())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to delete field catalog rule.';
+            }
+        }
+        return null;
     }
 
     private resetMap(map: Map<string, SkipCatalogOverrideState>, items: readonly SkipCatalogItemResolution[]): void {

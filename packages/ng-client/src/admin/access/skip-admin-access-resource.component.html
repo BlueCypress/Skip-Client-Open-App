@@ -137,11 +137,12 @@
                     <tr>
                       <td class="skip-admin-col-check">
                         <input
+                          #roleCheckbox
                           type="checkbox"
                           [checked]="IsRoleSelected(agentRow.AgentID, grant.RoleID)"
                           [disabled]="!Capabilities.CanEdit || saving"
                           [attr.aria-label]="'Allow role ' + grant.RoleName + ' to run ' + agentRow.AgentName"
-                          (change)="OnRoleToggle(agentRow.AgentID, grant.RoleID, $any($event.target).checked)"
+                          (change)="OnRoleToggle(agentRow.AgentID, grant.RoleID, roleCheckbox.checked)"
                         />
                       </td>
                       <td class="skip-admin-role-name">{{ grant.RoleName }}</td>
@@ -158,12 +159,18 @@
               </table>
             </div>
 
-            @if (diff.TransitionsFromOpenToRestricted) {
+            @if (diff.TransitionsFromOpenToRestricted && ConfirmRestrictAgentID !== agentRow.AgentID) {
               <div class="skip-admin-banner skip-admin-banner-warning" role="alert">
                 <i class="fa-solid fa-triangle-exclamation"></i>
                 <div>
                   <strong>Switching from open to restricted:</strong>
                   {{ OpenToRestrictedWarning }}
+                  @if (diff.RolesLosingAccess.length > 0) {
+                    <div class="skip-admin-losing-access">
+                      <strong>Roles that will lose access:</strong>
+                      {{ diff.RolesLosingAccess.join(', ') }}
+                    </div>
+                  }
                 </div>
               </div>
             }
@@ -175,6 +182,46 @@
                   @for (warning of diff.RevokeWarnings; track warning) {
                     <div>{{ warning }}</div>
                   }
+                </div>
+              </div>
+            }
+
+            @if (ConfirmRestrictAgentID === agentRow.AgentID) {
+              <div class="skip-admin-confirm-box" role="alertdialog" aria-label="Confirm restricting agent access">
+                <div class="skip-admin-confirm-text">
+                  <i class="fa-solid fa-triangle-exclamation"></i>
+                  <div>
+                    <strong>Confirm restricting access to "{{ agentRow.AgentName }}":</strong>
+                    <div>{{ OpenToRestrictedWarning }}</div>
+                    @if (diff.RolesLosingAccess.length > 0) {
+                      <div class="skip-admin-losing-access">
+                        <strong>Roles that will lose access:</strong>
+                        {{ diff.RolesLosingAccess.join(', ') }}
+                      </div>
+                    } @else {
+                      <div class="skip-admin-losing-access">
+                        All currently listed roles are selected; users without one of these roles (or in newly created roles) will lose access.
+                      </div>
+                    }
+                  </div>
+                </div>
+                <div class="skip-admin-confirm-actions">
+                  <button
+                    kendoButton
+                    themeColor="warning"
+                    [disabled]="saving"
+                    (click)="ConfirmAndSaveRestricted(agentRow)"
+                  >
+                    Confirm: Restrict access
+                  </button>
+                  <button
+                    kendoButton
+                    fillMode="outline"
+                    [disabled]="saving"
+                    (click)="CancelRestrictConfirmation()"
+                  >
+                    Cancel
+                  </button>
                 </div>
               </div>
             }
@@ -210,7 +257,7 @@
               <button
                 kendoButton
                 themeColor="primary"
-                [disabled]="!Capabilities.CanEdit || !dirty || saving || ConfirmOpenAgentID === agentRow.AgentID"
+                [disabled]="!Capabilities.CanEdit || !dirty || saving || ConfirmOpenAgentID === agentRow.AgentID || ConfirmRestrictAgentID === agentRow.AgentID"
                 (click)="RequestSave(agentRow)"
               >
                 @if (saving) {

@@ -57,7 +57,13 @@ export class GetSkipLocalModelSummariesOperationServer extends GetSkipLocalModel
             contextUser,
         );
 
-        const agents = agentsRes.Success ? (agentsRes.Results ?? []) : [];
+        if (!agentsRes.Success) {
+            throw new Error(
+                `Failed to load MJ: AI Agents: ${agentsRes.ErrorMessage || 'RunView returned Success=false'}`,
+            );
+        }
+
+        const agents = agentsRes.Results ?? [];
         if (agents.length === 0) {
             return { SubAgents: BuildSkipLocalModelSummaries([]) };
         }
@@ -80,7 +86,13 @@ export class GetSkipLocalModelSummariesOperationServer extends GetSkipLocalModel
             contextUser,
         );
 
-        const agentPrompts = agentPromptsRes.Success ? (agentPromptsRes.Results ?? []) : [];
+        if (!agentPromptsRes.Success) {
+            throw new Error(
+                `Failed to load MJ: AI Agent Prompts: ${agentPromptsRes.ErrorMessage || 'RunView returned Success=false'}`,
+            );
+        }
+
+        const agentPrompts = agentPromptsRes.Results ?? [];
         if (agentPrompts.length === 0) {
             return { SubAgents: BuildSkipLocalModelSummaries([]) };
         }
@@ -112,8 +124,14 @@ export class GetSkipLocalModelSummariesOperationServer extends GetSkipLocalModel
             contextUser,
         );
 
+        if (!promptModelsRes.Success) {
+            throw new Error(
+                `Failed to load MJ: AI Prompt Models: ${promptModelsRes.ErrorMessage || 'RunView returned Success=false'}`,
+            );
+        }
+
         const records: SkipLocalPromptModelRecord[] = [];
-        for (const pm of promptModelsRes.Success ? (promptModelsRes.Results ?? []) : []) {
+        for (const pm of promptModelsRes.Results ?? []) {
             const promptId = String(pm['PromptID'] ?? '');
             const owners = promptsByPromptId.get(promptId.toLowerCase()) ?? [];
             for (const owner of owners) {

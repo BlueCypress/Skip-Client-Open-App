@@ -29,6 +29,7 @@ import {
     ParseSettingsFormState,
     ValidateSettingsFormState,
     type SettingsPageCapabilities,
+    type SettingsSaveDiff,
     type SkipAdminSettingsFormState,
     type SkipSettingRowRecord,
 } from './skip-settings.logic.js';
@@ -142,7 +143,7 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
                     modelsResult.ErrorMessage || 'Could not load Skip Local model summaries.';
             }
         } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : 'Unexpected error loading Skip Settings.';
+            this.LoadError = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsLoading = false;
             this.NotifyLoadComplete();
@@ -227,8 +228,7 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
 
     public OpenPromptRecord(promptId: string): void {
         if (!promptId) return;
-        const key = CompositeKey.FromID(promptId) as unknown as Parameters<typeof this.navigationService.OpenEntityRecord>[1];
-        this.navigationService.OpenEntityRecord('MJ: AI Prompts', key);
+        this.navigationService.OpenEntityRecord('MJ: AI Prompts', CompositeKey.FromID(promptId));
     }
 
     public async SaveSettings(): Promise<void> {
@@ -249,59 +249,11 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
         this.SaveSuccess = null;
         this.RefreshView();
 
-        const md = new Metadata();
         let failedMessage: string | null = null;
-
         try {
-            for (const create of diff.ToCreate) {
-                const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
-                entity.NewRecord();
-                entity.Key = create.Key;
-                entity.Value = create.Value;
-                entity.Description = create.Description;
-                const ok = await entity.Save();
-                if (!ok) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || `Failed to create setting "${create.Key}".`;
-                    break;
-                }
-            }
-
-            if (!failedMessage) {
-                for (const update of diff.ToUpdate) {
-                    const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
-                    const loaded = await entity.Load(update.ID);
-                    if (!loaded) {
-                        failedMessage = `Failed to load setting row ${update.ID} for update.`;
-                        break;
-                    }
-                    // Write Key as well as Value so rows stored in another letter case are normalized (#80).
-                    entity.Key = update.Key;
-                    entity.Value = update.Value;
-                    const ok = await entity.Save();
-                    if (!ok) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || `Failed to update setting "${update.Key}".`;
-                        break;
-                    }
-                }
-            }
-
-            if (!failedMessage) {
-                for (const deleteId of diff.ToDelete) {
-                    const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
-                    const loaded = await entity.Load(deleteId);
-                    if (!loaded) {
-                        failedMessage = `Failed to load setting row ${deleteId} for deletion.`;
-                        break;
-                    }
-                    const ok = await entity.Delete();
-                    if (!ok) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || `Failed to reset setting row ${deleteId}.`;
-                        break;
-                    }
-                }
-            }
+            failedMessage = await this.applySettingsDiff(diff);
         } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error saving Skip settings.';
+            failedMessage = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsSaving = false;
         }
@@ -314,6 +266,42 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
             this.SaveSuccess = 'Saved Skip settings.';
         }
         this.RefreshView();
+    }
+
+    private async applySettingsDiff(diff: SettingsSaveDiff): Promise<string | null> {
+        const md = new Metadata();
+        for (const create of diff.ToCreate) {
+            const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
+            entity.NewRecord();
+            entity.Key = create.Key;
+            entity.Value = create.Value;
+            entity.Description = create.Description;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || `Failed to create setting "${create.Key}".`;
+            }
+        }
+        for (const update of diff.ToUpdate) {
+            const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
+            if (!(await entity.Load(update.ID))) {
+                return `Failed to load setting row ${update.ID} for update.`;
+            }
+            // Write Key as well as Value so rows stored in another letter case are normalized (#80).
+            entity.Key = update.Key;
+            entity.Value = update.Value;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || `Failed to update setting "${update.Key}".`;
+            }
+        }
+        for (const deleteId of diff.ToDelete) {
+            const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
+            if (!(await entity.Load(deleteId))) {
+                return `Failed to load setting row ${deleteId} for deletion.`;
+            }
+            if (!(await entity.Delete())) {
+                return entity.LatestResult?.CompleteMessage || `Failed to reset setting row ${deleteId}.`;
+            }
+        }
+        return null;
     }
 
     private clearStatus(): void {

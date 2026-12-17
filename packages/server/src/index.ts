@@ -18,6 +18,10 @@ import { LogStatus } from '@memberjunction/core';
 import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
 import { SkipMiddleware } from './skip-middleware.js';
+import { GetEntityCatalogResolutionOperationServer } from './operations/GetEntityCatalogResolutionOperationServer.js';
+import { GetExposedQueryCategoryResolutionOperationServer } from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
+import { GetSkipLocalModelSummariesOperationServer } from './operations/GetSkipLocalModelSummariesOperationServer.js';
+import { PromoteSkipQueryOperationServer } from './operations/PromoteSkipQueryOperationServer.js';
 
 export * from '@askskip/core';
 export * from '@askskip/core-entities';
@@ -29,6 +33,7 @@ export * from './query-catalog.js';
 export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
 export * from './operations/GetSkipLocalModelSummariesOperationServer.js';
+export * from './operations/PromoteSkipQueryOperationServer.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
@@ -46,5 +51,9 @@ export function registerSkip(): void {
     // Reference the decorated classes so bundlers cannot drop the registration side effects.
     void SkipProxyAgent;
     void SkipMiddleware;
+    void GetEntityCatalogResolutionOperationServer;
+    void GetExposedQueryCategoryResolutionOperationServer;
+    void GetSkipLocalModelSummariesOperationServer;
+    void PromoteSkipQueryOperationServer;
     LogStatus('[skip-client] Skip Client Open App server package registered (SkipProxyAgent + middleware).');
 }

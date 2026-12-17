@@ -31,6 +31,7 @@ import {
     ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
     EvaluateEntityInclusion,
     EvaluateFieldInclusion,
+    EvaluateSchemaInclusion,
     LoadEntityCatalogRules,
     SCHEMA_CATALOG_RULE_ENTITY_NAME,
     type EntityCatalogRuleSet,
@@ -44,7 +45,6 @@ function overrideOf(row: { ID?: string; IsIncluded: boolean } | undefined): Pick
 }
 
 function resolveSchemas(entities: readonly EntityInfo[], rules: EntityCatalogRuleSet, config: SkipEntitiesToSendConfig | undefined): SkipCatalogItemResolution[] {
-    const excluded = new Set((config?.excludeSchemas ?? []).map((schema) => schema.trim().toLowerCase()));
     const names = new Map<string, string>();
     for (const entity of entities) {
         const name = entity.SchemaName?.trim();
@@ -52,15 +52,15 @@ function resolveSchemas(entities: readonly EntityInfo[], rules: EntityCatalogRul
     }
     return [...names.entries()]
         .map(([lower, name]): SkipCatalogItemResolution => {
-            const row = rules.SchemaRules.find((rule) => rule.SchemaName.toLowerCase() === lower);
-            const inherited = !excluded.has(lower);
+            const decision = EvaluateSchemaInclusion(name, rules, config);
+            const row = rules.SchemaRules.find((rule) => rule.SchemaName.trim().toLowerCase() === lower);
             return {
                 TargetKey: name,
                 Name: name,
                 SchemaName: null,
-                EffectiveIncluded: row ? row.IsIncluded : inherited,
-                InheritedIncluded: inherited,
-                Source: row ? 'schema-row' : inherited ? 'default' : 'config',
+                EffectiveIncluded: decision.Included,
+                InheritedIncluded: decision.InheritedIncluded,
+                Source: decision.Source,
                 ...overrideOf(row),
             };
         })

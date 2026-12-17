@@ -17,8 +17,18 @@ The **`Skip Administrator`** role is **never assigned automatically at install t
 | :--- | :--- | :--- |
 | `skip_client.*` entities | Full CRUD (`CanCreate`, `CanRead`, `CanUpdate`, `CanDelete`) | **None** (`PermissionDefaults` grants only Skip Administrator and Skip Service read) |
 | **Skip Admin** MJ Application | `CanAccess = 1`, `CanAdmin = 0` | **None** (`DefaultForNewUser = 0`) |
-| MJ core tables (`Query`, `AIAgentPermission`, `UserRole`) | None granted by this role — pages rely on the user's existing MJ roles | Unchanged |
+| MJ core tables (`MJ: Queries`, `MJ: Query Permissions`, `MJ: Query SQLs`, `MJ: AI Agents`, `MJ: Roles`, `MJ: AI Agent Permissions`) | None granted by this role — pages rely on the user's existing MJ roles | Unchanged |
 | Using Skip chat | Not implied (controlled by agent role permissions) | Controlled by agent role permissions |
+
+### MJ Core Entity Permissions Needed by Individual Pages
+
+Because `Skip Administrator` intentionally restricts its own grants to `skip_client.*` tables (avoiding broad write grants on core MJ tables), pair it with an appropriate MJ role for the pages that manage MJ core records:
+
+- **Data Access** and **Settings**: work with `Skip Administrator` alone (`skip_client.*` tables only).
+- **Access**: requires `Read` on `MJ: AI Agents`, `MJ: Roles`, and `MJ: AI Agent Permissions` to view (e.g., `UI`), plus `Create`, `Update`, and `Delete` on `MJ: AI Agent Permissions` to edit (e.g., `Developer`). Without write permissions the page opens in read-only mode.
+- **Queries**:
+  - *Category Exposure* works with `Skip Administrator` alone (`skip_client.ExposedQueryCategory`).
+  - *Exposed Queries* and *Skip/\* Review Queue* require `Read` on `MJ: Queries` to browse; `Create` on `MJ: Queries`, `MJ: Query Permissions`, and `MJ: Query SQLs` to promote (copy) queries; `Delete` on `MJ: Queries` to delete; and `Update` on `MJ: Queries` plus an MJ `Owner` account to approve immediately.
 
 Server-side code (`@askskip/server`) reads `skip_client.*` tables as the **Skip service account** (`skip-service@skip.internal`, Skip Service role) with a short-TTL cache, so non-admin users never need direct read permissions on `skip_client` tables.
 

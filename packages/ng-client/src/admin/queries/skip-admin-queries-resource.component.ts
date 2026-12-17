@@ -3,12 +3,13 @@ import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
     GetExposedQueryCategoryResolutionOperation,
+    PromoteSkipQueryOperation,
     skipclientExposedQueryCategoryEntity,
     type SkipQueryCategoryExposureResolution,
     type SkipQueryCategoryExposureSource,
     type SkipQueryCategoryOverrideState,
 } from '@askskip/core-entities';
-import { BaseEntity, Metadata, RunView } from '@memberjunction/core';
+import { Metadata, RunView } from '@memberjunction/core';
 import { MJQueryEntity, ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
@@ -16,7 +17,6 @@ import { ButtonsModule } from '@progress/kendo-angular-buttons';
 import { HasSkipAdministratorRole } from '../skip-admin.helpers.js';
 import {
     APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
-    BuildPromotedQueryPayload,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
     ComputeExposedCategoryOverrideDiff,
@@ -25,18 +25,12 @@ import {
     SKIP_QUERY_MOVE_BLOCKED_REASON,
     type ExposedCategoryOverrideDiff,
     type QueryPageCapabilities,
-    type QueryParameterSampleCopy,
-    type QueryPermissionCopy,
-    type QuerySQLCopy,
     type QuerySummaryRecord,
     type SkipAdminQueryCatalogView,
     type SkipAdminQueryRow,
 } from './skip-queries.logic.js';
 
 export const EXPOSED_QUERY_CATEGORIES_ENTITY_NAME = 'Skip Client: Exposed Query Categories';
-const QUERY_PERMISSIONS_ENTITY_NAME = 'MJ: Query Permissions';
-const QUERY_SQLS_ENTITY_NAME = 'MJ: Query SQLs';
-const QUERY_PARAMETERS_ENTITY_NAME = 'MJ: Query Parameters';
 
 /**
  * Skip Admin — Queries page (`SkipAdminQueriesResource`, #68 / #80).
@@ -46,8 +40,8 @@ const QUERY_PARAMETERS_ENTITY_NAME = 'MJ: Query Parameters';
  *   `SkipAdmin.GetExposedQueryCategoryResolution` Remote Operation (never re-computed in the browser).
  * - Persists explicit per-category overrides (`expose` / `hide` / `inherit`) via
  *   `Skip Client: Exposed Query Categories` entity objects so MJAPI enforces permissions.
- * - Displays the exposed query catalog and `Skip/*` review queue with promote-as-copy and
- *   guarded delete flows via `MJ: Queries` entity objects.
+ * - Displays the exposed query catalog and `Skip/*` review queue with atomic server-side
+ *   promote-as-copy (`SkipAdmin.PromoteSkipQuery`) and guarded delete flows via `MJ: Queries`.
  */
 @RegisterClass(BaseResourceComponent, 'SkipAdminQueriesResource')
 @Component({
@@ -134,23 +128,8 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
                 return;
             }
 
-            // Check permissions on Skip Client: Exposed Query Categories
-            const catPerm = md.EntityByName(EXPOSED_QUERY_CATEGORIES_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            const missingCatPerms: string[] = [];
-            if (!catPerm?.CanCreate) missingCatPerms.push('Create');
-            if (!catPerm?.CanUpdate) missingCatPerms.push('Update');
-            if (!catPerm?.CanDelete) missingCatPerms.push('Delete');
-            this.CanEditCategoryOverrides = Boolean(catPerm?.CanRead && missingCatPerms.length === 0);
-            this.CategoryOverrideDisabledReason = this.CanEditCategoryOverrides
-                ? null
-                : `Editing exposed categories is disabled: missing ${!catPerm?.CanRead ? 'Read' : missingCatPerms.join(', ')} permission(s) on "${EXPOSED_QUERY_CATEGORIES_ENTITY_NAME}".`;
+            this.evaluatePermissions(md);
 
-            // Check permissions on MJ: Queries
-            const queryPerm = md.EntityByName(QUERIES_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            const canApprove = Boolean(queryPerm?.CanUpdate && currentUser?.Type === 'Owner');
-            this.QueryCapabilities = CheckQueryPageCapabilities(queryPerm, canApprove);
-
-            // 1. Fetch authoritative category exposure resolution from MJAPI Remote Operation
             const resolutionResult = await new GetExposedQueryCategoryResolutionOperation().Execute({});
             if (!resolutionResult.Success || !resolutionResult.Output) {
                 this.LoadError =
@@ -163,39 +142,10 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
             this.UnmatchedConfiguredCategories = resolutionResult.Output.UnmatchedConfiguredCategories ?? [];
             this.resetDesiredOverrides();
 
-            // 2. Load MJ: Queries when the user has Read permission
-            if (this.QueryCapabilities.CanBrowse.Allowed) {
-                const rv = new RunView();
-                const queriesResult = await rv.RunView<Record<string, unknown>>({
-                    EntityName: QUERIES_ENTITY_NAME,
-                    Fields: ['ID', 'Name', 'CategoryID', 'Category', 'SQL', 'SQLDialectID', 'Status', 'Reusable'],
-                    OrderBy: 'Name ASC',
-                    ResultType: 'simple',
-                });
-
-                if (!queriesResult.Success) {
-                    this.LoadError = queriesResult.ErrorMessage || `Failed to load ${QUERIES_ENTITY_NAME}.`;
-                    return;
-                }
-
-                const queryInfoById = new Map(md.Queries.map((q) => [q.ID.toLowerCase(), q]));
-                this.allQueries = (queriesResult.Results ?? []).map((row): QuerySummaryRecord => {
-                    const id = String(row['ID'] ?? '');
-                    const qInfo = queryInfoById.get(id.toLowerCase());
-                    return {
-                        ID: id,
-                        Name: String(row['Name'] ?? ''),
-                        CategoryID: row['CategoryID'] != null ? String(row['CategoryID']) : null,
-                        CategoryPath: row['Category'] != null ? String(row['Category']) : null,
-                        SQL: row['SQL'] != null ? String(row['SQL']) : null,
-                        SQLDialectID: row['SQLDialectID'] != null ? String(row['SQLDialectID']) : null,
-                        Status: row['Status'] != null ? String(row['Status']) : null,
-                        Reusable: Boolean(row['Reusable']),
-                        UserCanRun: qInfo ? qInfo.UserCanRun(currentUser) : false,
-                    };
-                });
-            } else {
-                this.allQueries = [];
+            const loadQueriesError = await this.loadQueriesIfAllowed(md);
+            if (loadQueriesError) {
+                this.LoadError = loadQueriesError;
+                return;
             }
 
             this.CatalogView = BuildSkipAdminQueryCatalogView(
@@ -204,7 +154,7 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
                 this.UnmatchedConfiguredCategories,
             );
         } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : 'Unexpected error loading Skip Queries settings.';
+            this.LoadError = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsLoading = false;
             this.NotifyLoadComplete();
@@ -263,62 +213,11 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         this.CategorySaveSuccess = null;
         this.RefreshView();
 
-        const md = new Metadata();
         let failedMessage: string | null = null;
-
         try {
-            for (const item of diff.ToCreate) {
-                const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
-                    EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
-                );
-                entity.NewRecord();
-                entity.QueryCategoryID = item.QueryCategoryID;
-                entity.IsExposed = item.IsExposed;
-                const ok = await entity.Save();
-                if (!ok) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to create exposed category override.';
-                    break;
-                }
-            }
-
-            if (!failedMessage) {
-                for (const item of diff.ToUpdate) {
-                    const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
-                        EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
-                    );
-                    const loaded = await entity.Load(item.ID);
-                    if (!loaded) {
-                        failedMessage = `Failed to load exposed category override ${item.ID} for update.`;
-                        break;
-                    }
-                    entity.IsExposed = item.IsExposed;
-                    const ok = await entity.Save();
-                    if (!ok) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to update exposed category override.';
-                        break;
-                    }
-                }
-            }
-
-            if (!failedMessage) {
-                for (const id of diff.ToDelete) {
-                    const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
-                        EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
-                    );
-                    const loaded = await entity.Load(id);
-                    if (!loaded) {
-                        failedMessage = `Failed to load exposed category override ${id} for deletion.`;
-                        break;
-                    }
-                    const ok = await entity.Delete();
-                    if (!ok) {
-                        failedMessage = entity.LatestResult?.CompleteMessage || 'Failed to delete exposed category override.';
-                        break;
-                    }
-                }
-            }
+            failedMessage = await this.applyCategoryOverrideDiff(diff);
         } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error saving category overrides.';
+            failedMessage = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsSavingCategories = false;
         }
@@ -355,109 +254,41 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
     public async ConfirmPromote(): Promise<void> {
         if (!this.PromotingRow || !this.QueryCapabilities.CanPromote.Allowed || this.IsPromoting) return;
 
+        const trimmedName = this.PromoteQueryName.trim();
+        const trimmedTarget = this.PromoteTargetCategoryID.trim();
+        if (!trimmedName || !trimmedTarget) {
+            this.PromoteError = !trimmedName
+                ? 'A non-empty query name is required to promote a query.'
+                : 'TargetCategoryID is required to promote a query.';
+            this.RefreshView();
+            return;
+        }
+
         this.IsPromoting = true;
         this.PromoteError = null;
         this.PromoteSuccess = null;
         this.RefreshView();
 
         const sourceRow = this.PromotingRow;
-        const md = new Metadata();
         let failedMessage: string | null = null;
+        let promotedName = trimmedName;
+        let promotedStatus: 'Approved' | 'Pending' = 'Pending';
 
         try {
-            // Load full source query entity + child tables for faithful copy
-            const sourceEntity = await md.GetEntityObject<MJQueryEntity>(QUERIES_ENTITY_NAME);
-            const loaded = await sourceEntity.Load(sourceRow.Query.ID);
-            if (!loaded) {
-                failedMessage = `Could not load source query "${sourceRow.Query.Name}".`;
+            const result = await new PromoteSkipQueryOperation().Execute({
+                SourceQueryID: sourceRow.Query.ID,
+                TargetCategoryID: trimmedTarget,
+                Name: trimmedName,
+                ApproveImmediately: this.PromoteApproveImmediately && this.QueryCapabilities.CanApprove.Allowed,
+            });
+            if (!result.Success || !result.Output) {
+                failedMessage = result.ErrorMessage || 'Failed to promote query.';
             } else {
-                const rv = new RunView();
-                const [permRes, sqlRes, paramRes] = await rv.RunViews([
-                    {
-                        EntityName: QUERY_PERMISSIONS_ENTITY_NAME,
-                        ExtraFilter: `QueryID='${sourceRow.Query.ID}'`,
-                        Fields: ['RoleID'],
-                        ResultType: 'simple',
-                    },
-                    {
-                        EntityName: QUERY_SQLS_ENTITY_NAME,
-                        ExtraFilter: `QueryID='${sourceRow.Query.ID}'`,
-                        Fields: ['SQLDialectID', 'SQL'],
-                        ResultType: 'simple',
-                    },
-                    {
-                        EntityName: QUERY_PARAMETERS_ENTITY_NAME,
-                        ExtraFilter: `QueryID='${sourceRow.Query.ID}'`,
-                        Fields: ['Name', 'DefaultValue', 'SampleValue', 'Description', 'Type', 'IsRequired'],
-                        ResultType: 'simple',
-                    },
-                ]);
-
-                const existingNamesInTarget = this.allQueries
-                    .filter((q) => (q.CategoryID ?? '').toLowerCase() === this.PromoteTargetCategoryID.toLowerCase())
-                    .map((q) => q.Name);
-
-                const payload = BuildPromotedQueryPayload(
-                    {
-                        ...sourceRow.Query,
-                        SQL: sourceEntity.SQL,
-                        SQLDialectID: sourceEntity.SQLDialectID,
-                        Reusable: sourceEntity.Reusable,
-                        Fields: sourceEntity.GetAll(),
-                        Permissions: (permRes.Results ?? []) as QueryPermissionCopy[],
-                        QuerySQLs: (sqlRes.Results ?? []) as QuerySQLCopy[],
-                        Parameters: (paramRes.Results ?? []) as QueryParameterSampleCopy[],
-                    },
-                    this.PromoteTargetCategoryID,
-                    {
-                        Name: this.PromoteQueryName,
-                        Status: this.PromoteApproveImmediately ? 'Approved' : 'Pending',
-                        CanApprove: this.QueryCapabilities.CanApprove.Allowed,
-                        ExistingNamesInTargetCategory: existingNamesInTarget,
-                    },
-                );
-
-                const newQuery = await md.GetEntityObject<MJQueryEntity>(QUERIES_ENTITY_NAME);
-                newQuery.NewRecord();
-                for (const [k, v] of Object.entries(payload.Fields)) {
-                    newQuery.Set(k, v);
-                }
-                const saved = await newQuery.Save();
-                if (!saved) {
-                    failedMessage = newQuery.LatestResult?.CompleteMessage || 'Failed to save promoted query.';
-                } else {
-                    const newQueryId = newQuery.ID;
-                    for (const perm of payload.Permissions) {
-                        const pe = await md.GetEntityObject<BaseEntity>(QUERY_PERMISSIONS_ENTITY_NAME);
-                        pe.NewRecord();
-                        pe.Set('QueryID', newQueryId);
-                        pe.Set('RoleID', perm.RoleID);
-                        await pe.Save();
-                    }
-                    for (const sqlRow of payload.QuerySQLs) {
-                        const se = await md.GetEntityObject<BaseEntity>(QUERY_SQLS_ENTITY_NAME);
-                        se.NewRecord();
-                        se.Set('QueryID', newQueryId);
-                        se.Set('SQLDialectID', sqlRow.SQLDialectID);
-                        se.Set('SQL', sqlRow.SQL);
-                        await se.Save();
-                    }
-                    for (const param of payload.Parameters) {
-                        const pr = await md.GetEntityObject<BaseEntity>(QUERY_PARAMETERS_ENTITY_NAME);
-                        pr.NewRecord();
-                        pr.Set('QueryID', newQueryId);
-                        pr.Set('Name', param.Name);
-                        if (param.DefaultValue !== undefined) pr.Set('DefaultValue', param.DefaultValue);
-                        if (param.SampleValue !== undefined) pr.Set('SampleValue', param.SampleValue);
-                        if (param.Description !== undefined) pr.Set('Description', param.Description);
-                        if (param.Type !== undefined) pr.Set('Type', param.Type);
-                        if (param.IsRequired !== undefined) pr.Set('IsRequired', param.IsRequired);
-                        await pr.Save();
-                    }
-                }
+                promotedName = result.Output.Name;
+                promotedStatus = result.Output.Status;
             }
         } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error promoting query.';
+            failedMessage = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsPromoting = false;
         }
@@ -468,9 +299,8 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
             return;
         }
 
-        const promotedName = this.PromoteQueryName.trim() || sourceRow.Query.Name;
         await this.LoadData();
-        this.PromoteSuccess = `Promoted copy "${promotedName}" created.`;
+        this.PromoteSuccess = `Promoted copy "${promotedName}" created (${promotedStatus}).`;
         this.RefreshView();
     }
 
@@ -504,17 +334,13 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         try {
             const md = new Metadata();
             const entity = await md.GetEntityObject<MJQueryEntity>(QUERIES_ENTITY_NAME);
-            const loaded = await entity.Load(target.Query.ID);
-            if (!loaded) {
+            if (!(await entity.Load(target.Query.ID))) {
                 failedMessage = `Could not load query "${target.Query.Name}" for deletion.`;
-            } else {
-                const ok = await entity.Delete();
-                if (!ok) {
-                    failedMessage = entity.LatestResult?.CompleteMessage || `Failed to delete "${target.Query.Name}".`;
-                }
+            } else if (!(await entity.Delete())) {
+                failedMessage = entity.LatestResult?.CompleteMessage || `Failed to delete "${target.Query.Name}".`;
             }
         } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : 'Unexpected error deleting query.';
+            failedMessage = err instanceof Error ? err.message : String(err);
         } finally {
             this.IsDeleting = false;
         }
@@ -528,6 +354,102 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         await this.LoadData();
         this.DeleteSuccess = `Deleted query "${target.Query.Name}".`;
         this.RefreshView();
+    }
+
+    // ── Private helpers ──────────────────────────────────────────────────────
+
+    private evaluatePermissions(md: Metadata): void {
+        const currentUser = md.CurrentUser;
+        const catPerm = md.EntityByName(EXPOSED_QUERY_CATEGORIES_ENTITY_NAME)?.GetUserPermisions(currentUser);
+        const missingCatPerms: string[] = [];
+        if (!catPerm?.CanCreate) missingCatPerms.push('Create');
+        if (!catPerm?.CanUpdate) missingCatPerms.push('Update');
+        if (!catPerm?.CanDelete) missingCatPerms.push('Delete');
+        this.CanEditCategoryOverrides = Boolean(catPerm?.CanRead && missingCatPerms.length === 0);
+        this.CategoryOverrideDisabledReason = this.CanEditCategoryOverrides
+            ? null
+            : `Editing exposed categories is disabled: missing ${!catPerm?.CanRead ? 'Read' : missingCatPerms.join(', ')} permission(s) on "${EXPOSED_QUERY_CATEGORIES_ENTITY_NAME}".`;
+
+        const queryPerm = md.EntityByName(QUERIES_ENTITY_NAME)?.GetUserPermisions(currentUser);
+        const canApprove = Boolean(queryPerm?.CanUpdate && currentUser?.Type === 'Owner');
+        this.QueryCapabilities = CheckQueryPageCapabilities(queryPerm, canApprove);
+    }
+
+    private async loadQueriesIfAllowed(md: Metadata): Promise<string | null> {
+        if (!this.QueryCapabilities.CanBrowse.Allowed) {
+            this.allQueries = [];
+            return null;
+        }
+
+        const currentUser = md.CurrentUser;
+        const rv = new RunView();
+        const queriesResult = await rv.RunView<Record<string, unknown>>({
+            EntityName: QUERIES_ENTITY_NAME,
+            Fields: ['ID', 'Name', 'CategoryID', 'Category', 'SQL', 'SQLDialectID', 'Status', 'Reusable'],
+            OrderBy: 'Name ASC',
+            ResultType: 'simple',
+        });
+
+        if (!queriesResult.Success) {
+            return queriesResult.ErrorMessage || `Failed to load ${QUERIES_ENTITY_NAME}.`;
+        }
+
+        const queryInfoById = new Map(md.Queries.map((q) => [q.ID.toLowerCase(), q]));
+        this.allQueries = (queriesResult.Results ?? []).map((row): QuerySummaryRecord => {
+            const id = String(row['ID'] ?? '');
+            const qInfo = queryInfoById.get(id.toLowerCase());
+            return {
+                ID: id,
+                Name: String(row['Name'] ?? ''),
+                CategoryID: row['CategoryID'] != null ? String(row['CategoryID']) : null,
+                CategoryPath: row['Category'] != null ? String(row['Category']) : null,
+                SQL: row['SQL'] != null ? String(row['SQL']) : null,
+                SQLDialectID: row['SQLDialectID'] != null ? String(row['SQLDialectID']) : null,
+                Status: row['Status'] != null ? String(row['Status']) : null,
+                Reusable: Boolean(row['Reusable']),
+                UserCanRun: qInfo ? qInfo.UserCanRun(currentUser) : false,
+            };
+        });
+        return null;
+    }
+
+    private async applyCategoryOverrideDiff(diff: ExposedCategoryOverrideDiff): Promise<string | null> {
+        const md = new Metadata();
+        for (const item of diff.ToCreate) {
+            const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
+                EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
+            );
+            entity.NewRecord();
+            entity.QueryCategoryID = item.QueryCategoryID;
+            entity.IsExposed = item.IsExposed;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to create exposed category override.';
+            }
+        }
+        for (const item of diff.ToUpdate) {
+            const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
+                EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
+            );
+            if (!(await entity.Load(item.ID))) {
+                return `Failed to load exposed category override ${item.ID} for update.`;
+            }
+            entity.IsExposed = item.IsExposed;
+            if (!(await entity.Save())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to update exposed category override.';
+            }
+        }
+        for (const id of diff.ToDelete) {
+            const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
+                EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
+            );
+            if (!(await entity.Load(id))) {
+                return `Failed to load exposed category override ${id} for deletion.`;
+            }
+            if (!(await entity.Delete())) {
+                return entity.LatestResult?.CompleteMessage || 'Failed to delete exposed category override.';
+            }
+        }
+        return null;
     }
 
     private resetDesiredOverrides(): void {

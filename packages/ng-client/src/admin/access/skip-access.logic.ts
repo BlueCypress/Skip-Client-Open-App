@@ -109,6 +109,11 @@ export interface RoleAccessDiff {
     readonly TransitionsFromOpenToRestricted: boolean;
     /** True when this save removes the last row (no user grants or retained rows remain), opening the agent to everyone. */
     readonly TransitionsFromRestrictedToOpen: boolean;
+    /**
+     * Names of listed roles that will lose access when transitioning from open (0 rows) to restricted.
+     * Empty when the agent is not transitioning from open to restricted.
+     */
+    readonly RolesLosingAccess: readonly string[];
 }
 
 /** True when a single permission row grants effective Run under MJ's hierarchy (`Delete -> Edit -> Run -> View`). */
@@ -143,7 +148,9 @@ export function CheckAgentPermissionCapabilities(
             CanEdit: false,
             MissingReadEntities: missingRead,
             MissingEditPermissions: [],
-            DisabledReason: `Cannot load the Access page: missing Read permission on ${missingRead.map((e) => `"${e}"`).join(', ')}. Contact an MJ Administrator.`,
+            DisabledReason:
+                `Cannot load the Access page: missing Read permission on ${missingRead.map((e) => `"${e}"`).join(', ')}. ` +
+                `The Skip Administrator role only grants access to skip_client tables; pair it with an MJ role that grants Read (such as UI) or full management permissions (such as Developer).`,
         };
     }
 
@@ -158,7 +165,9 @@ export function CheckAgentPermissionCapabilities(
             CanEdit: false,
             MissingReadEntities: [],
             MissingEditPermissions: missingEdit,
-            DisabledReason: `Editing is disabled: missing ${missingEdit.join(', ')} permission(s) on "${AI_AGENT_PERMISSIONS_ENTITY_NAME}".`,
+            DisabledReason:
+                `Editing is disabled: missing ${missingEdit.join(', ')} permission(s) on "${AI_AGENT_PERMISSIONS_ENTITY_NAME}". ` +
+                `The Skip Administrator role intentionally only grants access to skip_client tables; assign an MJ role with Create, Update, and Delete permissions on "${AI_AGENT_PERMISSIONS_ENTITY_NAME}" (such as Developer) to manage agent access.`,
         };
     }
 
@@ -320,13 +329,18 @@ export function ComputeRoleAccessDiff(
     }
 
     const totalRemainingRows = agentRow.UserSpecificGrants.length + retainedRoleRows + toCreate.length;
+    const transitionsFromOpenToRestricted = !agentRow.HasAnyRestrictions && toCreate.length > 0;
+    const rolesLosingAccess = transitionsFromOpenToRestricted
+        ? agentRow.RoleGrants.filter((grant) => !desired.has(grant.RoleID.toLowerCase())).map((grant) => grant.RoleName)
+        : [];
 
     return {
         ToCreate: toCreate,
         ToUpdate: toUpdate,
         ToDelete: toDelete,
         RevokeWarnings: revokeWarnings,
-        TransitionsFromOpenToRestricted: !agentRow.HasAnyRestrictions && toCreate.length > 0,
+        TransitionsFromOpenToRestricted: transitionsFromOpenToRestricted,
         TransitionsFromRestrictedToOpen: agentRow.HasAnyRestrictions && totalRemainingRows === 0,
+        RolesLosingAccess: rolesLosingAccess,
     };
 }

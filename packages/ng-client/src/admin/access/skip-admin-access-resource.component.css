@@ -60,27 +60,27 @@
 }
 
 .skip-admin-banner-error {
-  background: color-mix(in srgb, #dc2626 10%, var(--mj-bg-surface, #ffffff));
-  border: 1px solid color-mix(in srgb, #dc2626 35%, transparent);
-  color: var(--mj-text-primary, #7f1d1d);
+  background: var(--mj-status-error-bg, color-mix(in srgb, var(--mj-status-error, #dc2626) 10%, var(--mj-bg-surface, #ffffff)));
+  border: 1px solid var(--mj-status-error-border, color-mix(in srgb, var(--mj-status-error, #dc2626) 35%, transparent));
+  color: var(--mj-status-error-text, var(--mj-text-primary, #7f1d1d));
 }
 
 .skip-admin-banner-warning {
-  background: color-mix(in srgb, #d97706 12%, var(--mj-bg-surface, #ffffff));
-  border: 1px solid color-mix(in srgb, #d97706 40%, transparent);
-  color: var(--mj-text-primary, #78350f);
+  background: var(--mj-status-warning-bg, color-mix(in srgb, var(--mj-status-warning, #d97706) 12%, var(--mj-bg-surface, #ffffff)));
+  border: 1px solid var(--mj-status-warning-border, color-mix(in srgb, var(--mj-status-warning, #d97706) 40%, transparent));
+  color: var(--mj-status-warning-text, var(--mj-text-primary, #78350f));
 }
 
 .skip-admin-banner-info {
-  background: color-mix(in srgb, #0284c7 10%, var(--mj-bg-surface, #ffffff));
-  border: 1px solid color-mix(in srgb, #0284c7 30%, transparent);
-  color: var(--mj-text-primary, #0c4a6e);
+  background: var(--mj-status-info-bg, color-mix(in srgb, var(--mj-status-info, #0284c7) 10%, var(--mj-bg-surface, #ffffff)));
+  border: 1px solid var(--mj-status-info-border, color-mix(in srgb, var(--mj-status-info, #0284c7) 30%, transparent));
+  color: var(--mj-status-info-text, var(--mj-text-primary, #0c4a6e));
 }
 
 .skip-admin-banner-success {
-  background: color-mix(in srgb, #16a34a 10%, var(--mj-bg-surface, #ffffff));
-  border: 1px solid color-mix(in srgb, #16a34a 35%, transparent);
-  color: var(--mj-text-primary, #14532d);
+  background: var(--mj-status-success-bg, color-mix(in srgb, var(--mj-status-success, #16a34a) 10%, var(--mj-bg-surface, #ffffff)));
+  border: 1px solid var(--mj-status-success-border, color-mix(in srgb, var(--mj-status-success, #16a34a) 35%, transparent));
+  color: var(--mj-status-success-text, var(--mj-text-primary, #14532d));
 }
 
 .skip-admin-agent-list {
@@ -133,12 +133,12 @@
 }
 
 .skip-admin-badge-restricted {
-  background: color-mix(in srgb, #147f9d 14%, var(--mj-bg-surface, #ffffff));
-  color: #147f9d;
+  background: color-mix(in srgb, var(--mj-brand-primary, #147f9d) 14%, var(--mj-bg-surface, #ffffff));
+  color: var(--mj-brand-primary, #147f9d);
 }
 
 .skip-admin-badge-open {
-  background: color-mix(in srgb, #64748b 14%, var(--mj-bg-surface, #ffffff));
+  background: color-mix(in srgb, var(--mj-text-secondary, #64748b) 14%, var(--mj-bg-surface, #ffffff));
   color: var(--mj-text-secondary, #475569);
 }
 
@@ -182,16 +182,21 @@
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 0.8rem;
-  background: color-mix(in srgb, #d97706 12%, var(--mj-bg-surface, #ffffff));
-  color: var(--mj-text-primary, #92400e);
+  background: var(--mj-status-warning-bg, color-mix(in srgb, var(--mj-status-warning, #d97706) 12%, var(--mj-bg-surface, #ffffff)));
+  color: var(--mj-status-warning-text, var(--mj-text-primary, #92400e));
+}
+
+.skip-admin-losing-access {
+  margin-top: 6px;
 }
 
 .skip-admin-confirm-box {
   padding: 14px 16px;
   border-radius: 6px;
   margin-bottom: 16px;
-  border: 1px solid #d97706;
-  background: color-mix(in srgb, #d97706 12%, var(--mj-bg-surface, #ffffff));
+  border: 1px solid var(--mj-status-warning-border, var(--mj-status-warning, #d97706));
+  background: var(--mj-status-warning-bg, color-mix(in srgb, var(--mj-status-warning, #d97706) 12%, var(--mj-bg-surface, #ffffff)));
+  color: var(--mj-status-warning-text, var(--mj-text-primary, #78350f));
 }
 
 .skip-admin-confirm-text {

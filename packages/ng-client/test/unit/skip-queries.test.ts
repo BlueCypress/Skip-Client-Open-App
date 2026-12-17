@@ -113,7 +113,7 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         expect(view.UnmatchedConfiguredCategories).toEqual(['Missing/Category']);
     });
 
-    it('promotes by copying all entity fields + permissions + QuerySQLs + parameter samples, defaulting to Pending', () => {
+    it('promotes by copying entity fields + permissions + QuerySQLs (without copying parameters), defaulting to Pending', () => {
         const source: QuerySummaryRecord = {
             ID: 'q-src',
             Name: 'Active Members',
@@ -148,7 +148,7 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         expect(pendingCopy.Fields.Description).toBe('Desc');
         expect(pendingCopy.Permissions).toEqual([{ RoleID: 'r-exec' }]);
         expect(pendingCopy.QuerySQLs).toEqual([{ SQLDialectID: 'dialect-pg', SQL: 'SELECT * FROM "vwMembers"' }]);
-        expect(pendingCopy.Parameters).toEqual([{ Name: 'StartDate', SampleValue: '2026-01-01' }]);
+        expect('Parameters' in pendingCopy).toBe(false);
 
         // Rejects missing SQL, empty name, and target category name collision
         expect(() => BuildPromotedQueryPayload({ ...source, SQL: '   ' }, 'cat-golden')).toThrow(/SQL is missing/);

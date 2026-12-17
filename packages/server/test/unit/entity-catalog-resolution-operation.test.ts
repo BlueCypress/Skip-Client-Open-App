@@ -46,6 +46,7 @@ const PROVIDER = {
             { ID: 'F-INTERNAL', Name: 'Internal', ScopeDefault: 'Users' },
         ] },
         { ID: 'E-SALARIES', Name: 'Salaries', SchemaName: 'hr', ScopeDefault: null, Fields: [] },
+        { ID: 'E-SETTINGS', Name: 'Skip Client: Settings', SchemaName: 'skip_client', ScopeDefault: null, Fields: [] },
         { ID: 'E-TAGS', Name: 'MJ: Tags', SchemaName: '__mj', ScopeDefault: null, Fields: [] },
         { ID: 'E-USERS', Name: 'MJ: Users', SchemaName: '__mj', ScopeDefault: null, Fields: [] },
     ],
@@ -84,21 +85,50 @@ describe('SkipAdmin.GetEntityCatalogResolution (server)', () => {
         expect(mocks.loadRules).not.toHaveBeenCalled();
     });
 
-    it('resolves schemas and entities from the config when no rows exist', async () => {
+    it('resolves schemas and entities from the config and excludes skip_client with app-schema when no rows exist', async () => {
         const result = await execute();
         expect(result.Success).toBe(true);
         expect(result.Output?.Schemas.map((s) => [s.Name, s.EffectiveIncluded, s.Source, s.OverrideState])).toEqual([
             ['__mj', false, 'config', 'inherit'],
             ['dbo', true, 'default', 'inherit'],
             ['hr', true, 'default', 'inherit'],
+            ['skip_client', false, 'app-schema', 'inherit'],
         ]);
         expect(result.Output?.Entities.map((e) => [e.Name, e.EffectiveIncluded, e.Source])).toEqual([
             ['MJ: Tags', true, 'config'],
             ['MJ: Users', false, 'config'],
             ['Members', true, 'default'],
             ['Salaries', true, 'default'],
+            ['Skip Client: Settings', false, 'app-schema'],
         ]);
         expect(result.Output?.Fields).toEqual([]);
+    });
+
+    it('includes skip_client schema and entities consistently when an explicit skip_client schema Include row exists', async () => {
+        mocks.loadRules.mockResolvedValue({
+            SchemaRules: [{ ID: 'sr-skip', SchemaName: 'skip_client', IsIncluded: true }],
+            EntityRules: [],
+            FieldRules: [],
+        });
+
+        const result = await execute();
+        expect(result.Success).toBe(true);
+        const skipSchema = result.Output?.Schemas.find((s) => s.Name === 'skip_client');
+        expect(skipSchema).toMatchObject({
+            EffectiveIncluded: true,
+            InheritedIncluded: false,
+            Source: 'schema-row',
+            OverrideState: 'include',
+            OverrideRowID: 'sr-skip',
+        });
+        const settingsEntity = result.Output?.Entities.find((e) => e.Name === 'Skip Client: Settings');
+        expect(settingsEntity).toMatchObject({
+            EffectiveIncluded: true,
+            InheritedIncluded: true,
+            Source: 'schema-row',
+            OverrideState: 'inherit',
+            OverrideRowID: null,
+        });
     });
 
     it('applies rule rows on top and reports each row', async () => {

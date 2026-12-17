@@ -80,6 +80,8 @@ export {
 export {
     SCHEMA_INCLUDE_WARNING,
     SkipAdminDataAccessResourceComponent,
+    type DataAccessSection,
+    type LoadDataAccessOptions,
 } from './data-access/skip-admin-data-access-resource.component.js';
 export {
     ENTITY_CATALOG_RULE_ENTITY_NAME,
@@ -87,6 +89,7 @@ export {
     SCHEMA_CATALOG_RULE_ENTITY_NAME,
     CheckDataAccessCapabilities,
     ComputeCatalogOverrideDiff,
+    ReconcileDesiredOverridesAfterReload,
     type CatalogOverrideDiff,
     type DataAccessPageCapabilities,
 } from './data-access/skip-data-access.logic.js';
