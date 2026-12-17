@@ -269,6 +269,8 @@ export class SkipAPIRequest {
 export const SkipClientCapability = {
     /** The client forwards a response's `artifactRequest` to MJ as an `artifactDirective`. */
     ArtifactDirective: 'artifactDirective',
+    /** The client loaded and attached AI-scoped Active SQL index metadata on each entity. */
+    EntityIndexes: 'entityIndexes',
 } as const;
 
 export type SkipClientCapability = typeof SkipClientCapability[keyof typeof SkipClientCapability];
