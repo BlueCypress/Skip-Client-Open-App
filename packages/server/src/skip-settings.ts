@@ -17,6 +17,7 @@
  *   `schema`.
  */
 import { LogError, Metadata, RunView, type UserInfo } from '@memberjunction/core';
+import { RunAsInternalSkipConfigRead } from './internal-skip-read-context.js';
 import { SkipDataSharingLevel } from '@askskip/types';
 import {
     ApplySkipLocalToolDependencies,
@@ -152,11 +153,13 @@ export async function LoadSkipClientSettings(
 
 async function defaultRunViewLoader(serviceUser: UserInfo): Promise<SkipClientSettingRow[]> {
     const rv = new RunView();
-    const result = await rv.RunView<SkipClientSettingRow>({
-        EntityName: SKIP_CLIENT_SETTING_ENTITY_NAME,
-        Fields: ['Key', 'Value'],
-        ResultType: 'simple',
-    }, serviceUser);
+    const result = await RunAsInternalSkipConfigRead(() =>
+        rv.RunView<SkipClientSettingRow>({
+            EntityName: SKIP_CLIENT_SETTING_ENTITY_NAME,
+            Fields: ['Key', 'Value'],
+            ResultType: 'simple',
+        }, serviceUser),
+    );
     if (!result.Success) {
         throw new Error(result.ErrorMessage || `RunView for ${SKIP_CLIENT_SETTING_ENTITY_NAME} returned Success=false`);
     }

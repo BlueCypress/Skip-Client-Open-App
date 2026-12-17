@@ -184,9 +184,14 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
         try {
             const provider = GetReadOnlyProvider(context.providers, { allowFallbackToReadWrite: false });
             const catalogCheck = await CheckSQLAgainstSkipCatalogRules(
-                item.SQL,
+                {
+                    SQL: item.SQL,
+                    Parameters: item.Parameters,
+                    UsesTemplate: item.UsesTemplate,
+                    Dependencies: item.Dependencies,
+                    RequireReadStatement: true,
+                },
                 provider?.PlatformKey,
-                item.Dependencies,
                 context.userPayload?.userRecord,
             );
             if (!catalogCheck.Allowed) {

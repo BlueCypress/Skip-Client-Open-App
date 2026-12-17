@@ -1,287 +1,441 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { EntityInfo, UserInfo } from '@memberjunction/core';
 import {
     BuildCatalogExclusionIndex,
     CheckSQLAgainstSkipCatalogRules,
+    EnforceSkipRunViewCatalogRules,
     PlatformToParserDialect,
-    ValidateComposedSQLAgainstCatalogRules,
+    ResetCatalogExclusionIndexCache,
     ValidateRunViewAgainstCatalogRules,
     ValidateSQLAgainstCatalogRules,
-    type CatalogExclusionIndex,
 } from '../../src/sql-catalog-guard.js';
 import { EMPTY_ENTITY_CATALOG_RULES, type EntityCatalogRuleSet } from '../../src/entity-catalog-rules.js';
+import { RunAsInternalSkipConfigRead } from '../../src/internal-skip-read-context.js';
+import { QueryEngine } from '@memberjunction/core-entities';
+import * as catalogRulesModule from '../../src/entity-catalog-rules.js';
+import * as serviceUserModule from '../../src/skip-service-user.js';
+import { Metadata } from '@memberjunction/core';
 
-const ENTITIES = [
+type TestEntity = Pick<EntityInfo, 'ID' | 'Name' | 'SchemaName' | 'BaseView' | 'BaseTable' | 'ScopeDefault'> & {
+    readonly Fields: readonly { ID: string; Name: string; ScopeDefault?: string | null; IncludeInUserSearchAPI?: boolean }[];
+};
+
+const TEST_ENTITIES: readonly TestEntity[] = [
     {
-        ID: 'ent-employees',
+        ID: 'ent-emp',
         Name: 'Employees',
         SchemaName: 'hr',
         BaseView: 'vwEmployees',
         BaseTable: 'Employee',
         ScopeDefault: null,
         Fields: [
-            { ID: 'fld-emp-id', Name: 'ID', ScopeDefault: null },
-            { ID: 'fld-emp-name', Name: 'FullName', ScopeDefault: null },
-            { ID: 'fld-emp-dept', Name: 'Department', ScopeDefault: null },
-            { ID: 'fld-emp-salary', Name: 'Salary', ScopeDefault: null },
-            { ID: 'fld-emp-ssn', Name: 'SSN', ScopeDefault: null },
+            { ID: 'f-emp-id', Name: 'ID', ScopeDefault: null, IncludeInUserSearchAPI: false },
+            { ID: 'f-emp-name', Name: 'Name', ScopeDefault: null, IncludeInUserSearchAPI: true },
+            { ID: 'f-emp-dept', Name: 'Department', ScopeDefault: null, IncludeInUserSearchAPI: true },
+            { ID: 'f-emp-salary', Name: 'Salary', ScopeDefault: null, IncludeInUserSearchAPI: true },
+            { ID: 'f-emp-ssn', Name: 'SSN', ScopeDefault: null, IncludeInUserSearchAPI: false },
         ],
     },
     {
         ID: 'ent-payroll',
-        Name: 'PayrollRuns',
+        Name: 'Payroll Runs',
         SchemaName: 'hr',
         BaseView: 'vwPayrollRuns',
         BaseTable: 'PayrollRun',
         ScopeDefault: null,
         Fields: [
-            { ID: 'fld-pay-id', Name: 'ID', ScopeDefault: null },
-            { ID: 'fld-pay-emp', Name: 'EmployeeID', ScopeDefault: null },
-            { ID: 'fld-pay-amt', Name: 'Amount', ScopeDefault: null },
+            { ID: 'f-pay-id', Name: 'ID', ScopeDefault: null },
+            { ID: 'f-pay-name', Name: 'Name', ScopeDefault: null },
+            { ID: 'f-pay-amt', Name: 'GrossAmount', ScopeDefault: null },
         ],
     },
     {
-        ID: 'ent-secret',
-        Name: 'AuditSecrets',
-        SchemaName: 'private_sec',
-        BaseView: 'vwAuditSecrets',
-        BaseTable: 'AuditSecret',
-        ScopeDefault: null,
-        Fields: [
-            { ID: 'fld-sec-id', Name: 'ID', ScopeDefault: null },
-            { ID: 'fld-sec-tok', Name: 'Token', ScopeDefault: null },
-        ],
-    },
-    {
-        ID: 'ent-departments',
+        ID: 'ent-dept',
         Name: 'Departments',
         SchemaName: 'hr',
         BaseView: 'vwDepartments',
         BaseTable: 'Department',
         ScopeDefault: null,
         Fields: [
-            { ID: 'fld-dept-id', Name: 'ID', ScopeDefault: null },
-            { ID: 'fld-dept-name', Name: 'Name', ScopeDefault: null },
+            { ID: 'f-dept-id', Name: 'ID', ScopeDefault: null, IncludeInUserSearchAPI: false },
+            { ID: 'f-dept-name', Name: 'Name', ScopeDefault: null, IncludeInUserSearchAPI: true },
+        ],
+    },
+    {
+        ID: 'ent-notes',
+        Name: 'Public Notes',
+        SchemaName: 'hr',
+        BaseView: 'vwPublicNotes',
+        BaseTable: 'PublicNote',
+        ScopeDefault: null,
+        Fields: [
+            { ID: 'f-note-id', Name: 'ID', ScopeDefault: null, IncludeInUserSearchAPI: false },
+            { ID: 'f-note-title', Name: 'Title', ScopeDefault: null, IncludeInUserSearchAPI: true },
+            { ID: 'f-note-secret', Name: 'InternalTag', ScopeDefault: null, IncludeInUserSearchAPI: false },
         ],
     },
 ];
 
-const RULES: EntityCatalogRuleSet = {
-    SchemaRules: [{ SchemaName: 'private_sec', IsIncluded: false }],
+const TEST_RULES: EntityCatalogRuleSet = {
+    SchemaRules: [],
     EntityRules: [{ EntityID: 'ent-payroll', IsIncluded: false }],
     FieldRules: [
-        { EntityFieldID: 'fld-emp-salary', IsIncluded: false },
-        { EntityFieldID: 'fld-emp-ssn', IsIncluded: false },
+        { EntityFieldID: 'f-emp-salary', IsIncluded: false },
+        { EntityFieldID: 'f-emp-ssn', IsIncluded: false },
+        { EntityFieldID: 'f-note-secret', IsIncluded: false },
     ],
 };
 
-function buildIndex(rules: EntityCatalogRuleSet = RULES): CatalogExclusionIndex {
-    return BuildCatalogExclusionIndex(ENTITIES, rules);
-}
+const TSQL = PlatformToParserDialect('sqlserver');
+const PG = PlatformToParserDialect('postgresql');
+const SERVICE_USER = { ID: 'svc-skip-1', Email: 'skip-service@skip.internal', Name: 'Skip Service' } as UserInfo;
+const NORMAL_USER = { ID: 'user-normal-1', Email: 'alice@example.com', Name: 'Alice' } as UserInfo;
 
-describe('SQL Catalog Exclusion Guard (#81)', () => {
+describe('ValidateSQLAgainstCatalogRules — allow-list AST enforcement (#81)', () => {
+    const index = BuildCatalogExclusionIndex(TEST_ENTITIES, TEST_RULES, { excludeSchemas: [] });
+
+    it('allows queries on included entities and included fields on both SQL Server and PostgreSQL', () => {
+        expect(
+            ValidateSQLAgainstCatalogRules(
+                'SELECT e.ID, e.Name, d.Name AS DeptName FROM hr.vwEmployees e JOIN hr.vwDepartments d ON e.Department = d.Name WHERE d.Name = \'Engineering\'',
+                TSQL,
+                index,
+            ).Allowed,
+        ).toBe(true);
+
+        expect(
+            ValidateSQLAgainstCatalogRules(
+                'SELECT e."ID", e."Name", d."Name" FROM hr."vwEmployees" e JOIN hr."vwDepartments" d ON e."Department" = d."Name"',
+                PG,
+                index,
+            ).Allowed,
+        ).toBe(true);
+    });
+
+    it('allows COUNT(*), single-quoted string literals matching excluded field names, and SELECT * on fully-included entities', () => {
+        expect(ValidateSQLAgainstCatalogRules('SELECT COUNT(*) AS Cnt FROM hr.vwEmployees', TSQL, index).Allowed).toBe(true);
+        expect(ValidateSQLAgainstCatalogRules('SELECT COUNT(*) AS Cnt FROM hr."vwEmployees"', PG, index).Allowed).toBe(true);
+        expect(ValidateSQLAgainstCatalogRules("SELECT ID, 'Salary' AS Label FROM hr.vwEmployees", TSQL, index).Allowed).toBe(true);
+        expect(ValidateSQLAgainstCatalogRules('SELECT * FROM hr.vwDepartments', TSQL, index).Allowed).toBe(true);
+    });
+
+    it('blocks excluded entities and excluded fields in SELECT, WHERE, JOIN ON, GROUP BY, HAVING, ORDER BY, CTEs, derived tables, and UNION', () => {
+        const blockedTSQL = [
+            'SELECT ID, GrossAmount FROM hr.vwPayrollRuns',
+            'SELECT ID, Salary FROM hr.vwEmployees',
+            'SELECT * FROM hr.vwEmployees',
+            'SELECT e.* FROM hr.vwEmployees e',
+            'SELECT ID FROM hr.vwEmployees WHERE Salary > 100000',
+            'SELECT e.ID FROM hr.vwEmployees e JOIN hr.vwDepartments d ON e.SSN = d.Name',
+            'SELECT Department, COUNT(*) FROM hr.vwEmployees GROUP BY Department, Salary',
+            'SELECT Department FROM hr.vwEmployees GROUP BY Department HAVING MAX(Salary) > 100000',
+            'SELECT ID FROM hr.vwEmployees ORDER BY Salary DESC',
+            'WITH emp AS (SELECT ID, Salary FROM hr.vwEmployees) SELECT ID FROM emp',
+            'SELECT sub.ID FROM (SELECT ID, SSN FROM hr.vwEmployees) sub',
+            'SELECT ID FROM hr.vwDepartments UNION ALL SELECT Salary FROM hr.vwEmployees',
+        ];
+        for (const sql of blockedTSQL) {
+            const res = ValidateSQLAgainstCatalogRules(sql, TSQL, index);
+            expect(res.Allowed, `Expected blocked (TSQL): ${sql}`).toBe(false);
+        }
+    });
+
+    it('blocks SQL Server quoted identifiers, VALUES, correlated wildcards, table-valued functions, PIVOT, alias shadowing, and COUNT(*) OVER', () => {
+        const cases = [
+            'SELECT ID, "Salary", "SSN" FROM hr.vwEmployees',
+            'SELECT ID FROM hr.vwEmployees WHERE "Salary" > 100000',
+            'SELECT ID FROM hr.vwEmployees ORDER BY "Salary" DESC',
+            'SELECT e.ID, v.s FROM hr.vwEmployees e CROSS APPLY (VALUES (e.SSN)) v(s)',
+            'SELECT x.* FROM hr.vwEmployees e CROSS APPLY (SELECT e.*) x',
+            'SELECT * FROM OPENJSON((SELECT * FROM hr.vwEmployees FOR JSON PATH))',
+            'SELECT * FROM OPENJSON((SELECT * FROM hr.vwPayrollRuns FOR JSON PATH))',
+            'SELECT p.[A], p.[B] FROM hr.vwEmployees PIVOT (MAX(Salary) FOR Department IN ([A],[B])) p',
+            'SELECT vwDepartments.Salary, vwDepartments.SSN FROM hr.vwEmployees AS vwDepartments LEFT JOIN hr.vwDepartments AS d ON 1=0',
+            'SELECT ID, COUNT(*) OVER (PARTITION BY Salary) FROM hr.vwEmployees',
+        ];
+        for (const sql of cases) {
+            const res = ValidateSQLAgainstCatalogRules(sql, TSQL, index);
+            expect(res.Allowed, `Expected blocked (TSQL): ${sql}`).toBe(false);
+        }
+    });
+
+    it('blocks PostgreSQL whole-row references, LATERAL correlated wildcards, table functions, alias shadowing, COUNT(*) FILTER, and DISTINCT ON', () => {
+        const cases = [
+            'SELECT e FROM hr."vwEmployees" e',
+            'SELECT row_to_json(e) FROM hr."vwEmployees" e',
+            'SELECT to_jsonb(e) FROM hr."vwEmployees" e',
+            'SELECT json_agg(e) FROM hr."vwEmployees" e',
+            'SELECT e::text FROM hr."vwEmployees" e',
+            'SELECT "vwEmployees" FROM hr."vwEmployees"',
+            'SELECT x.* FROM hr."vwEmployees" e CROSS JOIN LATERAL (SELECT e.*) x',
+            'SELECT * FROM json_to_recordset((SELECT json_agg(e) FROM hr."vwEmployees" e)) AS t("Salary" int, "SSN" text)',
+            'SELECT * FROM unnest(ARRAY(SELECT "Salary" FROM hr."vwEmployees"))',
+            'SELECT "vwDepartments"."Salary" FROM hr."vwEmployees" AS "vwDepartments" LEFT JOIN hr."vwDepartments" AS d ON false',
+            'SELECT COUNT(*) FILTER (WHERE "Salary" > 100000) FROM hr."vwEmployees"',
+            'SELECT DISTINCT ON ("Salary") "ID" FROM hr."vwEmployees"',
+        ];
+        for (const sql of cases) {
+            const res = ValidateSQLAgainstCatalogRules(sql, PG, index);
+            expect(res.Allowed, `Expected blocked (PG): ${sql}`).toBe(false);
+        }
+    });
+
+    it('refuses unknown sources, system catalogs, synonyms, and three-part cross-database references (allow-list)', () => {
+        const cases: Array<[string, typeof TSQL]> = [
+            ['SELECT * FROM sys.tables', TSQL],
+            ['SELECT * FROM INFORMATION_SCHEMA.TABLES', TSQL],
+            ['SELECT * FROM hr.vwCustomReportingView', TSQL],
+            ['SELECT * FROM otherdb.hr.vwEmployees', TSQL],
+            ['SELECT * FROM pg_catalog.pg_tables', PG],
+            ['SELECT * FROM public.unknown_synonym', PG],
+        ];
+        for (const [sql, dialect] of cases) {
+            const res = ValidateSQLAgainstCatalogRules(sql, dialect, index);
+            expect(res.Allowed, `Expected blocked (allow-list): ${sql}`).toBe(false);
+        }
+    });
+
+    it('fails closed on unparseable SQL when exclusions exist, and allows clean queries when no exclusions exist', () => {
+        const unparseable = ValidateSQLAgainstCatalogRules('SELECT ((( FROM ???', TSQL, index);
+        expect(unparseable.Allowed).toBe(false);
+
+        const openIndex = BuildCatalogExclusionIndex(TEST_ENTITIES, EMPTY_ENTITY_CATALOG_RULES, { excludeSchemas: [] });
+        expect(openIndex.HasAnyExclusions).toBe(false);
+        expect(ValidateSQLAgainstCatalogRules('SELECT * FROM hr.vwPayrollRuns', TSQL, openIndex).Allowed).toBe(true);
+    });
+});
+
+describe('CheckSQLAgainstSkipCatalogRules — rendered templates, inline deps, and fail-closed (#81)', () => {
     beforeEach(() => {
         vi.restoreAllMocks();
-    });
-
-    it('leaves behavior unchanged when no exclusion rules exist', () => {
-        const index = buildIndex(EMPTY_ENTITY_CATALOG_RULES);
-        expect(index.HasAnyExclusions).toBe(false);
-        expect(ValidateSQLAgainstCatalogRules('SELECT * FROM [hr].[vwEmployees]', PlatformToParserDialect('sqlserver'), index).Allowed).toBe(true);
-        expect(ValidateRunViewAgainstCatalogRules({ EntityName: 'Employees' }, index)).toEqual({ Allowed: true });
-    });
-
-    describe.each(['sqlserver', 'postgresql'] as const)('platform: %s', (platform) => {
-        const dialect = PlatformToParserDialect(platform);
-        const q = (s: string, t: string) => (platform === 'sqlserver' ? `[${s}].[${t}]` : `"${s}"."${t}"`);
-
-        it('allows queries reading only included entities and included fields', () => {
-            const index = buildIndex();
-            const sql = `SELECT e.ID, e.FullName, d.Name FROM ${q('hr', 'vwEmployees')} e JOIN ${q('hr', 'vwDepartments')} d ON e.Department = d.Name`;
-            const res = ValidateSQLAgainstCatalogRules(sql, dialect, index);
-            expect(res.Allowed).toBe(true);
+        ResetCatalogExclusionIndexCache();
+        vi.spyOn(catalogRulesModule, 'LoadEntityCatalogRules').mockResolvedValue(TEST_RULES);
+        Object.defineProperty(Metadata, 'Provider', {
+            configurable: true,
+            get: () => ({ Entities: TEST_ENTITIES, PlatformKey: 'sqlserver' }),
         });
-
-        it('allows COUNT(*) on an entity that has excluded fields', () => {
-            const index = buildIndex();
-            const sql = `SELECT COUNT(*) AS Total FROM ${q('hr', 'vwEmployees')}`;
-            const res = ValidateSQLAgainstCatalogRules(sql, dialect, index);
-            expect(res.Allowed).toBe(true);
-        });
-
-        it('blocks SELECT * and SELECT alias.* on an entity with excluded fields and names them', () => {
-            const index = buildIndex();
-            const res1 = ValidateSQLAgainstCatalogRules(`SELECT * FROM ${q('hr', 'vwEmployees')}`, dialect, index);
-            expect(res1.Allowed).toBe(false);
-            expect(res1.ErrorMessage).toContain('Salary');
-            expect(res1.ErrorMessage).toContain('SSN');
-
-            const res2 = ValidateSQLAgainstCatalogRules(`SELECT e.* FROM ${q('hr', 'vwEmployees')} e`, dialect, index);
-            expect(res2.Allowed).toBe(false);
-            expect(res2.ErrorMessage).toContain('Salary');
-        });
-
-        it('blocks aliases, aggregates, and expressions reading an excluded field', () => {
-            const index = buildIndex();
-
-            const aliasRes = ValidateSQLAgainstCatalogRules(
-                `SELECT Salary AS x FROM ${q('hr', 'vwEmployees')}`,
-                dialect,
-                index,
-            );
-            expect(aliasRes.Allowed).toBe(false);
-            expect(aliasRes.ErrorMessage).toContain('Employees.Salary');
-
-            const aggRes = ValidateSQLAgainstCatalogRules(
-                `SELECT Department, SUM(e.Salary) AS TotalComp FROM ${q('hr', 'vwEmployees')} e GROUP BY Department`,
-                dialect,
-                index,
-            );
-            expect(aggRes.Allowed).toBe(false);
-            expect(aggRes.ErrorMessage).toContain('Employees.Salary');
-
-            const whereRes = ValidateSQLAgainstCatalogRules(
-                `SELECT FullName FROM ${q('hr', 'vwEmployees')} WHERE Salary > 100000`,
-                dialect,
-                index,
-            );
-            expect(whereRes.Allowed).toBe(false);
-            expect(whereRes.ErrorMessage).toContain('Employees.Salary');
-        });
-
-        it('blocks reading an excluded entity via its base view OR base table', () => {
-            const index = buildIndex();
-
-            const viewRes = ValidateSQLAgainstCatalogRules(`SELECT ID FROM ${q('hr', 'vwPayrollRuns')}`, dialect, index);
-            expect(viewRes.Allowed).toBe(false);
-            expect(viewRes.ErrorMessage).toContain('PayrollRuns');
-
-            const tableRes = ValidateSQLAgainstCatalogRules(`SELECT ID FROM ${q('hr', 'PayrollRun')}`, dialect, index);
-            expect(tableRes.Allowed).toBe(false);
-            expect(tableRes.ErrorMessage).toContain('PayrollRuns');
-        });
-
-        it('blocks reading any entity in an excluded schema', () => {
-            const index = buildIndex();
-            const res = ValidateSQLAgainstCatalogRules(`SELECT Token FROM ${q('private_sec', 'vwAuditSecrets')}`, dialect, index);
-            expect(res.Allowed).toBe(false);
-            expect(res.ErrorMessage).toContain('AuditSecrets');
-        });
-
-        it('blocks excluded entities and fields inside JOINs, subqueries, and CTEs', () => {
-            const index = buildIndex();
-
-            const joinRes = ValidateSQLAgainstCatalogRules(
-                `SELECT e.FullName FROM ${q('hr', 'vwEmployees')} e JOIN ${q('hr', 'vwPayrollRuns')} p ON e.ID = p.EmployeeID`,
-                dialect,
-                index,
-            );
-            expect(joinRes.Allowed).toBe(false);
-            expect(joinRes.ErrorMessage).toContain('PayrollRuns');
-
-            const subRes = ValidateSQLAgainstCatalogRules(
-                `SELECT FullName FROM ${q('hr', 'vwEmployees')} WHERE ID IN (SELECT EmployeeID FROM ${q('hr', 'vwPayrollRuns')})`,
-                dialect,
-                index,
-            );
-            expect(subRes.Allowed).toBe(false);
-            expect(subRes.ErrorMessage).toContain('PayrollRuns');
-
-            const cteRes = ValidateSQLAgainstCatalogRules(
-                `WITH EmpComp AS (SELECT ID, Salary FROM ${q('hr', 'vwEmployees')}) SELECT ID FROM EmpComp`,
-                dialect,
-                index,
-            );
-            expect(cteRes.Allowed).toBe(false);
-            expect(cteRes.ErrorMessage).toContain('Employees.Salary');
-        });
-
-        it('blocks composed queries (both inline dependencies and saved {{query:"..."}} refs) that read excluded items', () => {
-            const index = buildIndex();
-
-            const inlineRes = ValidateComposedSQLAgainstCatalogRules(
-                'SELECT * FROM {{query:"HR/BaseComp"}}',
-                dialect,
-                index,
-                {
-                    Dependencies: [
-                        {
-                            Name: 'BaseComp',
-                            CategoryPath: 'HR',
-                            SQL: `SELECT ID, Salary FROM ${q('hr', 'vwEmployees')}`,
-                        },
-                    ],
-                },
-            );
-            expect(inlineRes.Allowed).toBe(false);
-            expect(inlineRes.ErrorMessage).toContain('BaseComp');
-            expect(inlineRes.ErrorMessage).toContain('Employees.Salary');
-
-            const savedRes = ValidateComposedSQLAgainstCatalogRules(
-                'SELECT * FROM {{query:"HR/SavedPayroll"}}',
-                dialect,
-                index,
-                {
-                    ResolveSavedQuery: (ref) =>
-                        ref === 'HR/SavedPayroll'
-                            ? { Name: 'SavedPayroll', SQL: `SELECT ID, Amount FROM ${q('hr', 'vwPayrollRuns')}` }
-                            : null,
-                },
-            );
-            expect(savedRes.Allowed).toBe(false);
-            expect(savedRes.ErrorMessage).toContain('SavedPayroll');
-            expect(savedRes.ErrorMessage).toContain('PayrollRuns');
-        });
-
-        it('fails closed on unparseable SQL when exclusions exist', () => {
-            const index = buildIndex();
-            const res = ValidateSQLAgainstCatalogRules('NOT VALID SQL @@@ %%% (((', dialect, index);
-            expect(res.Allowed).toBe(false);
-            expect(res.ErrorMessage).toContain('could not be parsed');
+        vi.spyOn(QueryEngine.Instance, 'Config').mockResolvedValue(undefined);
+        Object.defineProperty(QueryEngine.Instance, 'Queries', {
+            configurable: true,
+            get: () => [],
         });
     });
 
-    describe('RunView callback enforcement', () => {
-        it('rejects excluded entities and excluded fields in Fields, ExtraFilter, or OrderBy', () => {
-            const index = buildIndex();
+    it('allows parameterized queries and {% if %} blocks on both SQL Server and PostgreSQL after rendering', async () => {
+        const tsqlRes = await CheckSQLAgainstSkipCatalogRules(
+            {
+                SQL: 'SELECT ID, Name FROM hr.vwEmployees WHERE 1=1 {% if dept %} AND Department = {{ dept | sqlString }} {% endif %}',
+                Parameters: { dept: 'Engineering' },
+                UsesTemplate: true,
+            },
+            'sqlserver',
+            SERVICE_USER,
+        );
+        expect(tsqlRes.Allowed).toBe(true);
 
-            const excludedEntity = ValidateRunViewAgainstCatalogRules({ EntityName: 'PayrollRuns' }, index);
-            expect(excludedEntity.Allowed).toBe(false);
-            expect(excludedEntity.ErrorMessage).toContain('PayrollRuns');
+        const pgRes = await CheckSQLAgainstSkipCatalogRules(
+            {
+                SQL: 'SELECT "ID", "Name" FROM hr."vwEmployees" WHERE 1=1 {% if dept %} AND "Department" = {{ dept | sqlString }} {% endif %}',
+                Parameters: { dept: 'Sales' },
+                UsesTemplate: true,
+            },
+            'postgresql',
+            SERVICE_USER,
+        );
+        expect(pgRes.Allowed).toBe(true);
+    });
 
-            const excludedField = ValidateRunViewAgainstCatalogRules(
-                { EntityName: 'Employees', Fields: ['ID', 'Salary'] },
-                index,
-            );
-            expect(excludedField.Allowed).toBe(false);
-            expect(excludedField.ErrorMessage).toContain('Employees.Salary');
+    it('blocks templated SQL that renders an excluded field (including Nunjucks expression assembly)', async () => {
+        const assembled = await CheckSQLAgainstSkipCatalogRules(
+            {
+                SQL: 'SELECT ID, {{ "Sal" + "ary" }} FROM hr.vwEmployees',
+                Parameters: {},
+                UsesTemplate: true,
+            },
+            'sqlserver',
+            SERVICE_USER,
+        );
+        expect(assembled.Allowed).toBe(false);
 
-            const excludedFilter = ValidateRunViewAgainstCatalogRules(
-                { EntityName: 'Employees', Fields: ['ID'], ExtraFilter: 'Salary > 100000' },
-                index,
-            );
-            expect(excludedFilter.Allowed).toBe(false);
-            expect(excludedFilter.ErrorMessage).toContain('Employees.Salary');
+        const conditionalPG = await CheckSQLAgainstSkipCatalogRules(
+            {
+                SQL: 'SELECT "ID" FROM hr."vwEmployees" WHERE 1=1 {% if minSal %} AND "Salary" > {{ minSal | sqlNumber }} {% endif %}',
+                Parameters: { minSal: '100000' },
+                UsesTemplate: true,
+            },
+            'postgresql',
+            SERVICE_USER,
+        );
+        expect(conditionalPG.Allowed).toBe(false);
+    });
 
-            const excludedOrder = ValidateRunViewAgainstCatalogRules(
-                { EntityName: 'Employees', Fields: ['ID'], OrderBy: 'SSN DESC' },
-                index,
-            );
-            expect(excludedOrder.Allowed).toBe(false);
-            expect(excludedOrder.ErrorMessage).toContain('Employees.SSN');
-        });
+    it('validates templated inline dependencies on both platforms and blocks excluded columns inside them', async () => {
+        const cleanDep = await CheckSQLAgainstSkipCatalogRules(
+            {
+                SQL: 'SELECT ID, Name FROM {{query:"Inline/EmpBase(dept=dept)"}}',
+                Parameters: { dept: 'Engineering' },
+                UsesTemplate: true,
+                Dependencies: [
+                    {
+                        Name: 'EmpBase',
+                        CategoryPath: 'Inline',
+                        SQL: 'SELECT ID, Name FROM hr.vwEmployees WHERE Department = {{ dept | sqlString }}',
+                        UsesTemplate: true,
+                    },
+                ],
+            },
+            'sqlserver',
+            SERVICE_USER,
+        );
+        expect(cleanDep.Allowed).toBe(true);
 
-        it('constrains Fields to included fields when caller omits Fields on an entity with excluded fields', () => {
-            const index = buildIndex();
-            const res = ValidateRunViewAgainstCatalogRules({ EntityName: 'Employees' }, index);
-            expect(res.Allowed).toBe(true);
-            expect(res.ConstrainedFields).toEqual(['ID', 'FullName', 'Department']);
+        const blockedDepPG = await CheckSQLAgainstSkipCatalogRules(
+            {
+                SQL: 'SELECT "ID" FROM {{query:"Inline/EmpBase(dept=dept)"}}',
+                Parameters: { dept: 'Engineering' },
+                UsesTemplate: true,
+                Dependencies: [
+                    {
+                        Name: 'EmpBase',
+                        CategoryPath: 'Inline',
+                        SQL: 'SELECT "ID", "Salary" FROM hr."vwEmployees" WHERE "Department" = {{ dept | sqlString }}',
+                        UsesTemplate: true,
+                    },
+                ],
+            },
+            'postgresql',
+            SERVICE_USER,
+        );
+        expect(blockedDepPG.Allowed).toBe(false);
+    });
+
+    it('fails closed on unresolved {{query:"..."}} references and when LoadEntityCatalogRules throws', async () => {
+        const missingRef = await CheckSQLAgainstSkipCatalogRules(
+            { SQL: 'SELECT * FROM {{query:"Reports/DoesNotExist"}}' },
+            'sqlserver',
+            SERVICE_USER,
+        );
+        expect(missingRef.Allowed).toBe(false);
+
+        ResetCatalogExclusionIndexCache();
+        vi.spyOn(catalogRulesModule, 'LoadEntityCatalogRules').mockRejectedValue(new Error('DB connection lost'));
+        const loadFailed = await CheckSQLAgainstSkipCatalogRules(
+            { SQL: 'SELECT ID FROM hr.vwDepartments' },
+            'sqlserver',
+            SERVICE_USER,
+        );
+        expect(loadFailed.Allowed).toBe(false);
+        expect(loadFailed.ErrorMessage).toContain('DB connection lost');
+    });
+});
+
+describe('ValidateRunViewAgainstCatalogRules & EnforceSkipRunViewCatalogRules (#81)', () => {
+    const index = BuildCatalogExclusionIndex(TEST_ENTITIES, TEST_RULES, { excludeSchemas: [] });
+
+    beforeEach(() => {
+        vi.restoreAllMocks();
+        ResetCatalogExclusionIndexCache();
+        vi.spyOn(catalogRulesModule, 'LoadEntityCatalogRules').mockResolvedValue(TEST_RULES);
+        vi.spyOn(serviceUserModule, 'FindSkipServiceUser').mockReturnValue(SERVICE_USER);
+        Object.defineProperty(Metadata, 'Provider', {
+            configurable: true,
+            get: () => ({ Entities: TEST_ENTITIES, PlatformKey: 'sqlserver' }),
         });
     });
 
-    it('fails closed when LoadEntityCatalogRules throws', async () => {
-        const res = await CheckSQLAgainstSkipCatalogRules('SELECT 1', 'sqlserver');
-        // In unit test without initialized Metadata.Provider / DB, loadExclusionIndex throws -> fail closed!
-        expect(res.Allowed).toBe(false);
-        expect(res.ErrorMessage).toContain('fail closed');
+    it('fails closed on missing or unknown EntityName and blocks excluded entities', () => {
+        expect(ValidateRunViewAgainstCatalogRules({ ViewID: 'v-1' }, index, TSQL).Allowed).toBe(false);
+        expect(ValidateRunViewAgainstCatalogRules({ EntityName: 'UnknownEntity' }, index, TSQL).Allowed).toBe(false);
+        expect(ValidateRunViewAgainstCatalogRules({ EntityName: 'Payroll Runs' }, index, TSQL).Allowed).toBe(false);
+    });
+
+    it('blocks excluded Fields, ExtraFilter/OverrideExcludeFilter subqueries, OrderBy, Aggregates, and searchable UserSearchString', () => {
+        expect(ValidateRunViewAgainstCatalogRules({ EntityName: 'Employees', Fields: ['ID', 'Salary'] }, index, TSQL).Allowed).toBe(false);
+        expect(
+            ValidateRunViewAgainstCatalogRules(
+                { EntityName: 'Departments', ExtraFilter: 'Name IN (SELECT Department FROM hr.vwEmployees WHERE Salary > 100000)' },
+                index,
+                TSQL,
+            ).Allowed,
+        ).toBe(false);
+        expect(
+            ValidateRunViewAgainstCatalogRules(
+                { EntityName: 'Departments', ExtraFilter: 'Name IN (SELECT Name FROM hr.vwPayrollRuns)' },
+                index,
+                TSQL,
+            ).Allowed,
+        ).toBe(false);
+        expect(
+            ValidateRunViewAgainstCatalogRules(
+                { EntityName: 'Employees', Fields: ['ID'], OverrideExcludeFilter: 'Salary > 50000' },
+                index,
+                TSQL,
+            ).Allowed,
+        ).toBe(false);
+        expect(
+            ValidateRunViewAgainstCatalogRules(
+                { EntityName: 'Employees', Fields: ['ID'], OrderBy: 'Salary DESC' },
+                index,
+                TSQL,
+            ).Allowed,
+        ).toBe(false);
+        expect(
+            ValidateRunViewAgainstCatalogRules(
+                { EntityName: 'Employees', Fields: ['ID'], Aggregates: [{ expression: 'MAX(Salary)' }] },
+                index,
+                TSQL,
+            ).Allowed,
+        ).toBe(false);
+        expect(
+            ValidateRunViewAgainstCatalogRules(
+                { EntityName: 'Employees', Fields: ['ID'], UserSearchString: '100000' },
+                index,
+                TSQL,
+            ).Allowed,
+        ).toBe(false);
+    });
+
+    it('allows clean clauses, COUNT(*) aggregate, UserSearchString when excluded fields are not searchable, and constrains omitted Fields', () => {
+        const empClean = ValidateRunViewAgainstCatalogRules(
+            {
+                EntityName: 'Employees',
+                ExtraFilter: "Department = 'Engineering'",
+                OrderBy: 'Name ASC',
+                Aggregates: [{ expression: 'COUNT(*)' }],
+            },
+            index,
+            TSQL,
+        );
+        expect(empClean.Allowed).toBe(true);
+        expect(empClean.ConstrainedFields).toEqual(['ID', 'Name', 'Department']);
+
+        // Public Notes has InternalTag excluded with IncludeInUserSearchAPI: false -> UserSearchString allowed
+        const notesSearch = ValidateRunViewAgainstCatalogRules(
+            { EntityName: 'Public Notes', Fields: ['ID', 'Title'], UserSearchString: 'hello' },
+            index,
+            TSQL,
+        );
+        expect(notesSearch.Allowed).toBe(true);
+    });
+
+    it('EnforceSkipRunViewCatalogRules enforces for Skip Service Account, skips normal users and internal config reads', async () => {
+        // Normal user passes untouched even for excluded entity
+        const normalParams = { EntityName: 'Payroll Runs' };
+        expect(await EnforceSkipRunViewCatalogRules(normalParams, NORMAL_USER)).toBe(normalParams);
+
+        // Internal server config read passes untouched (prevents recursion)
+        const internalResult = await RunAsInternalSkipConfigRead(() =>
+            EnforceSkipRunViewCatalogRules({ EntityName: 'Payroll Runs' }, SERVICE_USER),
+        );
+        expect(internalResult.EntityName).toBe('Payroll Runs');
+
+        // External Skip Service Account call is blocked on excluded entity
+        await expect(EnforceSkipRunViewCatalogRules({ EntityName: 'Payroll Runs' }, SERVICE_USER)).rejects.toThrow(
+            /excluded from Skip Data Access/i,
+        );
+
+        // Omitted Fields on Employees are constrained
+        const constrained = await EnforceSkipRunViewCatalogRules({ EntityName: 'Employees' }, SERVICE_USER);
+        expect(constrained.Fields).toEqual(['ID', 'Name', 'Department']);
     });
 });

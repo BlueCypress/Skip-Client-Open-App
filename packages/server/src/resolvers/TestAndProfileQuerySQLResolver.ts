@@ -199,9 +199,14 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
             }
 
             const catalogCheck = await CheckSQLAgainstSkipCatalogRules(
-                input.SQL,
+                {
+                    SQL: input.SQL,
+                    Parameters: input.Parameters,
+                    UsesTemplate: input.UsesTemplate,
+                    Dependencies: input.Dependencies,
+                    RequireReadStatement: true,
+                },
                 provider.PlatformKey,
-                input.Dependencies,
                 context.userPayload.userRecord,
             );
             if (!catalogCheck.Allowed) {

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseServerMiddleware } from '@memberjunction/server';
 import { LogStatus, LogError, Metadata } from '@memberjunction/core';
-import type { UserInfo } from '@memberjunction/core';
+import type { RunViewParams, UserInfo } from '@memberjunction/core';
 import type { Application, Request, Response, RequestHandler } from 'express';
 import { Router, json as jsonBodyParser } from 'express';
 import { GetAPIKeyEngine } from '@memberjunction/api-keys';
@@ -36,7 +36,10 @@ import { SkipSDK } from './skip-sdk.js';
 import { APP_OWNED_SCOPE_PATHS, REQUIRED_SCOPE_PATHS } from './skip-callback-key-provisioner.js';
 import { markRegistryReconciled } from './registry-reconciler.js';
 import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
-import { CreateSkipCatalogEnforcementSchemaTransformer } from './sql-catalog-guard.js';
+import {
+    CreateSkipCatalogEnforcementSchemaTransformer,
+    EnforceSkipRunViewCatalogRules,
+} from './sql-catalog-guard.js';
 
 // Side-effect import: ensure SkipProxyAgent's @RegisterClass(BaseAgent, 'SkipProxyAgent') runs.
 import './skip-agent.js';
@@ -253,11 +256,21 @@ export class SkipMiddleware extends BaseServerMiddleware {
     }
 
     /**
-     * Wraps MJ's generic GraphQL query and RunView resolvers to enforce Skip Data Access
-     * entity & field catalog exclusions whenever the caller is the Skip Service Account (#81).
+     * Wraps MJ's GraphQL Query schema to enforce Skip Data Access exclusions on SQL and
+     * saved-query callbacks (and deny non-allow-listed Query fields) whenever the caller is
+     * the Skip Service Account (#81).
      */
     override GetSchemaTransformers() {
         return [CreateSkipCatalogEnforcementSchemaTransformer()];
+    }
+
+    /**
+     * Enforces Skip Data Access entity & field exclusions on every RunView path (including
+     * `RunViewByID`, `RunViewByName`, `RunDynamicView`, `RunViews`, `RunViewsWithCacheCheck`,
+     * and typed per-entity view resolvers) when executed as the Skip Service Account (#81).
+     */
+    override async PreRunView(params: RunViewParams, contextUser: UserInfo | undefined): Promise<RunViewParams> {
+        return EnforceSkipRunViewCatalogRules(params, contextUser);
     }
 
     /**
