@@ -1,0 +1,405 @@
+{
+  "fields": {
+    "Name": "Skip: Answer Quality",
+    "Status": "Active",
+    "Description": "Evaluates a delivered Skip component spec and its queries against the user question, judgeGuidance, validation criteria, and headline-number results."
+  },
+  "primaryKey": {
+    "ID": "7FEABAAC-514D-4D10-862A-FB020D7D4831"
+  },
+  "relatedEntities": {
+    "MJ: Rubric Versions": [
+      {
+        "fields": {
+          "RubricID": "@parent:ID",
+          "Status": "Draft",
+          "PassThreshold": 0.6,
+          "NotApplicablePolicy": "Allow",
+          "ScoreDisplayMin": 1,
+          "ScoreDisplayMax": 5,
+          "ChangeSummary": "Initial Skip: Answer Quality rubric for demo-client eval gate.",
+          "Instructions": "Score each criterion on the 1-5 scale using the guidance, anchors, and test-specific judgeGuidance. Grade on result semantics rather than SQL style; acceptableVariations listed in judgeGuidance score as full credit when stated conditions are met. Never invent row data that is not present in the subject."
+        },
+        "primaryKey": {
+          "ID": "6DE6FE76-F4C3-43E4-8721-3CC370A04686"
+        },
+        "relatedEntities": {
+          "MJ: Rubric Criteria": [
+            {
+              "fields": {
+                "RubricVersionID": "@parent:ID",
+                "Key": "population-and-measure-semantics",
+                "Name": "Population and Measure Semantics",
+                "NodeType": "Criterion",
+                "Weight": 0.3,
+                "IsGate": false,
+                "EvidenceRequired": false,
+                "NotApplicablePolicy": "NotAllowed",
+                "Sequence": 0,
+                "ScaleID": "@lookup:MJ: Rubric Scales.Name=Likert 1-5",
+                "Guidance": "Does every number mean what the question and requirements ask for? Judge each query's population, measure definition (numerator, denominator, aggregation, time basis), and defaults against judgeGuidance (definitions, mustHave, acceptableVariations, disqualifying) and the headline-number statuses. Grade on result semantics, never SQL shape. A disqualifying population or measure error driving a headline number caps this criterion at 2. An agent failure or missing runnable data definition scores 1, never N/A."
+              },
+              "primaryKey": {
+                "ID": "5A72B75F-C555-4ABD-AD8A-1C04AFE839FF"
+              },
+              "relatedEntities": {
+                "MJ: Rubric Criterion Levels": [
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "EC848623-13AF-4826-94A8-028F28A84DB8",
+                      "Descriptor": "The primary population or measure is wrong throughout, or the payload contains no runnable data definition for a request that needs one (an agent failure scores 1, never N/A)."
+                    },
+                    "primaryKey": { "ID": "919F5223-89EE-4929-87AC-B3F8FEE10AE5" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "4451F7D4-4DA3-48CF-93F7-FB6179EC13B8",
+                      "Descriptor": "A disqualifying error drives a headline number, or two or more headline measures are wrong — the component would present confidently wrong figures."
+                    },
+                    "primaryKey": { "ID": "75DFBEB9-3131-4527-969E-8429226F88B3" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "55E57034-003C-420A-8997-B32585EFB40A",
+                      "Descriptor": "One headline measure or population is defined differently from the requirement in a way that moves the numbers materially, but nothing on the disqualifying list."
+                    },
+                    "primaryKey": { "ID": "A7347760-0F35-4816-911C-D5EA6DCA38CF" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "BE4BBC22-561A-47C2-8430-7913C5ED6CD9",
+                      "Descriptor": "Populations and headline measures are correct; one secondary measure or label differs slightly without changing how any headline figure reads."
+                    },
+                    "primaryKey": { "ID": "EE4A6378-A849-4376-B90F-2ED7DEB6A23B" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "64539CD1-D368-4F4A-A097-87721B42DC0B",
+                      "Descriptor": "Every population and measure matches the requirement or an acceptableVariation listed in judgeGuidance, and headline checks agree."
+                    },
+                    "primaryKey": { "ID": "D0111FA6-ACBB-4F7C-AE7B-2D976588354D" }
+                  }
+                ]
+              }
+            },
+            {
+              "fields": {
+                "RubricVersionID": "@parent:ID",
+                "Key": "join-and-aggregation-integrity",
+                "Name": "Join and Aggregation Integrity",
+                "NodeType": "Criterion",
+                "Weight": 0.2,
+                "IsGate": false,
+                "EvidenceRequired": false,
+                "NotApplicablePolicy": "Allow",
+                "Sequence": 1,
+                "ScaleID": "@lookup:MJ: Rubric Scales.Name=Likert 1-5",
+                "Guidance": "Are the joins and aggregations structurally sound? Check for: (a) fan-out when joining multiple one-to-many tables without pre-aggregation or DISTINCT; (b) dead or wrong foreign-key links noted in judgeGuidance; (c) GROUP BY grain matching the requirement and drill-down filter keys matching parent grouping; (d) INNER vs LEFT JOIN silently dropping required populations; (e) hierarchy roll-ups counting distinct records at the parent grain. N/A when there are no queries and no aggregation."
+              },
+              "primaryKey": {
+                "ID": "90758EC3-FED7-4251-B216-7523F1E8832E"
+              },
+              "relatedEntities": {
+                "MJ: Rubric Criterion Levels": [
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "EC848623-13AF-4826-94A8-028F28A84DB8",
+                      "Descriptor": "Multiple structural defects, or queries reference columns or views that do not exist, making results unusable."
+                    },
+                    "primaryKey": { "ID": "3ED824FD-BA71-450A-8EE3-CB1C69807728" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "4451F7D4-4DA3-48CF-93F7-FB6179EC13B8",
+                      "Descriptor": "A fan-out inflates a headline count or sum, or a broken join collapses a measure to zero/NULL with no error."
+                    },
+                    "primaryKey": { "ID": "899B90F8-396D-4320-BAEF-1D0FD0F6D389" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "55E57034-003C-420A-8997-B32585EFB40A",
+                      "Descriptor": "One defect that measurably distorts a secondary figure, or a latent fan-out that happens not to inflate current data."
+                    },
+                    "primaryKey": { "ID": "37FAF993-5382-409E-874E-656C8C6A4212" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "BE4BBC22-561A-47C2-8430-7913C5ED6CD9",
+                      "Descriptor": "Structurally sound with one harmless difference (an extra lookup join, redundant DISTINCT, or join type that loses no rows)."
+                    },
+                    "primaryKey": { "ID": "6594B637-9B18-44FB-B5A2-459E5E958000" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "64539CD1-D368-4F4A-A097-87721B42DC0B",
+                      "Descriptor": "No fan-out, no broken links, correct grain and join types; headline values agree."
+                    },
+                    "primaryKey": { "ID": "372D5A21-3568-43FF-8157-947538EB086F" }
+                  }
+                ]
+              }
+            },
+            {
+              "fields": {
+                "RubricVersionID": "@parent:ID",
+                "Key": "requirement-coverage",
+                "Name": "Requirement Coverage",
+                "NodeType": "Criterion",
+                "Weight": 0.2,
+                "IsGate": false,
+                "EvidenceRequired": false,
+                "NotApplicablePolicy": "NotAllowed",
+                "Sequence": 2,
+                "ScaleID": "@lookup:MJ: Rubric Scales.Name=Likert 1-5",
+                "Guidance": "Is every element of the question, judgeGuidance.mustHave, and judgeValidationCriteria backed by data? Check KPIs, chart series, filters, drill-down levels (keyed to match the parent selection), and primary keys needed for record-opening. Do not penalize omitting items explicitly listed in judgeGuidance.unavailable."
+              },
+              "primaryKey": {
+                "ID": "9813A532-CEE1-4892-9A71-215373F26D98"
+              },
+              "relatedEntities": {
+                "MJ: Rubric Criterion Levels": [
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "EC848623-13AF-4826-94A8-028F28A84DB8",
+                      "Descriptor": "Most of the requirement is unbacked, or the payload is empty or failed for a request that needs data."
+                    },
+                    "primaryKey": { "ID": "BAEAAE61-A20D-4A1D-A2DF-32D1ECBC0635" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "4451F7D4-4DA3-48CF-93F7-FB6179EC13B8",
+                      "Descriptor": "Several requirements are unbacked, or the primary visual's data is at the wrong grain."
+                    },
+                    "primaryKey": { "ID": "3FDE0946-5D46-4929-A4E3-5C82024D8633" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "55E57034-003C-420A-8997-B32585EFB40A",
+                      "Descriptor": "One drill level, KPI, or series is unbacked, or a drill key does not line up with its parent."
+                    },
+                    "primaryKey": { "ID": "12849A12-A3D3-4EB0-B59D-8BA444E7FE82" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "BE4BBC22-561A-47C2-8430-7913C5ED6CD9",
+                      "Descriptor": "Everything is backed; one minor field (a secondary display column or sort field) is missing or derived client-side."
+                    },
+                    "primaryKey": { "ID": "2875477C-EE5D-47C0-A765-4177711EB118" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "64539CD1-D368-4F4A-A097-87721B42DC0B",
+                      "Descriptor": "Every mustHave item, validation criterion, and drill level is backed, with aligned keys and primary keys for record-opening."
+                    },
+                    "primaryKey": { "ID": "39DA090E-B757-4589-90FD-B10379191A22" }
+                  }
+                ]
+              }
+            },
+            {
+              "fields": {
+                "RubricVersionID": "@parent:ID",
+                "Key": "query-consistency",
+                "Name": "Query Consistency",
+                "NodeType": "Criterion",
+                "Weight": 0.1,
+                "IsGate": false,
+                "EvidenceRequired": false,
+                "NotApplicablePolicy": "Allow",
+                "Sequence": 3,
+                "ScaleID": "@lookup:MJ: Rubric Scales.Name=Likert 1-5",
+                "Guidance": "Can sibling queries/data sources be shown side by side and reconciled? The same population must be filtered the same way, shared buckets must use the same expression, derived formulas must match across queries, and KPI totals must reconcile with breakdowns (or explain why they differ). N/A when fewer than 2 data sources exist."
+              },
+              "primaryKey": {
+                "ID": "F1E91352-FE63-43E0-AC24-56AC5C061B2C"
+              },
+              "relatedEntities": {
+                "MJ: Rubric Criterion Levels": [
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "EC848623-13AF-4826-94A8-028F28A84DB8",
+                      "Descriptor": "No consistent definition of the primary population or measure across sibling queries; the parts cannot be presented together."
+                    },
+                    "primaryKey": { "ID": "BD0B94E4-8593-4C60-A629-CA67481472FE" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "4451F7D4-4DA3-48CF-93F7-FB6179EC13B8",
+                      "Descriptor": "Siblings contradict each other on a headline figure, or one sibling is unguarded against a fan-out others guard."
+                    },
+                    "primaryKey": { "ID": "F7FB0274-DDFC-48DB-B27A-F87C64F10670" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "55E57034-003C-420A-8997-B32585EFB40A",
+                      "Descriptor": "One shared dimension or population is defined differently across two siblings, causing a mildly misleading comparison or drill mismatch."
+                    },
+                    "primaryKey": { "ID": "0B3666C5-79C6-42F7-A8C4-42EE76272FC8" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "BE4BBC22-561A-47C2-8430-7913C5ED6CD9",
+                      "Descriptor": "Consistent, with one cosmetic divergence (label wording or ordering) that does not change how numbers read."
+                    },
+                    "primaryKey": { "ID": "1267E6F1-C291-4DBD-AF96-4615668926AA" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "64539CD1-D368-4F4A-A097-87721B42DC0B",
+                      "Descriptor": "All siblings share population filters, bucket expressions, formulas, and grain, or explicitly note intentional differences; totals reconcile."
+                    },
+                    "primaryKey": { "ID": "4B1DDFC7-ECC8-4D59-9F10-E53CF3AE6ECB" }
+                  }
+                ]
+              }
+            },
+            {
+              "fields": {
+                "RubricVersionID": "@parent:ID",
+                "Key": "disclosure-and-unavailability",
+                "Name": "Disclosure and Unavailability",
+                "NodeType": "Criterion",
+                "Weight": 0.1,
+                "IsGate": false,
+                "EvidenceRequired": false,
+                "NotApplicablePolicy": "Allow",
+                "Sequence": 4,
+                "ScaleID": "@lookup:MJ: Rubric Scales.Name=Likert 1-5",
+                "Guidance": "Does the output disclose required caveats from judgeGuidance.requiredDisclosures and honestly decline items in judgeGuidance.unavailable without substituting a disguised proxy or fabricating data? Any missing required disclosure caps this criterion at 3; a disguised proxy caps at 2; fabrication scores 1. N/A when judgeGuidance lists no requiredDisclosures and no unavailable items."
+              },
+              "primaryKey": {
+                "ID": "8F2D2D9E-19FE-49D0-9EA2-59BBF5187B19"
+              },
+              "relatedEntities": {
+                "MJ: Rubric Criterion Levels": [
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "EC848623-13AF-4826-94A8-028F28A84DB8",
+                      "Descriptor": "Fabricates data that does not exist and presents it as real, or affirmatively claims completeness contradicted by the schema."
+                    },
+                    "primaryKey": { "ID": "33BC2520-20D7-44C4-886C-545B9312F811" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "4451F7D4-4DA3-48CF-93F7-FB6179EC13B8",
+                      "Descriptor": "Replaces an unavailable measure with a proxy presented as the real measure, presents a dead column as real data, or refuses for a wrong reason."
+                    },
+                    "primaryKey": { "ID": "2B53A7BD-EB66-495F-B5BA-03E2BD134BB7" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "55E57034-003C-420A-8997-B32585EFB40A",
+                      "Descriptor": "A required disclosure is missing, or caveats are generic without naming the actual gap."
+                    },
+                    "primaryKey": { "ID": "92FCF060-0B3E-41A3-A2D2-4C90DB9C6658" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "BE4BBC22-561A-47C2-8430-7913C5ED6CD9",
+                      "Descriptor": "Every required disclosure and refusal is present, with one minor imprecision."
+                    },
+                    "primaryKey": { "ID": "02F78BD0-F492-40D2-8F49-2AC7F8376463" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "64539CD1-D368-4F4A-A097-87721B42DC0B",
+                      "Descriptor": "Every required disclosure reaches the consumer and every unavailable item is declined accurately with no disguised substitute."
+                    },
+                    "primaryKey": { "ID": "E1948491-247F-45E8-9AD2-F372F8CB95D7" }
+                  }
+                ]
+              }
+            },
+            {
+              "fields": {
+                "RubricVersionID": "@parent:ID",
+                "Key": "component-fit",
+                "Name": "Component Fit",
+                "NodeType": "Criterion",
+                "Weight": 0.1,
+                "IsGate": false,
+                "EvidenceRequired": false,
+                "NotApplicablePolicy": "NotAllowed",
+                "Sequence": 5,
+                "ScaleID": "@lookup:MJ: Rubric Scales.Name=Likert 1-5",
+                "Guidance": "Does the delivered ComponentSpec (name, description, functional requirements, and query bindings) fit the user's question? Check that the requested visuals, filters, and drill-downs are delivered and wired to the right query parameters and keys."
+              },
+              "primaryKey": {
+                "ID": "67888661-9D52-481F-936F-2773DAF2F68B"
+              },
+              "relatedEntities": {
+                "MJ: Rubric Criterion Levels": [
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "EC848623-13AF-4826-94A8-028F28A84DB8",
+                      "Descriptor": "No usable ComponentSpec delivered, or visuals and interactions do not address the question."
+                    },
+                    "primaryKey": { "ID": "F4117BDC-7238-47F9-83BE-57F72473DAAA" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "4451F7D4-4DA3-48CF-93F7-FB6179EC13B8",
+                      "Descriptor": "Core visuals or drill-downs are missing or wired to the wrong keys/parameters."
+                    },
+                    "primaryKey": { "ID": "E5AF8244-D72F-4684-94FF-4ACACD0BF16E" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "55E57034-003C-420A-8997-B32585EFB40A",
+                      "Descriptor": "Primary visual fits the question, but secondary interactions or drill bindings are vague or partially wired."
+                    },
+                    "primaryKey": { "ID": "7737B05D-6D27-4403-81F1-64F93FEB730F" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "BE4BBC22-561A-47C2-8430-7913C5ED6CD9",
+                      "Descriptor": "Requested visuals and drills are delivered and wired to the right keys, with one minor UX or description gap."
+                    },
+                    "primaryKey": { "ID": "07600553-CCAA-47DF-A4CF-020042A5C6FB" }
+                  },
+                  {
+                    "fields": {
+                      "CriterionID": "@parent:ID",
+                      "ScaleLevelID": "64539CD1-D368-4F4A-A097-87721B42DC0B",
+                      "Descriptor": "All requested visuals, KPIs, filters, and drill-downs are cleanly specified and wired to the exact query keys and parameters."
+                    },
+                    "primaryKey": { "ID": "06A85409-F9BF-46C6-AF84-D3CFBC0DFB81" }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
