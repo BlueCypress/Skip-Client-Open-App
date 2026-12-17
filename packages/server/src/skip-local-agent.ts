@@ -15,6 +15,7 @@
  *    router prompt is configured yet or if the router prompt execution fails.
  */
 
+import { ActionEngineServer } from '@memberjunction/actions';
 import { BaseAgent } from '@memberjunction/ai-agents';
 import {
     ExecuteAgentParams,
@@ -32,6 +33,9 @@ import {
 } from '@askskip/core';
 import type { SkipPromotionContext, SkipRoutingHint } from '@askskip/types';
 import { SkipProxyAgent, SkipAgentContext } from './skip-agent.js';
+import { FindSkipServiceUser } from './skip-service-user.js';
+import { LoadSkipClientSettings } from './skip-settings.js';
+import { BuildSkipLocalExecutionOverrides } from './skip-local-settings.js';
 
 export type { SkipPromotionContext, SkipRoutingHint };
 
@@ -336,11 +340,42 @@ export class SkipLocalAgent extends BaseAgent {
             params.conversationId = conversationId;
         }
 
+        // L1 / L3 / data-sharing enforcement (#67): load org settings and compute per-run overrides.
+        const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
+        const overrides = BuildSkipLocalExecutionOverrides(clientSettings);
+
+        // L1: When Skip Local is off (default on fresh install & upgrade), every request goes straight to Skip-Brain.
+        if (overrides.RouteToSkipBrainOnly) {
+            LogStatus(
+                `[SkipLocalAgent] Skip Local is disabled; routing directly to "${SKIP_COMPONENT_BUILDER_NAME}" (Skip-Brain).`,
+            );
+            return await this.delegateToComponentBuilder(
+                params,
+                config,
+                'Skip Local is disabled in Skip Admin settings; routing to Skip: Component Builder.',
+            );
+        }
+
+        // Apply sub-agent and privileged-tool removals for this run (data-sharing level & L3 switches).
+        const overridesApplied = await this.applySkipLocalExecutionOverrides(params, overrides);
+        if (!overridesApplied) {
+            return await this.delegateToComponentBuilder(
+                params,
+                config,
+                'Could not resolve Skip Local execution overrides; routing to Skip: Component Builder.',
+            );
+        }
+
         const routerState = await this.buildRouterState(conversationId, params);
         params.data = {
             ...(params.data || {}),
             ...(conversationId ? { conversationId } : {}),
             skipRouterState: routerState,
+            skipLocalBlockedSubAgents: overrides.SubAgentRemovals,
+            skipLocalLimits: {
+                maxRows: overrides.QueryLimits.MaxRows,
+                columnMaxLength: overrides.QueryLimits.ColumnMaxLength,
+            },
         };
 
         const latestUserText = this.getLatestUserMessageText(params);
@@ -429,6 +464,101 @@ export class SkipLocalAgent extends BaseAgent {
     }
 
     /**
+     * Resolves and applies Skip Local per-run overrides (`SubAgentRemovals` and `ActionRemovals`)
+     * onto `params.subAgentChanges` and `params.actionChanges` (#67).
+     *
+     * Returns `false` if engine metadata cannot be loaded or any expected sub-agent/action ID
+     * cannot be resolved, so the caller routes to `Skip: Component Builder`.
+     */
+    private async applySkipLocalExecutionOverrides(
+        params: ExecuteAgentParams,
+        overrides: ReturnType<typeof BuildSkipLocalExecutionOverrides>,
+    ): Promise<boolean> {
+        const needsSubAgentRemovals = overrides.SubAgentRemovals.length > 0;
+        const needsActionRemovals = overrides.ActionRemovals.length > 0;
+        if (!needsSubAgentRemovals && !needsActionRemovals) {
+            return true;
+        }
+        if (!params.contextUser) {
+            return false;
+        }
+
+        const removedSubAgentIds: string[] = [];
+        if (needsSubAgentRemovals) {
+            try {
+                await AIEngine.Instance.Config(false, params.contextUser);
+                const agents = AIEngine.Instance.Agents ?? [];
+                const missingSubAgents: string[] = [];
+                for (const name of overrides.SubAgentRemovals) {
+                    const target = name.trim().toLowerCase();
+                    const matches = agents.filter((a) => (a.Name ?? '').trim().toLowerCase() === target);
+                    if (matches.length === 0) {
+                        missingSubAgents.push(name);
+                    } else {
+                        for (const match of matches) {
+                            removedSubAgentIds.push(match.ID);
+                        }
+                    }
+                }
+                if (missingSubAgents.length > 0) {
+                    LogError(
+                        `[SkipLocalAgent] Could not resolve sub-agent IDs for removals (${missingSubAgents.join(', ')}); routing to "${SKIP_COMPONENT_BUILDER_NAME}".`,
+                    );
+                    return false;
+                }
+            } catch (err: unknown) {
+                const message = err instanceof Error ? err.message : String(err);
+                LogError(`[SkipLocalAgent] Could not resolve SubAgentIDs for SubAgentRemovals: ${message}`);
+                return false;
+            }
+        }
+
+        const removedActionIds: string[] = [];
+        if (needsActionRemovals) {
+            try {
+                await ActionEngineServer.Instance.Config(false, params.contextUser);
+                const actions = ActionEngineServer.Instance.Actions ?? [];
+                const missingActions: string[] = [];
+                for (const name of overrides.ActionRemovals) {
+                    const target = name.trim().toLowerCase();
+                    const matches = actions.filter((a) => (a.Name ?? '').trim().toLowerCase() === target);
+                    if (matches.length === 0) {
+                        missingActions.push(name);
+                    } else {
+                        for (const match of matches) {
+                            removedActionIds.push(match.ID);
+                        }
+                    }
+                }
+                if (missingActions.length > 0) {
+                    LogError(
+                        `[SkipLocalAgent] Could not resolve action IDs for removals (${missingActions.join(', ')}); routing to "${SKIP_COMPONENT_BUILDER_NAME}".`,
+                    );
+                    return false;
+                }
+            } catch (err: unknown) {
+                const message = err instanceof Error ? err.message : String(err);
+                LogError(`[SkipLocalAgent] Could not resolve ActionIDs for ActionRemovals: ${message}`);
+                return false;
+            }
+        }
+
+        if (removedSubAgentIds.length > 0) {
+            params.subAgentChanges = [
+                ...(params.subAgentChanges ?? []),
+                { scope: 'root', mode: 'remove', subAgentIds: removedSubAgentIds },
+            ];
+        }
+        if (removedActionIds.length > 0) {
+            params.actionChanges = [
+                ...(params.actionChanges ?? []),
+                { scope: 'all-subagents', mode: 'remove', actionIds: removedActionIds },
+            ];
+        }
+        return true;
+    }
+
+    /**
      * Override `executeNextStep` to enforce the 6.1.6 delegation reproduction safeguards:
      * 1. When executing a `Sub-Agent` step, strip `templateParameters` (preventing V7
      *    `conversationId` FK crashes), force `terminate = false` (preventing the
@@ -474,25 +604,71 @@ export class SkipLocalAgent extends BaseAgent {
             return decision;
         }
 
-        // 1. If a Sub-Agent request is present (even if LoopAgentType set step='Success' due to taskComplete=true)
-        if (decision.subAgent?.name) {
-            const subAgentName = decision.subAgent.name.trim();
+        const blockedSubAgents = new Set(
+            (((params.data as { skipLocalBlockedSubAgents?: readonly string[] } | undefined)?.skipLocalBlockedSubAgents) ?? [])
+                .map((n) => n.toLowerCase()),
+        );
+
+        const sanitizeSubAgentRequest = <TReq extends NonNullable<BaseAgentNextStep<P>['subAgent']>>(
+            req: TReq,
+        ): TReq => {
+            const rawSubAgentName = (req.name ?? '').trim();
+            const subAgentName = blockedSubAgents.has(rawSubAgentName.toLowerCase())
+                ? SKIP_COMPONENT_BUILDER_NAME
+                : rawSubAgentName;
             const isSkipSubAgent = subAgentName.startsWith('Skip:');
-            const cleanedSubAgent = {
-                ...decision.subAgent,
+            const cleaned: TReq = {
+                ...req,
                 name: subAgentName,
                 message:
-                    decision.subAgent.message?.trim() ||
+                    req.message?.trim() ||
                     this.getLatestUserMessageText(params) ||
                     `Delegate to ${subAgentName}`,
-                terminateAfter: isSkipSubAgent ? true : Boolean(decision.subAgent.terminateAfter),
+                terminateAfter: isSkipSubAgent ? true : Boolean(req.terminateAfter),
             };
             // Strip templateParameters so a model-supplied conversationId can never break FK_AIAgentRun_ConversationID (V7)
-            delete (cleanedSubAgent as { templateParameters?: Record<string, unknown> }).templateParameters;
+            delete (cleaned as { templateParameters?: Record<string, unknown> }).templateParameters;
 
             if (subAgentName === SKIP_COMPONENT_BUILDER_NAME) {
                 this.attachComponentBuilderContext(params, 'high');
             }
+            return cleaned;
+        };
+
+        // 1a. Plural parallel Sub-Agent requests (`decision.subAgents`)
+        if (Array.isArray(decision.subAgents) && decision.subAgents.length > 0) {
+            const cleanedSubAgents: NonNullable<BaseAgentNextStep<P>['subAgents']> = [];
+            let sawComponentBuilder = false;
+            for (const entry of decision.subAgents) {
+                if (!entry?.name) continue;
+                const sanitizedEntry = sanitizeSubAgentRequest(entry);
+                if (sanitizedEntry.name === SKIP_COMPONENT_BUILDER_NAME) {
+                    if (sawComponentBuilder) continue;
+                    sawComponentBuilder = true;
+                }
+                cleanedSubAgents.push(sanitizedEntry);
+            }
+            const cleanedSingular = decision.subAgent?.name
+                ? sanitizeSubAgentRequest(decision.subAgent)
+                : decision.subAgent;
+
+            if (
+                cleanedSubAgents.length > 0 &&
+                (decision.step === 'Sub-Agent' || (decision.step === 'Success' && decision.terminate))
+            ) {
+                return {
+                    ...decision,
+                    step: 'Sub-Agent',
+                    terminate: false,
+                    subAgents: cleanedSubAgents,
+                    ...(cleanedSingular !== undefined ? { subAgent: cleanedSingular } : {}),
+                };
+            }
+        }
+
+        // 1b. Singular Sub-Agent request (even if LoopAgentType set step='Success' due to taskComplete=true)
+        if (decision.subAgent?.name) {
+            const cleanedSubAgent = sanitizeSubAgentRequest(decision.subAgent);
 
             if (decision.step === 'Sub-Agent' || (decision.step === 'Success' && decision.terminate)) {
                 return {
@@ -509,7 +685,11 @@ export class SkipLocalAgent extends BaseAgent {
             const candidateText = decision.message || decision.errorMessage;
             const compact = parseCompactRouterEnvelope(candidateText);
             if (compact) {
-                const targetSubAgent = mapCompactRouteToSubAgentName(compact.route);
+                const mappedSubAgent = mapCompactRouteToSubAgentName(compact.route);
+                const targetSubAgent =
+                    mappedSubAgent && blockedSubAgents.has(mappedSubAgent.toLowerCase())
+                        ? SKIP_COMPONENT_BUILDER_NAME
+                        : mappedSubAgent;
                 if (!targetSubAgent) {
                     return {
                         step: 'Success',

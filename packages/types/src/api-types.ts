@@ -281,6 +281,12 @@ export class SkipAPIRequest {
      * a local answer to `Skip: Component Builder` so Skip Brain does not repeat completed work.
      */
     promotionContext?: SkipPromotionContext;
+
+    /**
+     * Client-configured data-sharing level governing what client data Skip's AI may see (#69 / Skip-Brain#758).
+     * Defaults to `'schema-profiles-and-sample-rows'` when omitted (older clients).
+     */
+    dataSharingLevel?: SkipDataSharingLevel;
 }
 
 /**
@@ -414,6 +420,18 @@ export interface SkipCanonMetadata {
     /** True when resolved per-question via MJ Core's `CanonContextResolver` (Decision D40). */
     resolvedViaContextResolver?: boolean;
 }
+
+/** Data-sharing levels governing what client data Skip's AI may receive (#69 / Skip-Brain#758). */
+export const SkipDataSharingLevel = {
+    /** Entity and field metadata only. */
+    Schema: 'schema',
+    /** Metadata plus aggregate entity/query statistics (including min/max). */
+    SchemaAndProfiles: 'schema-and-profiles',
+    /** Metadata, profiles, and sample rows (default). */
+    SchemaProfilesAndSampleRows: 'schema-profiles-and-sample-rows',
+} as const;
+
+export type SkipDataSharingLevel = typeof SkipDataSharingLevel[keyof typeof SkipDataSharingLevel];
 
 /** Optional features a Skip SDK declares in {@link SkipAPIRequest.clientCapabilities}. */
 export const SkipClientCapability = {

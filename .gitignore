@@ -1,3 +1,7 @@
 node_modules/
 dist/
 *.tsbuildinfo
+
+# CodeGen working output (run logs are pasted into the migration; object scripts are regenerated)
+migrations/codegen/
+SQL_Scripts/generated/

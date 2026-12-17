@@ -96,6 +96,7 @@ vi.mock('@memberjunction/server', () => ({
 vi.mock('mssql', () => ({}));
 
 import { SkipSDK } from '../../src/skip-sdk.js';
+import type { EntityCatalogRuleSet } from '../../src/entity-catalog-rules.js';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -104,15 +105,15 @@ interface FakeBuiltEntity { builtBy: number }
 interface FakeBuildResult { entities: FakeBuiltEntity[]; cacheable: boolean }
 
 /** A source entity, reduced to what `buildEntityForSkip` reads. */
-interface FakeField { ScopeDefault: string | null; EntityFieldValues: { Value: string; Code: string }[]; toJSON(): object }
+interface FakeField { ID?: string; ScopeDefault: string | null; EntityFieldValues: { Value: string; Code: string }[]; toJSON(): object }
 interface FakeSourceEntity { Fields: FakeField[]; OrganicKeys: { Status: string }[]; toJSON(): object }
 interface FakeSkipEntity { Name: string; Fields: object[]; OrganicKeys: { Status: string }[] }
 
 /** The private members these tests drive, typed against the fakes above. */
 interface EntityCacheInternals {
-    buildEntities(forceRefresh: boolean): FakeBuiltEntity[];
+    buildEntities(forceRefresh: boolean, catalogRules?: EntityCatalogRuleSet): FakeBuiltEntity[];
     refreshSkipEntities(provider: FakeProvider): FakeBuildResult;
-    buildEntityForSkip(e: FakeSourceEntity): FakeSkipEntity | null;
+    buildEntityForSkip(e: FakeSourceEntity, catalogRules?: EntityCatalogRuleSet): FakeSkipEntity | null;
 }
 
 /** How many full builds have run, across all instances. */
@@ -130,13 +131,13 @@ function createSdk(): EntityCacheInternals {
  * served it. A fresh instance per call on purpose: the cache is static, so a second instance
  * reusing it is exactly the production behaviour under test.
  */
-function request(force: boolean = false): number {
+function request(force: boolean = false, catalogRules?: EntityCatalogRuleSet): number {
     const sdk = createSdk();
     sdk.refreshSkipEntities = vi.fn().mockImplementation((): FakeBuildResult => ({
         entities: [{ builtBy: ++buildCount }],
         cacheable: buildsCacheable,
     }));
-    return sdk.buildEntities(force)[0].builtBy;
+    return sdk.buildEntities(force, catalogRules)[0].builtBy;
 }
 
 /** Raises a BaseEntity event on the MJGlobal stream, as BaseEntity does after a save. */
@@ -191,6 +192,36 @@ describe('SkipSDK entity cache lifetime', () => {
         buildsCacheable = true;
         expect(request()).toBe(3);
         expect(request()).toBe(3);
+    });
+
+    describe('catalog rule changes', () => {
+        const rules = (included: boolean): EntityCatalogRuleSet => ({
+            SchemaRules: [{ ID: 'sr-1', SchemaName: 'hr', IsIncluded: included }],
+            EntityRules: [],
+            FieldRules: [],
+        });
+
+        it.each(['Skip Client: Schema Catalog Rules', 'Skip Client: Entity Catalog Rules', 'Skip Client: Entity Field Catalog Rules'])(
+            'rebuilds right after a write to %s',
+            (entityName) => {
+                request();
+                emitWrite(entityName);
+
+                expect(request()).toBe(2);
+            },
+        );
+
+        it('rebuilds when the rules differ from the ones the payload was built with', () => {
+            // A save through another MJAPI instance raises no event here; the rule loader's TTL
+            // returns a new rule set object, and that alone must rebuild the payload.
+            const before = rules(true);
+            request(false, before);
+            expect(request(false, before)).toBe(1);
+
+            const after = rules(false);
+            expect(request(false, after)).toBe(2);
+            expect(request(false, after)).toBe(2);
+        });
     });
 
     describe('runtime scope changes', () => {
@@ -269,5 +300,28 @@ describe('SkipSDK entity projection', () => {
         expect(result?.Name).toBe('Accounts');
         expect(result?.Fields).toEqual([{ Name: 'Status', EntityFieldValues: fieldValues }]);
         expect(result?.OrganicKeys).toEqual([{ Status: 'Active' }]);
+    });
+
+    it('applies field catalog rules ahead of the field scope', () => {
+        const field = (id: string, name: string, scope: string | null): FakeField => (
+            { ID: id, ScopeDefault: scope, EntityFieldValues: [], toJSON: () => ({ Name: name }) }
+        );
+        const entity: FakeSourceEntity = {
+            toJSON: () => ({ Name: 'Members' }),
+            Fields: [field('f-name', 'Name', null), field('f-ssn', 'SSN', null), field('f-notes', 'Notes', 'Users')],
+            OrganicKeys: [],
+        };
+        const rules: EntityCatalogRuleSet = {
+            SchemaRules: [],
+            EntityRules: [],
+            FieldRules: [
+                { ID: 'fr-1', EntityFieldID: 'F-SSN', IsIncluded: false },
+                { ID: 'fr-2', EntityFieldID: 'F-NOTES', IsIncluded: true },
+            ],
+        };
+
+        const result = createSdk().buildEntityForSkip(entity, rules);
+
+        expect(result?.Fields.map((f) => (f as { Name: string }).Name)).toEqual(['Name', 'Notes']);
     });
 });
