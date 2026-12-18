@@ -24,13 +24,18 @@ import {
     SkipErrorType,
     SkipRetryAction,
     SkipErrorDetail,
+    SkipAPIAttachment,
     SkipClientCapability,
+    SkipDataSharingLevel,
     SKIP_EXPOSED_QUERY_CATEGORIES,
 } from '@askskip/types';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import type { InputArtifact } from '@memberjunction/ai-core-plus';
-import { SerializeAttachmentsForRequest } from './attachment-serializer.js';
+import {
+    SerializeAttachmentsForRequest,
+    WithholdDataSnapshotContent,
+    type HydratedInputArtifact,
+} from './attachment-serializer.js';
 import { isValidUUID, requireValidUUID } from './uuid-guard.js';
 import { noteBrainContact } from './registry-reconciler.js';
 import { DataContext } from '@memberjunction/data-context';
@@ -86,7 +91,12 @@ type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 /** This package's version, sent to Skip as `skipSDKVersion`. */
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
-/** Features this SDK acts on, sent to Skip as `clientCapabilities`. */
+/**
+ * Features this SDK acts on, sent to Skip as `clientCapabilities`. `ConversationAttachments` says the
+ * request may carry `attachments`; on-demand fetches are offered per attachment (`fetchByReference`),
+ * which the serializer sets only when MJ supplied a real `versionId` (MJ 6.2+), so a 6.1.x host never
+ * advertises a fetch that `GetSkipArtifactContent` cannot serve.
+ */
 const CLIENT_CAPABILITIES: string[] = [
     SkipClientCapability.ArtifactDirective,
     SkipClientCapability.ConversationAttachments,
@@ -204,7 +214,7 @@ export interface SkipCallOptions {
      * Optional hydrated conversation artifacts provided by MJ's `AgentRunner` (uploaded files,
      * other agents' artifacts). Non-component/non-snapshot entries are serialized onto `SkipAPIRequest.attachments`.
      */
-    inputArtifacts?: InputArtifact[];
+    inputArtifacts?: HydratedInputArtifact[];
 
     /**
      * Internal flag to prevent infinite retry loops during callback key re-provisioning.
@@ -660,14 +670,19 @@ export class SkipSDK {
             includeCallbackAuth
         );
 
-        // Build artifacts for this conversation
-        const artifacts = await this.buildArtifacts(contextUser, dataSource, conversationId);
+        // Below full data sharing, the client never sends row data: missing settings fail closed.
+        const dataSharingLevel = baseRequest.dataSharingLevel ?? SkipDataSharingLevel.Schema;
+
+        // Build artifacts for this conversation; Data Snapshot rows go only at full data sharing.
+        const artifacts = WithholdDataSnapshotContent(
+            await this.buildArtifacts(contextUser, dataSource, conversationId),
+            dataSharingLevel,
+        );
 
         // Serialize non-component attachments (uploaded files, other agents' artifacts) separately from `artifacts`.
-        const componentAndSnapshotIDs = new Set(artifacts.map((a) => a.id.toLowerCase()));
-        const attachments = SerializeAttachmentsForRequest(inputArtifacts, {
-            ExcludeArtifactIDs: componentAndSnapshotIDs,
-        });
+        const attachments = await this.buildAttachments(inputArtifacts, artifacts, {
+            DataSharingLevel: dataSharingLevel,
+        }, contextUser);
 
         // Process messages: filter delegation messages and enrich with metadata
         const processedMessages = this.processMessages(messages);
@@ -697,6 +712,48 @@ export class SkipSDK {
         };
 
         return request;
+    }
+
+    /**
+     * Serializes MJ's hydrated input artifacts onto `SkipAPIRequest.attachments` under the organization's
+     * data-sharing level. Artifacts already on `artifacts` are skipped.
+     */
+    private async buildAttachments(
+        inputArtifacts: HydratedInputArtifact[] | undefined,
+        artifacts: SkipAPIArtifact[],
+        settings: { DataSharingLevel: SkipDataSharingLevel },
+        contextUser: UserInfo,
+    ): Promise<SkipAPIAttachment[]> {
+        if (!inputArtifacts || inputArtifacts.length === 0) return [];
+        return SerializeAttachmentsForRequest(inputArtifacts, {
+            ExcludeArtifactIDs: new Set(artifacts.map((a) => a.id.toLowerCase())),
+            Policy: {
+                ...settings,
+                UserUploadVersionIDs: await this.loadUserUploadVersionIDs(inputArtifacts, contextUser),
+            },
+        });
+    }
+
+    /**
+     * The input artifacts' version IDs (lower-cased) that MJ created from a user's upload: the ones a
+     * `MJ: Conversation Detail Attachments` row points at. A failed lookup returns none, so every version
+     * is then treated as agent output and gated by the data-sharing level (fail closed).
+     */
+    private async loadUserUploadVersionIDs(inputArtifacts: HydratedInputArtifact[], contextUser: UserInfo): Promise<Set<string>> {
+        const versionIds = [...new Set(inputArtifacts.map((a) => a.versionId?.trim().toLowerCase()))].filter(isValidUUID);
+        if (versionIds.length === 0) return new Set<string>();
+
+        const result = await new RunView().RunView<{ ArtifactVersionID: string }>({
+            EntityName: 'MJ: Conversation Detail Attachments',
+            ExtraFilter: `ArtifactVersionID IN ('${versionIds.join("','")}')`,
+            Fields: ['ArtifactVersionID'],
+            ResultType: 'simple',
+        }, contextUser);
+        if (!result.Success) {
+            LogError(`[SkipSDK] Could not load uploaded-file links; treating all attachments as agent output: ${result.ErrorMessage}`);
+            return new Set<string>();
+        }
+        return new Set((result.Results ?? []).map((r) => r.ArtifactVersionID?.toLowerCase()).filter(isValidUUID));
     }
 
     /**

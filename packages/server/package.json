@@ -54,6 +54,7 @@
     "@memberjunction/sql-dialect": "^6.1.5",
     "@memberjunction/sql-parser": "^6.1.5",
     "@memberjunction/sqlserver-dataprovider": "^6.1.5",
+    "@memberjunction/storage": "^6.1.5",
     "class-validator": "^0.14.1",
     "express": "^5.2.1",
     "graphql-type-json": "^0.3.2",

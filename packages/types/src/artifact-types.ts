@@ -165,7 +165,7 @@ export type SkipAPIAttachmentEncoding = 'utf8' | 'base64';
  * never conflates uploaded files with Skip component specs.
  */
 export interface SkipAPIAttachment {
-    /** MJ Artifact ID (or stable identifier for this attachment). */
+    /** MJ Artifact ID, or a stable content-hash identifier when the host MJ sends no artifact ID (MJ 6.1.x). */
     id: string;
     /** MJ ArtifactVersion ID used for reference fetches and deduplication. */
     versionId: string;
@@ -185,9 +185,15 @@ export interface SkipAPIAttachment {
     sizeBytes: number;
     /** Encoding of `content` when inlined on the request. */
     contentEncoding?: SkipAPIAttachmentEncoding;
-    /** File content (UTF-8 text or base64 bytes) when within the inline wire cap. */
+    /**
+     * File content (UTF-8 text or base64 bytes) when within the inline wire cap. Omitted, with no
+     * `fetchByReference`, when the organization's data-sharing level or `allowUploadedFileReads` withholds it.
+     */
     content?: string;
-    /** True when `content` was omitted due to the inline cap and Skip should fetch via `GetSkipArtifactContent`. */
+    /**
+     * True when `content` was omitted due to the inline cap and Skip should fetch via `GetSkipArtifactContent`.
+     * Only set when `versionId` is a real MJ Artifact Version ID.
+     */
     fetchByReference?: boolean;
     /** True when the file exceeded the maximum supported size and cannot be fetched. */
     exceedsSizeLimit?: boolean;
@@ -197,7 +203,10 @@ export interface SkipAPIAttachment {
 
 /** Input for the client `GetSkipArtifactContent` callback resolver (used for attachments above the inline wire cap). */
 export interface GetSkipArtifactContentInput {
+    /** The `MJ: Artifact Versions` record to read. */
     ArtifactVersionID: string;
+    /** The conversation the version is linked to; the read runs as this conversation's owner. */
+    ConversationID: string;
 }
 
 /** Result returned by the client `GetSkipArtifactContent` callback resolver. */

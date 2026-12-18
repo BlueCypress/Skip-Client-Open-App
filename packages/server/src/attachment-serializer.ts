@@ -3,14 +3,20 @@
  * into the `SkipAPIAttachment[]` wire shape sent on `SkipAPIRequest.attachments`.
  *
  * Keeps non-component uploaded files and other agents' artifacts separate from
- * `SkipAPIRequest.artifacts` (which holds Skip's own Component specs and Data Snapshots).
+ * `SkipAPIRequest.artifacts` (which holds Skip's own Component specs and Data Snapshots), and applies
+ * the organization's data-sharing level before any content leaves. Uploaded files always carry their
+ * bytes: Skip parses them in code, and its `allowUploadedFileReads` flag decides whether a model may read them.
  */
 
+import { createHash } from 'node:crypto';
 import type { InputArtifact } from '@memberjunction/ai-core-plus';
+import { DoesDataSharingAllowRows } from '@askskip/settings';
 import type {
+    SkipAPIArtifact,
     SkipAPIAttachment,
     SkipAPIAttachmentEncoding,
     SkipAPIAttachmentSource,
+    SkipDataSharingLevel,
 } from '@askskip/types';
 
 /** Maximum size (unencoded bytes) for a single attachment to be inlined on the request body. */
@@ -23,6 +29,10 @@ export const MAX_TOTAL_INLINE_ATTACHMENT_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
 
 const DATA_URL_BASE64_PREFIX = /^data:([^;,]+);base64,/i;
+
+const DATA_SNAPSHOT_TYPE = 'data snapshot';
+
+const OCTET_STREAM = 'application/octet-stream';
 
 const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
     pdf: 'application/pdf',
@@ -59,19 +69,6 @@ const ARTIFACT_TYPE_MIME_MAP: Readonly<Record<string, string>> = {
     html: 'text/html',
 };
 
-const TEXT_MIME_PREFIXES = ['text/', 'application/json', 'application/xml', 'application/javascript'];
-
-export interface SerializeAttachmentsOptions {
-    /** Artifact IDs already sent in `SkipAPIRequest.artifacts` (Skip Components & Data Snapshots). */
-    readonly ExcludeArtifactIDs?: ReadonlySet<string>;
-    /** Override inline per-file cap (bytes) — defaults to {@link MAX_INLINE_ATTACHMENT_BYTES}. */
-    readonly MaxInlineBytes?: number;
-    /** Override inline total cap (bytes) — defaults to {@link MAX_TOTAL_INLINE_ATTACHMENT_BYTES}. */
-    readonly MaxTotalInlineBytes?: number;
-    /** Override hard per-file cap (bytes) — defaults to {@link MAX_ATTACHMENT_BYTES}. */
-    readonly MaxBytes?: number;
-}
-
 /**
  * Infers a MIME type from explicit metadata, filename extension, or MJ artifact type name.
  */
@@ -96,148 +93,259 @@ export function InferAttachmentMimeType(
         return ARTIFACT_TYPE_MIME_MAP[typeKey];
     }
 
-    return 'application/octet-stream';
+    return OCTET_STREAM;
 }
 
-/** True when a MIME type represents UTF-8 text rather than binary bytes. */
-export function IsTextMimeType(mimeType: string): boolean {
-    const lower = mimeType.toLowerCase().split(';')[0].trim();
-    return TEXT_MIME_PREFIXES.some((prefix) => lower.startsWith(prefix)) || lower.endsWith('+json') || lower.endsWith('+xml');
+/** Whether `content` is a `data:<mime>;base64,` URL; returns the MIME and the base64 body when it is. */
+export function ParseBase64DataUrl(content: string): { MimeType: string; Base64Body: string } | null {
+    const match = DATA_URL_BASE64_PREFIX.exec(content);
+    if (!match) return null;
+    return { MimeType: match[1], Base64Body: content.slice(match[0].length) };
 }
 
 /**
- * Normalizes an `InputArtifact`'s content into `{ content, encoding, sizeBytes, detectedMimeType }`.
- * Handles raw `Buffer`s, `data:<mime>;base64,...` strings, and plain UTF-8 strings.
+ * An attachment's content, measured but not yet encoded for the wire. `Body` is converted to its wire
+ * form only after the size and policy checks pass, so an oversized or withheld file is never re-encoded.
  */
-function normalizeContent(
-    raw: string | Buffer,
-    mimeType: string,
-): { Content: string; Encoding: SkipAPIAttachmentEncoding; SizeBytes: number; DetectedMimeType?: string } {
-    if (Buffer.isBuffer(raw)) {
-        if (IsTextMimeType(mimeType)) {
-            const text = raw.toString('utf8');
-            return { Content: text, Encoding: 'utf8', SizeBytes: raw.byteLength };
-        }
-        return { Content: raw.toString('base64'), Encoding: 'base64', SizeBytes: raw.byteLength };
-    }
+interface MeasuredContent {
+    readonly SizeBytes: number;
+    readonly Encoding: SkipAPIAttachmentEncoding;
+    readonly Body: string | Buffer;
+    readonly DetectedMimeType?: string;
+}
 
-    const dataUrlMatch = DATA_URL_BASE64_PREFIX.exec(raw);
-    if (dataUrlMatch) {
-        const base64Body = raw.slice(dataUrlMatch[0].length);
-        const decodedSize = Buffer.byteLength(base64Body, 'base64');
+/**
+ * Measures content without converting it. A `Buffer` is sent as base64; a `data:` URL string is already
+ * base64; any other string is UTF-8 text. MJ's `AgentRunner` turns binary data URLs into `Buffer`s
+ * (`ExtractBase64FromDataUrl`), so a plain string is never raw base64 bytes.
+ */
+function measureContent(raw: string | Buffer): MeasuredContent {
+    if (Buffer.isBuffer(raw)) {
+        return { SizeBytes: raw.byteLength, Encoding: 'base64', Body: raw };
+    }
+    const dataUrl = ParseBase64DataUrl(raw);
+    if (dataUrl) {
         return {
-            Content: base64Body,
+            SizeBytes: Buffer.byteLength(dataUrl.Base64Body, 'base64'),
             Encoding: 'base64',
-            SizeBytes: decodedSize,
-            DetectedMimeType: dataUrlMatch[1],
+            Body: dataUrl.Base64Body,
+            DetectedMimeType: dataUrl.MimeType,
         };
     }
+    return { SizeBytes: Buffer.byteLength(raw, 'utf8'), Encoding: 'utf8', Body: raw };
+}
 
-    if (!IsTextMimeType(mimeType)) {
-        // Binary MIME stored as raw base64 string (e.g. after ExtractBase64FromDataUrl).
-        const decodedSize = Buffer.byteLength(raw, 'base64');
-        return { Content: raw, Encoding: 'base64', SizeBytes: decodedSize };
-    }
+/** A plain string MJ could not type is still text, so it is labelled `text/plain`, not `application/octet-stream`. */
+function resolveMimeType(artifact: HydratedInputArtifact, measured: MeasuredContent): string {
+    if (measured.DetectedMimeType) return measured.DetectedMimeType;
+    const inferred = InferAttachmentMimeType(artifact.mimeType, artifact.name, artifact.typeName);
+    return inferred === OCTET_STREAM && measured.Encoding === 'utf8' ? 'text/plain' : inferred;
+}
 
-    return {
-        Content: raw,
-        Encoding: 'utf8',
-        SizeBytes: Buffer.byteLength(raw, 'utf8'),
-    };
+function encodeForWire(measured: MeasuredContent): string {
+    return Buffer.isBuffer(measured.Body) ? measured.Body.toString('base64') : measured.Body;
 }
 
 /** Excluded artifact types that belong on `SkipAPIRequest.artifacts`, not `attachments`. */
 function isExcludedArtifactType(typeName: string | undefined): boolean {
     const lower = typeName?.trim().toLowerCase();
-    return lower === 'component' || lower === 'data snapshot';
+    return lower === 'component' || lower === DATA_SNAPSHOT_TYPE;
 }
 
 /**
- * Superset of MJ's `InputArtifact` including metadata fields added in MJ 6.2+
- * (`artifactId`, `versionId`, `versionNumber`, `sourceName`) so this package
- * compiles cleanly against `@memberjunction/ai-core-plus` >= 6.1.5 while reading
- * the full metadata at runtime on newer MJ hosts.
+ * Superset of MJ's `InputArtifact` including metadata fields added after MJ 6.1
+ * (`artifactId`, `versionId`, `versionNumber` in 6.2; `trustLevel`, `sourceName` in `next`) so this
+ * package compiles against `@memberjunction/ai-core-plus` >= 6.1.5 while reading the full metadata
+ * at runtime on newer MJ hosts.
  */
 export interface HydratedInputArtifact extends InputArtifact {
     artifactId?: string;
     versionId?: string;
     versionNumber?: number;
+    /** MJ `next`: output trust classification when the artifact came from an action or external source. */
+    trustLevel?: string;
+    /** MJ `next`: provenance of untrusted content, e.g. `'action:Web Search'`. */
     sourceName?: string;
 }
 
-function resolveAttachmentSource(artifact: HydratedInputArtifact): SkipAPIAttachmentSource {
-    // MJ tags agent-created artifacts with `sourceName` when produced by another agent.
-    return artifact.sourceName ? 'agent_output' : 'user_upload';
+/**
+ * What the client lets leave it for a conversation's attachments. Below full data sharing only real
+ * user uploads may carry content; everything else (other agents' outputs, SQL-backed data artifacts)
+ * is sent as metadata only. Uploads are not gated here: Skip still parses them in code when
+ * `allowUploadedFileReads` is off, and keeps their contents away from models itself.
+ */
+export interface AttachmentContentPolicy {
+    readonly DataSharingLevel: SkipDataSharingLevel;
+    /**
+     * Lower-cased `MJ: Artifact Versions` IDs that a `MJ: Conversation Detail Attachments` row points at:
+     * the versions MJ created from a user's upload. Any other version is treated as agent output.
+     */
+    readonly UserUploadVersionIDs: ReadonlySet<string>;
+}
+
+export interface SerializeAttachmentsOptions {
+    /** Which attachments may carry content on the wire. */
+    readonly Policy: AttachmentContentPolicy;
+    /** Artifact IDs already sent in `SkipAPIRequest.artifacts` (Skip Components & Data Snapshots). */
+    readonly ExcludeArtifactIDs?: ReadonlySet<string>;
+    /** Override inline per-file cap (bytes) — defaults to {@link MAX_INLINE_ATTACHMENT_BYTES}. */
+    readonly MaxInlineBytes?: number;
+    /** Override inline total cap (bytes) — defaults to {@link MAX_TOTAL_INLINE_ATTACHMENT_BYTES}. */
+    readonly MaxTotalInlineBytes?: number;
+    /** Override hard per-file cap (bytes) — defaults to {@link MAX_ATTACHMENT_BYTES}. */
+    readonly MaxBytes?: number;
+}
+
+interface AttachmentSourceClassification {
+    readonly Source: SkipAPIAttachmentSource;
+    /** False when MJ gave no `versionId` (MJ 6.1.x), so the client cannot tell an upload from agent output. */
+    readonly Known: boolean;
 }
 
 /**
- * Converts hydrated MJ `InputArtifact[]` into `SkipAPIAttachment[]`, enforcing
- * per-file and per-request inline wire caps and flagging oversized files for
- * reference fetch (`GetSkipArtifactContent`) or hard rejection.
+ * Classifies an attachment by where its version came from. MJ's `sourceName`/`trustLevel` mark untrusted
+ * action output (never an upload); otherwise a version is a user upload only when an upload row points at it.
+ */
+function classifySource(artifact: HydratedInputArtifact, policy: AttachmentContentPolicy): AttachmentSourceClassification {
+    if (artifact.trustLevel || artifact.sourceName) return { Source: 'agent_output', Known: true };
+    const versionId = artifact.versionId?.trim().toLowerCase();
+    if (!versionId) return { Source: 'agent_output', Known: false };
+    return { Source: policy.UserUploadVersionIDs.has(versionId) ? 'user_upload' : 'agent_output', Known: true };
+}
+
+/**
+ * Whether the policy lets an attachment's content leave the client. Uploads always go; agent output
+ * and content of unknown provenance (which may be row data) need full data sharing. Shared with the
+ * `GetSkipArtifactContent` resolver so a fetch can never return what the request withheld.
+ */
+export function CanSendAttachmentContent(
+    source: SkipAPIAttachmentSource,
+    provenanceKnown: boolean,
+    policy: Pick<AttachmentContentPolicy, 'DataSharingLevel'>,
+): boolean {
+    if (provenanceKnown && source === 'user_upload') return true;
+    return DoesDataSharingAllowRows(policy.DataSharingLevel);
+}
+
+/**
+ * An ID that stays the same across turns for an attachment MJ sent without an `artifactId`
+ * (MJ 6.1.x): a truncated sha256 of its name, type and content, never its position in the list.
+ */
+function stableFallbackID(artifact: HydratedInputArtifact): string {
+    const hash = createHash('sha256');
+    hash.update(artifact.name ?? '');
+    hash.update('\0');
+    hash.update(artifact.typeName ?? '');
+    hash.update('\0');
+    hash.update(artifact.content ?? '');
+    return `inline-attachment-${hash.digest('hex').slice(0, 32)}`;
+}
+
+interface SerializeState {
+    TotalInlineBytes: number;
+    readonly SeenKeys: Set<string>;
+}
+
+interface ResolvedLimits {
+    readonly MaxInline: number;
+    readonly MaxTotalInline: number;
+    readonly MaxBytes: number;
+}
+
+/**
+ * Converts hydrated MJ `InputArtifact[]` into `SkipAPIAttachment[]`, enforcing the content policy and
+ * the per-file and per-request inline wire caps. `fetchByReference` is set only for an attachment with
+ * a real `versionId` whose content the policy allows, since `GetSkipArtifactContent` reads by version.
  */
 export function SerializeAttachmentsForRequest(
     inputArtifacts: readonly HydratedInputArtifact[] | undefined,
-    options: SerializeAttachmentsOptions = {},
+    options: SerializeAttachmentsOptions,
 ): SkipAPIAttachment[] {
     if (!inputArtifacts || inputArtifacts.length === 0) return [];
 
-    const excluded = options.ExcludeArtifactIDs;
-    const maxInline = options.MaxInlineBytes ?? MAX_INLINE_ATTACHMENT_BYTES;
-    const maxTotalInline = options.MaxTotalInlineBytes ?? MAX_TOTAL_INLINE_ATTACHMENT_BYTES;
-    const maxBytes = options.MaxBytes ?? MAX_ATTACHMENT_BYTES;
-
+    const limits: ResolvedLimits = {
+        MaxInline: options.MaxInlineBytes ?? MAX_INLINE_ATTACHMENT_BYTES,
+        MaxTotalInline: options.MaxTotalInlineBytes ?? MAX_TOTAL_INLINE_ATTACHMENT_BYTES,
+        MaxBytes: options.MaxBytes ?? MAX_ATTACHMENT_BYTES,
+    };
+    const state: SerializeState = { TotalInlineBytes: 0, SeenKeys: new Set<string>() };
     const result: SkipAPIAttachment[] = [];
-    let totalInlineBytes = 0;
-    const seenKeys = new Set<string>();
 
-    for (let i = 0; i < inputArtifacts.length; i++) {
-        const artifact = inputArtifacts[i];
-        if (!artifact) continue;
-        if (isExcludedArtifactType(artifact.typeName)) continue;
-        if (artifact.artifactId && excluded?.has(artifact.artifactId.toLowerCase())) continue;
-
-        const id = artifact.artifactId || `inline-attachment-${i + 1}`;
-        const versionId = artifact.versionId || id;
-        const dedupKey = `${id.toLowerCase()}:${versionId.toLowerCase()}`;
-        if (seenKeys.has(dedupKey)) continue;
-        seenKeys.add(dedupKey);
-
-        const initialMime = InferAttachmentMimeType(artifact.mimeType, artifact.name, artifact.typeName);
-        const normalized = normalizeContent(artifact.content ?? '', initialMime);
-        const mimeType = normalized.DetectedMimeType || initialMime;
-        const sizeBytes = normalized.SizeBytes;
-
-        const base: SkipAPIAttachment = {
-            id,
-            versionId,
-            versionNumber: artifact.versionNumber ?? 1,
-            name: artifact.name || 'Attachment',
-            fileName: artifact.name || undefined,
-            artifactTypeName: artifact.typeName || 'File',
-            mimeType,
-            sizeBytes,
-            source: resolveAttachmentSource(artifact),
-        };
-
-        if (sizeBytes > maxBytes) {
-            result.push({ ...base, exceedsSizeLimit: true });
-            continue;
-        }
-
-        const fitsInline = sizeBytes <= maxInline && (totalInlineBytes + sizeBytes) <= maxTotalInline;
-        if (fitsInline) {
-            totalInlineBytes += sizeBytes;
-            result.push({
-                ...base,
-                contentEncoding: normalized.Encoding,
-                content: normalized.Content,
-            });
-        } else if (artifact.versionId) {
-            result.push({ ...base, fetchByReference: true });
-        } else {
-            result.push({ ...base, exceedsSizeLimit: true });
-        }
+    for (const artifact of inputArtifacts) {
+        if (!artifact || isExcludedArtifactType(artifact.typeName)) continue;
+        if (artifact.artifactId && options.ExcludeArtifactIDs?.has(artifact.artifactId.toLowerCase())) continue;
+        const attachment = serializeOne(artifact, options.Policy, limits, state);
+        if (attachment) result.push(attachment);
     }
-
     return result;
+}
+
+function serializeOne(
+    artifact: HydratedInputArtifact,
+    policy: AttachmentContentPolicy,
+    limits: ResolvedLimits,
+    state: SerializeState,
+): SkipAPIAttachment | null {
+    const id = artifact.artifactId || stableFallbackID(artifact);
+    const versionId = artifact.versionId || id;
+    const dedupKey = `${id.toLowerCase()}:${versionId.toLowerCase()}`;
+    if (state.SeenKeys.has(dedupKey)) return null;
+    state.SeenKeys.add(dedupKey);
+
+    const measured = measureContent(artifact.content ?? '');
+    const classification = classifySource(artifact, policy);
+    const base: SkipAPIAttachment = {
+        id,
+        versionId,
+        versionNumber: artifact.versionNumber ?? 1,
+        name: artifact.name || 'Attachment',
+        fileName: artifact.name || undefined,
+        artifactTypeName: artifact.typeName || 'File',
+        mimeType: resolveMimeType(artifact, measured),
+        sizeBytes: measured.SizeBytes,
+        source: classification.Source,
+    };
+    const canSend = CanSendAttachmentContent(classification.Source, classification.Known, policy);
+    return placeContent(base, measured, canSend, Boolean(artifact.versionId), limits, state);
+}
+
+/**
+ * Decides how an attachment travels: over the hard cap it is flagged and empty; withheld by policy it is
+ * metadata only (no content, no fetch); otherwise inline when it fits, by reference when it has a real
+ * version to fetch, and flagged as unavailable when it has neither.
+ */
+function placeContent(
+    base: SkipAPIAttachment,
+    measured: MeasuredContent,
+    canSend: boolean,
+    hasVersionId: boolean,
+    limits: ResolvedLimits,
+    state: SerializeState,
+): SkipAPIAttachment {
+    if (measured.SizeBytes > limits.MaxBytes) return { ...base, exceedsSizeLimit: true };
+    if (!canSend) return base;
+
+    const fitsInline = measured.SizeBytes <= limits.MaxInline
+        && (state.TotalInlineBytes + measured.SizeBytes) <= limits.MaxTotalInline;
+    if (fitsInline) {
+        state.TotalInlineBytes += measured.SizeBytes;
+        return { ...base, contentEncoding: measured.Encoding, content: encodeForWire(measured) };
+    }
+    if (hasVersionId) return { ...base, fetchByReference: true };
+    return { ...base, exceedsSizeLimit: true };
+}
+
+/**
+ * Empties the content of Data Snapshot artifacts below full data sharing. A snapshot's content is the
+ * rows a user captured, so it reaches Skip only when the organization shares sample rows.
+ */
+export function WithholdDataSnapshotContent(
+    artifacts: SkipAPIArtifact[],
+    dataSharingLevel: SkipDataSharingLevel,
+): SkipAPIArtifact[] {
+    if (DoesDataSharingAllowRows(dataSharingLevel)) return artifacts;
+    return artifacts.map((artifact) => {
+        if (artifact.artifactType?.name?.trim().toLowerCase() !== DATA_SNAPSHOT_TYPE) return artifact;
+        return { ...artifact, versions: artifact.versions.map((version) => ({ ...version, content: '' })) };
+    });
 }
