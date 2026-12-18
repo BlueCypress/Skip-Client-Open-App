@@ -74,6 +74,7 @@
           @let diff = GetPendingDiff(agentRow);
           @let dirty = HasPendingChanges(agentRow);
           @let saving = SavingAgentID === agentRow.AgentID;
+          @let openToEveryone = ShowsOpenToEveryone(agentRow);
 
           <section class="skip-admin-card">
             <div class="skip-admin-card-header">
@@ -123,6 +124,13 @@
               </div>
             }
 
+            @if (openToEveryone) {
+              <p class="skip-admin-muted skip-admin-open-note">
+                <i class="fa-solid fa-globe"></i>
+                Every role can run this agent today. Check the roles that should keep access to restrict it.
+              </p>
+            }
+
             <div class="skip-admin-role-table-wrapper">
               <table class="skip-admin-role-table">
                 <thead>
@@ -140,6 +148,7 @@
                           #roleCheckbox
                           type="checkbox"
                           [checked]="IsRoleSelected(agentRow.AgentID, grant.RoleID)"
+                          [indeterminate]="openToEveryone"
                           [disabled]="!Capabilities.CanEdit || saving"
                           [attr.aria-label]="'Allow role ' + grant.RoleName + ' to run ' + agentRow.AgentName"
                           (change)="OnRoleToggle(agentRow.AgentID, grant.RoleID, roleCheckbox.checked)"
@@ -147,6 +156,9 @@
                       </td>
                       <td class="skip-admin-role-name">{{ grant.RoleName }}</td>
                       <td class="skip-admin-role-notes">
+                        @if (openToEveryone) {
+                          <span class="skip-admin-note-chip skip-admin-note-chip-muted">Everyone (open)</span>
+                        }
                         @if (grant.ImpliedByEditOrDelete) {
                           <span class="skip-admin-note-chip">
                             Has Edit/Delete permission (still permits running)

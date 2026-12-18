@@ -198,6 +198,16 @@
   white-space: nowrap;
 }
 
+.skip-admin-unsaved-chip {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  background: var(--mj-status-warning-bg, color-mix(in srgb, var(--mj-status-warning, #d97706) 12%, var(--mj-bg-surface, #ffffff)));
+  color: var(--mj-status-warning-text, var(--mj-text-primary, #92400e));
+}
+
 .skip-admin-confirm-box {
   padding: 14px 16px;
   border-radius: 6px;

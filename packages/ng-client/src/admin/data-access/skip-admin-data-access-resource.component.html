@@ -312,6 +312,9 @@
                       <button kendoButton size="small" fillMode="outline" (click)="InspectEntityFields(entity)">
                         Fields
                       </button>
+                      @if (HasPendingFieldEditsFor(entity.TargetKey)) {
+                        <span class="skip-admin-unsaved-chip">Unsaved field edits</span>
+                      }
                     </td>
                   </tr>
                 }

@@ -2,9 +2,12 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
+    HasSkipAdministratorRole,
     GetExposedQueryCategoryResolutionOperation,
     PromoteSkipQueryOperation,
     skipclientExposedQueryCategoryEntity,
+    type PromoteSkipQueryOutput,
+    type GetExposedQueryCategoryResolutionOutput,
     type SkipQueryCategoryExposureResolution,
     type SkipQueryCategoryExposureSource,
     type SkipQueryCategoryOverrideState,
@@ -14,14 +17,21 @@ import { MJQueryEntity, ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { HasSkipAdministratorRole } from '../skip-admin.helpers.js';
+import {
+    ApplyEntityDiff,
+    DescribeError,
+    FormatEntityDiffFailure,
+    type EntityDiffWriters,
+} from '../skip-admin.helpers.js';
 import {
     APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
     ComputeExposedCategoryOverrideDiff,
+    GetPromoteTargetCategories,
     GetSkipQueryMutationGuard,
     QUERIES_ENTITY_NAME,
+    ReconcileCategoryOverridesAfterReload,
     SKIP_QUERY_MOVE_BLOCKED_REASON,
     type ExposedCategoryOverrideDiff,
     type QueryPageCapabilities,
@@ -32,6 +42,9 @@ import {
 
 export const EXPOSED_QUERY_CATEGORIES_ENTITY_NAME = 'Skip Client: Exposed Query Categories';
 
+type CategoryCreate = ExposedCategoryOverrideDiff['ToCreate'][number];
+type CategoryUpdate = ExposedCategoryOverrideDiff['ToUpdate'][number];
+
 /**
  * Skip Admin — Queries page (`SkipAdminQueriesResource`, #68 / #80).
  *
@@ -39,7 +52,9 @@ export const EXPOSED_QUERY_CATEGORIES_ENTITY_NAME = 'Skip Client: Exposed Query 
  * - Fetches category exposure resolution and unmatched config entries from the
  *   `SkipAdmin.GetExposedQueryCategoryResolution` Remote Operation (never re-computed in the browser).
  * - Persists explicit per-category overrides (`expose` / `hide` / `inherit`) via
- *   `Skip Client: Exposed Query Categories` entity objects so MJAPI enforces permissions.
+ *   `Skip Client: Exposed Query Categories` entity objects so MJAPI enforces permissions. Unsaved override
+ *   edits survive saves, promotes and deletes (and rows a failed save did not write); only the header Refresh
+ *   discards them.
  * - Displays the exposed query catalog and `Skip/*` review queue with atomic server-side
  *   promote-as-copy (`SkipAdmin.PromoteSkipQuery`) and guarded delete flows via `MJ: Queries`.
  */
@@ -85,6 +100,8 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
     public IsPromoting = false;
     public PromoteError: string | null = null;
     public PromoteSuccess: string | null = null;
+    /** Warnings the server returned with the last promoted copy; shown next to `PromoteSuccess`. */
+    public PromoteWarnings: readonly string[] = [];
 
     // Delete confirmation state
     public DeletingRow: SkipAdminQueryRow | null = null;
@@ -110,56 +127,9 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         return 'fa-solid fa-code';
     }
 
+    /** Header Refresh: reloads everything and discards unsaved category override edits. */
     public async LoadData(): Promise<void> {
-        this.IsLoading = true;
-        this.LoadError = null;
-        this.PromotingRow = null;
-        this.DeletingRow = null;
-        this.NotifyLoadStarted();
-
-        try {
-            const md = new Metadata();
-            const currentUser = md.CurrentUser;
-
-            this.IsSkipAdministrator = HasSkipAdministratorRole(currentUser);
-            if (!this.IsSkipAdministrator) {
-                this.CategoryResolutions = [];
-                this.UnmatchedConfiguredCategories = [];
-                return;
-            }
-
-            this.evaluatePermissions(md);
-
-            const resolutionResult = await new GetExposedQueryCategoryResolutionOperation().Execute({});
-            if (!resolutionResult.Success || !resolutionResult.Output) {
-                this.LoadError =
-                    resolutionResult.ErrorMessage ||
-                    'Failed to load query category exposure resolution from SkipAdmin.GetExposedQueryCategoryResolution.';
-                return;
-            }
-
-            this.CategoryResolutions = resolutionResult.Output.Categories ?? [];
-            this.UnmatchedConfiguredCategories = resolutionResult.Output.UnmatchedConfiguredCategories ?? [];
-            this.resetDesiredOverrides();
-
-            const loadQueriesError = await this.loadQueriesIfAllowed(md);
-            if (loadQueriesError) {
-                this.LoadError = loadQueriesError;
-                return;
-            }
-
-            this.CatalogView = BuildSkipAdminQueryCatalogView(
-                this.allQueries,
-                this.CategoryResolutions,
-                this.UnmatchedConfiguredCategories,
-            );
-        } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.IsLoading = false;
-            this.NotifyLoadComplete();
-            this.RefreshView();
-        }
+        await this.loadPage(false);
     }
 
     public GetOverrideState(categoryId: string): SkipQueryCategoryOverrideState {
@@ -213,36 +183,31 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         this.CategorySaveSuccess = null;
         this.RefreshView();
 
-        let failedMessage: string | null = null;
-        try {
-            failedMessage = await this.applyCategoryOverrideDiff(diff);
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.IsSavingCategories = false;
-        }
+        const result = await ApplyEntityDiff(diff, this.categoryOverrideWriters());
+        this.IsSavingCategories = false;
 
-        await this.LoadData();
-
-        if (failedMessage) {
-            this.CategorySaveError = failedMessage;
-        } else {
-            this.CategorySaveSuccess = 'Saved exposed query category overrides.';
-        }
+        await this.loadPage(true);
+        this.CategorySaveError = result.Success ? null : FormatEntityDiffFailure(result);
+        this.CategorySaveSuccess = result.Success ? 'Saved exposed query category overrides.' : null;
         this.RefreshView();
     }
 
     // ── Promote (copy) Skip/* query ──────────────────────────────────────────
 
+    /** Categories the promoting query can be copied into: never `Skip/*`, never the source's own category. */
+    public get PromoteTargetCategories(): SkipQueryCategoryExposureResolution[] {
+        return this.PromotingRow ? GetPromoteTargetCategories(this.CategoryResolutions, this.PromotingRow.Query.CategoryID) : [];
+    }
+
     public StartPromote(row: SkipAdminQueryRow): void {
         if (!this.QueryCapabilities.CanPromote.Allowed) return;
         this.PromotingRow = row;
         this.PromoteQueryName = row.Query.Name;
-        const firstNonSkip = this.CategoryResolutions.find((c) => !c.CategoryPath.toLowerCase().startsWith('skip'));
-        this.PromoteTargetCategoryID = firstNonSkip?.CategoryID ?? this.CategoryResolutions[0]?.CategoryID ?? '';
+        this.PromoteTargetCategoryID = this.PromoteTargetCategories[0]?.CategoryID ?? '';
         this.PromoteApproveImmediately = false;
         this.PromoteError = null;
         this.PromoteSuccess = null;
+        this.PromoteWarnings = [];
         this.DeletingRow = null;
     }
 
@@ -254,12 +219,9 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
     public async ConfirmPromote(): Promise<void> {
         if (!this.PromotingRow || !this.QueryCapabilities.CanPromote.Allowed || this.IsPromoting) return;
 
-        const trimmedName = this.PromoteQueryName.trim();
-        const trimmedTarget = this.PromoteTargetCategoryID.trim();
-        if (!trimmedName || !trimmedTarget) {
-            this.PromoteError = !trimmedName
-                ? 'A non-empty query name is required to promote a query.'
-                : 'TargetCategoryID is required to promote a query.';
+        const inputError = this.validatePromoteInput();
+        if (inputError) {
+            this.PromoteError = inputError;
             this.RefreshView();
             return;
         }
@@ -267,40 +229,20 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         this.IsPromoting = true;
         this.PromoteError = null;
         this.PromoteSuccess = null;
+        this.PromoteWarnings = [];
         this.RefreshView();
 
-        const sourceRow = this.PromotingRow;
-        let failedMessage: string | null = null;
-        let promotedName = trimmedName;
-        let promotedStatus: 'Approved' | 'Pending' = 'Pending';
-
-        try {
-            const result = await new PromoteSkipQueryOperation().Execute({
-                SourceQueryID: sourceRow.Query.ID,
-                TargetCategoryID: trimmedTarget,
-                Name: trimmedName,
-                ApproveImmediately: this.PromoteApproveImmediately && this.QueryCapabilities.CanApprove.Allowed,
-            });
-            if (!result.Success || !result.Output) {
-                failedMessage = result.ErrorMessage || 'Failed to promote query.';
-            } else {
-                promotedName = result.Output.Name;
-                promotedStatus = result.Output.Status;
-            }
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.IsPromoting = false;
-        }
-
-        if (failedMessage) {
-            this.PromoteError = failedMessage;
+        const outcome = await this.executePromote(this.PromotingRow);
+        this.IsPromoting = false;
+        if (outcome.Error !== null || !outcome.Output) {
+            this.PromoteError = outcome.Error;
             this.RefreshView();
             return;
         }
 
-        await this.LoadData();
-        this.PromoteSuccess = `Promoted copy "${promotedName}" created (${promotedStatus}).`;
+        await this.loadPage(true);
+        this.PromoteSuccess = `Promoted copy "${outcome.Output.Name}" created (${outcome.Output.Status}).`;
+        this.PromoteWarnings = outcome.Output.Warnings ?? [];
         this.RefreshView();
     }
 
@@ -340,7 +282,7 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
                 failedMessage = entity.LatestResult?.CompleteMessage || `Failed to delete "${target.Query.Name}".`;
             }
         } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : String(err);
+            failedMessage = DescribeError(err);
         } finally {
             this.IsDeleting = false;
         }
@@ -351,12 +293,110 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
             return;
         }
 
-        await this.LoadData();
+        await this.loadPage(true);
         this.DeleteSuccess = `Deleted query "${target.Query.Name}".`;
         this.RefreshView();
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
+
+    /**
+     * Loads the page. `preserveEdits` keeps unsaved category override edits (after a save, promote or delete);
+     * the header Refresh passes false and resets them to the server state.
+     */
+    private async loadPage(preserveEdits: boolean): Promise<void> {
+        this.IsLoading = true;
+        this.LoadError = null;
+        this.PromotingRow = null;
+        this.DeletingRow = null;
+        this.NotifyLoadStarted();
+
+        try {
+            const md = new Metadata();
+            if (!this.canLoadPage(md)) return;
+            const resolution = await this.fetchCategoryResolution();
+            if (!resolution) return;
+            this.applyCategoryResolution(resolution, preserveEdits);
+
+            const loadQueriesError = await this.loadQueriesIfAllowed(md);
+            if (loadQueriesError) {
+                this.LoadError = loadQueriesError;
+                return;
+            }
+            this.CatalogView = BuildSkipAdminQueryCatalogView(this.allQueries, this.CategoryResolutions, this.UnmatchedConfiguredCategories);
+        } catch (err: unknown) {
+            this.LoadError = DescribeError(err);
+        } finally {
+            this.IsLoading = false;
+            this.NotifyLoadComplete();
+            this.RefreshView();
+        }
+    }
+
+    /** Sets the role and permission flags; false when the user is not a Skip Administrator. */
+    private canLoadPage(md: Metadata): boolean {
+        this.IsSkipAdministrator = HasSkipAdministratorRole(md.CurrentUser);
+        if (!this.IsSkipAdministrator) {
+            this.CategoryResolutions = [];
+            this.UnmatchedConfiguredCategories = [];
+            return false;
+        }
+        this.evaluatePermissions(md);
+        return true;
+    }
+
+    /** Fetches the server's category exposure resolution; `null` (with `LoadError` set) when it fails. */
+    private async fetchCategoryResolution(): Promise<GetExposedQueryCategoryResolutionOutput | null> {
+        const result = await new GetExposedQueryCategoryResolutionOperation().Execute({});
+        if (result.Success && result.Output) return result.Output;
+        this.LoadError =
+            result.ErrorMessage ||
+            'Failed to load query category exposure resolution from SkipAdmin.GetExposedQueryCategoryResolution.';
+        return null;
+    }
+
+    private applyCategoryResolution(output: GetExposedQueryCategoryResolutionOutput, preserveEdits: boolean): void {
+        const previousResolutions = this.CategoryResolutions;
+        this.CategoryResolutions = output.Categories ?? [];
+        this.UnmatchedConfiguredCategories = output.UnmatchedConfiguredCategories ?? [];
+        if (preserveEdits) {
+            this.desiredOverrides = ReconcileCategoryOverridesAfterReload(
+                previousResolutions,
+                this.desiredOverrides,
+                this.CategoryResolutions,
+            );
+        } else {
+            this.resetDesiredOverrides();
+        }
+    }
+
+    /** Why the promote form can't be submitted, or `null` when it can. */
+    private validatePromoteInput(): string | null {
+        if (!this.PromoteQueryName.trim()) return 'A non-empty query name is required to promote a query.';
+        const target = this.PromoteTargetCategoryID.trim().toLowerCase();
+        if (!target) return 'TargetCategoryID is required to promote a query.';
+        if (!this.PromoteTargetCategories.some((c) => c.CategoryID.toLowerCase() === target)) {
+            return 'Choose a target category outside Skip/* that is not the query\'s current category.';
+        }
+        return null;
+    }
+
+    private async executePromote(
+        sourceRow: SkipAdminQueryRow,
+    ): Promise<{ readonly Output: PromoteSkipQueryOutput | null; readonly Error: string | null }> {
+        try {
+            const result = await new PromoteSkipQueryOperation().Execute({
+                SourceQueryID: sourceRow.Query.ID,
+                TargetCategoryID: this.PromoteTargetCategoryID.trim(),
+                Name: this.PromoteQueryName.trim(),
+                ApproveImmediately: this.PromoteApproveImmediately && this.QueryCapabilities.CanApprove.Allowed,
+            });
+            if (result.Success && result.Output) return { Output: result.Output, Error: null };
+            return { Output: null, Error: result.ErrorMessage || 'Failed to promote query.' };
+        } catch (err: unknown) {
+            return { Output: null, Error: DescribeError(err) };
+        }
+    }
 
     private evaluatePermissions(md: Metadata): void {
         const currentUser = md.CurrentUser;
@@ -413,43 +453,28 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
         return null;
     }
 
-    private async applyCategoryOverrideDiff(diff: ExposedCategoryOverrideDiff): Promise<string | null> {
+    /** Entity writes for `Skip Client: Exposed Query Categories`, naming each row by its category path in messages. */
+    private categoryOverrideWriters(): EntityDiffWriters<skipclientExposedQueryCategoryEntity, CategoryCreate, CategoryUpdate> {
+        const pathByCategoryID = new Map(this.CategoryResolutions.map((c) => [c.CategoryID.toLowerCase(), c.CategoryPath]));
+        const pathByRowID = new Map(
+            this.CategoryResolutions.flatMap((c): Array<[string, string]> => (c.OverrideRowID ? [[c.OverrideRowID.toLowerCase(), c.CategoryPath]] : [])),
+        );
+        const label = (path: string | undefined, fallbackID: string): string => `category "${path ?? fallbackID}"`;
         const md = new Metadata();
-        for (const item of diff.ToCreate) {
-            const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
-                EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
-            );
-            entity.NewRecord();
-            entity.QueryCategoryID = item.QueryCategoryID;
-            entity.IsExposed = item.IsExposed;
-            if (!(await entity.Save())) {
-                return entity.LatestResult?.CompleteMessage || 'Failed to create exposed category override.';
-            }
-        }
-        for (const item of diff.ToUpdate) {
-            const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
-                EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
-            );
-            if (!(await entity.Load(item.ID))) {
-                return `Failed to load exposed category override ${item.ID} for update.`;
-            }
-            entity.IsExposed = item.IsExposed;
-            if (!(await entity.Save())) {
-                return entity.LatestResult?.CompleteMessage || 'Failed to update exposed category override.';
-            }
-        }
-        for (const id of diff.ToDelete) {
-            const entity = await md.GetEntityObject<skipclientExposedQueryCategoryEntity>(
-                EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
-            );
-            if (!(await entity.Load(id))) {
-                return `Failed to load exposed category override ${id} for deletion.`;
-            }
-            if (!(await entity.Delete())) {
-                return entity.LatestResult?.CompleteMessage || 'Failed to delete exposed category override.';
-            }
-        }
-        return null;
+        return {
+            CreateEntity: () => md.GetEntityObject<skipclientExposedQueryCategoryEntity>(EXPOSED_QUERY_CATEGORIES_ENTITY_NAME),
+            SetCreateFields: (entity, item) => {
+                entity.QueryCategoryID = item.QueryCategoryID;
+                entity.IsExposed = item.IsExposed;
+            },
+            GetUpdateID: (item) => item.ID,
+            SetUpdateFields: (entity, item) => {
+                entity.IsExposed = item.IsExposed;
+            },
+            DescribeCreate: (item) => label(pathByCategoryID.get(item.QueryCategoryID.toLowerCase()), item.QueryCategoryID),
+            DescribeUpdate: (item) => label(pathByCategoryID.get(item.QueryCategoryID.toLowerCase()), item.QueryCategoryID),
+            DescribeDelete: (id) => label(pathByRowID.get(id.toLowerCase()), id),
+        };
     }
 
     private resetDesiredOverrides(): void {

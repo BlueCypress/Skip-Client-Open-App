@@ -186,6 +186,18 @@
   color: var(--mj-status-warning-text, var(--mj-text-primary, #92400e));
 }
 
+.skip-admin-note-chip-muted {
+  background: var(--mj-bg-surface-sunken, var(--mj-bg-surface, #f8fafc));
+  color: var(--mj-text-secondary, #64748b);
+}
+
+.skip-admin-open-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
 .skip-admin-losing-access {
   margin-top: 6px;
 }

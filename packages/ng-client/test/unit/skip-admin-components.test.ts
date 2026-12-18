@@ -4,6 +4,9 @@
  * - Data Access: preserving unsaved edits in untouched sections when saving one section + app-schema source label
  * - Queries: Promote-as-Copy delegating to `SkipAdmin.PromoteSkipQuery` and surfacing server failures
  * - Settings: displaying `ModelsLoadError` on `GetSkipLocalModelSummaries` failure and passing real `CompositeKey`
+ * - Saves keep unsaved edits elsewhere (Access per agent, Queries across promote/delete) and, after a partly failed
+ *   save, keep the rows that were not written and say exactly what was saved (Access, Data Access, Settings)
+ * - Data Access drops stale fields responses and keeps field edits per entity
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { CompositeKey } from '@memberjunction/core';
@@ -340,6 +343,7 @@ describe('Skip Admin Angular resource component behaviors (#85)', () => {
                     Status: 'Approved',
                     CopiedPermissionCount: 1,
                     CopiedQuerySQLCount: 1,
+                    Warnings: [],
                 },
             });
 
@@ -373,4 +377,346 @@ describe('Skip Admin Angular resource component behaviors (#85)', () => {
             expect(key.GetValueByFieldName('ID')).toBe('prompt-123');
         });
     });
+
+    describe('SkipAdminAccessResourceComponent — saving one agent keeps the others\' edits; partial failures say what was saved', () => {
+        it('resets only the saved agent, keeps other agents pending, and reports a partly failed save precisely', async () => {
+            const perms: Array<Record<string, unknown>> = [
+                { ID: 'p-1', AgentID: SKIP_AGENT_ID, RoleID: 'r-dev', UserID: null, CanView: false, CanRun: true, CanEdit: false, CanDelete: false },
+                { ID: 'p-2', AgentID: 'a-sub', RoleID: 'r-dev', UserID: null, CanView: false, CanRun: true, CanEdit: false, CanDelete: false },
+            ];
+            let nextPermID = 3;
+            mocks.runViews.mockImplementation(async () => [
+                {
+                    Success: true,
+                    Results: [
+                        { ID: SKIP_AGENT_ID, Name: 'Skip', Description: null, DriverClass: 'SkipProxyAgent', OwnerUserID: null, ParentID: null },
+                        { ID: 'a-sub', Name: 'Skip Local Data', Description: null, DriverClass: 'LoopAgent', OwnerUserID: null, ParentID: SKIP_AGENT_ID },
+                    ],
+                },
+                {
+                    Success: true,
+                    Results: [
+                        { ID: 'r-dev', Name: 'Developer' },
+                        { ID: 'r-exec', Name: 'Executives' },
+                        { ID: 'r-fin', Name: 'Finance' },
+                        { ID: 'r-ui', Name: 'UI' },
+                    ],
+                },
+                { Success: true, Results: perms.map((p) => ({ ...p })) },
+            ]);
+            mocks.getEntityObject.mockImplementation(async () => {
+                const entity = createFakeWritableEntity();
+                entity['Save'] = vi.fn(async () => {
+                    if (entity['RoleID'] === 'r-ui') {
+                        entity['LatestResult'] = { CompleteMessage: 'UI save rejected' };
+                        return false;
+                    }
+                    perms.push({ ID: `p-${nextPermID++}`, AgentID: entity['AgentID'], RoleID: entity['RoleID'], UserID: null, CanView: false, CanRun: true, CanEdit: false, CanDelete: false });
+                    return true;
+                });
+                return entity;
+            });
+
+            const component = new SkipAdminAccessResourceComponent();
+            await component.LoadData();
+            const row = (agentId: string) => component.AgentRows.find((r) => r.AgentID === agentId)!;
+
+            // Unsaved edits on both agents; save only Skip.
+            component.OnRoleToggle('a-sub', 'r-exec', true);
+            component.OnRoleToggle(SKIP_AGENT_ID, 'r-exec', true);
+            component.RequestSave(row(SKIP_AGENT_ID));
+            await vi.waitFor(() => expect(component.SaveSuccessByAgent.get(SKIP_AGENT_ID)).toBeDefined());
+
+            expect(component.HasPendingChanges(row(SKIP_AGENT_ID))).toBe(false);
+            expect(component.IsRoleSelected(SKIP_AGENT_ID, 'r-exec')).toBe(true);
+            // The sub-agent's unsaved selection survived the reload.
+            expect(component.IsRoleSelected('a-sub', 'r-exec')).toBe(true);
+            expect(component.HasPendingChanges(row('a-sub'))).toBe(true);
+
+            // Partly failed save: Finance is created, UI is rejected.
+            component.OnRoleToggle(SKIP_AGENT_ID, 'r-fin', true);
+            component.OnRoleToggle(SKIP_AGENT_ID, 'r-ui', true);
+            component.RequestSave(row(SKIP_AGENT_ID));
+            await vi.waitFor(() => expect(component.SaveErrorByAgent.get(SKIP_AGENT_ID)).toBeDefined());
+
+            expect(component.SaveErrorByAgent.get(SKIP_AGENT_ID)).toBe(
+                'Saved Finance; failed on UI: UI save rejected. "Skip" is now restricted to: Developer, Executives, Finance.',
+            );
+            // The failed role stays selected so the admin can retry just that row.
+            expect(component.IsRoleSelected(SKIP_AGENT_ID, 'r-ui')).toBe(true);
+            expect(component.GetPendingDiff(row(SKIP_AGENT_ID)).ToCreate.map((c) => c.RoleID)).toEqual(['r-ui']);
+            expect(component.HasPendingChanges(row('a-sub'))).toBe(true);
+
+            // Header Refresh discards every unsaved selection.
+            await component.LoadData();
+            expect(component.HasPendingChanges(row('a-sub'))).toBe(false);
+            expect(component.HasPendingChanges(row(SKIP_AGENT_ID))).toBe(false);
+        });
+
+        it('shows an open agent as runnable by everyone until a role is checked, without writing anything', async () => {
+            mocks.runViews.mockResolvedValue([
+                { Success: true, Results: [{ ID: SKIP_AGENT_ID, Name: 'Skip', DriverClass: 'SkipProxyAgent', ParentID: null }] },
+                { Success: true, Results: [{ ID: 'r-dev', Name: 'Developer' }, { ID: 'r-ui', Name: 'UI' }] },
+                { Success: true, Results: [] },
+            ]);
+
+            const component = new SkipAdminAccessResourceComponent();
+            await component.LoadData();
+            const skipRow = component.AgentRows[0];
+
+            expect(component.ShowsOpenToEveryone(skipRow)).toBe(true);
+            expect(component.HasPendingChanges(skipRow)).toBe(false);
+
+            component.OnRoleToggle(skipRow.AgentID, 'r-dev', true);
+            expect(component.ShowsOpenToEveryone(skipRow)).toBe(false);
+            component.OnRoleToggle(skipRow.AgentID, 'r-dev', false);
+            expect(component.ShowsOpenToEveryone(skipRow)).toBe(true);
+            expect(mocks.getEntityObject).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('SkipAdminDataAccessResourceComponent — field requests and per-entity pending edits', () => {
+        const entityRow = (id: string, name: string) => ({
+            TargetKey: id, Name: name, SchemaName: 'dbo', EffectiveIncluded: true, InheritedIncluded: true,
+            Source: 'default' as const, OverrideState: 'inherit' as const, OverrideRowID: null,
+        });
+
+        it('drops a stale fields response, keeps field edits per entity, and saves only the shown entity\'s fields', async () => {
+            const fieldStates = new Map<string, 'inherit' | 'exclude'>();
+            const fieldsFor = (entityId: string) =>
+                ['f1', 'f2'].map((f) => {
+                    const key = `${entityId}-${f}`;
+                    const state = fieldStates.get(key) ?? 'inherit';
+                    return {
+                        TargetKey: key, Name: f.toUpperCase(), SchemaName: null, EffectiveIncluded: state === 'inherit',
+                        InheritedIncluded: true, Source: (state === 'exclude' ? 'field-row' : 'default') as 'field-row' | 'default',
+                        OverrideState: state, OverrideRowID: state === 'exclude' ? `fr-${key}` : null,
+                    };
+                });
+            let deferred: Array<{ EntityID: string; Release: () => void }> | null = null;
+            mocks.execEntityCatalogResolution.mockImplementation(async (input?: unknown) => {
+                const entityId = (input as { EntityID?: string } | undefined)?.EntityID;
+                if (deferred && entityId) {
+                    const queue = deferred;
+                    await new Promise<void>((resolve) => queue.push({ EntityID: entityId, Release: resolve }));
+                }
+                return {
+                    Success: true,
+                    Output: {
+                        Schemas: [],
+                        Entities: [entityRow('e-a', 'Accounts'), entityRow('e-b', 'Benefits')],
+                        Fields: entityId ? fieldsFor(entityId) : [],
+                    },
+                };
+            });
+            const savedFieldIDs: string[] = [];
+            mocks.getEntityObject.mockImplementation(async () => {
+                const entity = createFakeWritableEntity();
+                entity['Save'] = vi.fn(async () => {
+                    savedFieldIDs.push(String(entity['EntityFieldID']));
+                    fieldStates.set(String(entity['EntityFieldID']), 'exclude');
+                    return true;
+                });
+                return entity;
+            });
+
+            const component = new SkipAdminDataAccessResourceComponent();
+            await component.LoadData();
+            const [entityA, entityB] = component.Entities;
+
+            // Click A then B; B's response arrives first, then A's stale one.
+            deferred = [];
+            const loadA = component.InspectEntityFields(entityA);
+            const loadB = component.InspectEntityFields(entityB);
+            await vi.waitFor(() => expect(deferred).toHaveLength(2));
+            deferred[1].Release();
+            await loadB;
+            deferred[0].Release();
+            await loadA;
+            deferred = null;
+
+            expect(component.SelectedEntity?.TargetKey).toBe('e-b');
+            expect(component.Fields.map((f) => f.TargetKey)).toEqual(['e-b-f1', 'e-b-f2']);
+            expect(component.IsLoadingFields).toBe(false);
+
+            // Edit B, switch to A: B's edit is kept aside, not lost.
+            component.OnFieldOverrideChange('e-b-f1', 'exclude');
+            await component.InspectEntityFields(entityA);
+            expect(component.HasPendingFieldEditsFor('e-b')).toBe(true);
+            expect(component.HasFieldChanges()).toBe(false);
+
+            // Save Fields on A writes only A's field.
+            component.OnFieldOverrideChange('e-a-f2', 'exclude');
+            await component.SaveFieldOverrides();
+            expect(component.FieldSaveSuccess).toContain('Accounts');
+            expect(savedFieldIDs).toEqual(['e-a-f2']);
+
+            // Back to B: the edit is restored.
+            await component.InspectEntityFields(entityB);
+            expect(component.GetFieldOverride('e-b-f1')).toBe('exclude');
+            expect(component.HasFieldChanges()).toBe(true);
+
+            // Header Refresh discards it.
+            await component.LoadData();
+            expect(component.GetFieldOverride('e-b-f1')).toBe('inherit');
+            expect(component.HasPendingFieldEditsFor('e-b')).toBe(false);
+        });
+
+        it('after a partly failed save keeps the rows that were not written and says what was saved', async () => {
+            const entityStates = new Map<string, 'inherit' | 'exclude'>();
+            const entities = [entityRow('e-1', 'Members'), entityRow('e-2', 'Secrets'), entityRow('e-3', 'Payroll')];
+            mocks.execEntityCatalogResolution.mockImplementation(async () => ({
+                Success: true,
+                Output: {
+                    Schemas: [],
+                    Entities: entities.map((e) => {
+                        const state = entityStates.get(e.TargetKey) ?? 'inherit';
+                        return { ...e, OverrideState: state, OverrideRowID: state === 'exclude' ? `er-${e.TargetKey}` : null };
+                    }),
+                    Fields: [],
+                },
+            }));
+            mocks.getEntityObject.mockImplementation(async () => {
+                const entity = createFakeWritableEntity();
+                entity['Save'] = vi.fn(async () => {
+                    if (entity['EntityID'] === 'e-2') {
+                        entity['LatestResult'] = { CompleteMessage: 'Secrets rule rejected' };
+                        return false;
+                    }
+                    entityStates.set(String(entity['EntityID']), 'exclude');
+                    return true;
+                });
+                return entity;
+            });
+
+            const component = new SkipAdminDataAccessResourceComponent();
+            await component.LoadData();
+            for (const id of ['e-1', 'e-2', 'e-3']) component.OnEntityOverrideChange(id, 'exclude');
+
+            await component.SaveEntityOverrides();
+
+            expect(component.EntitySaveSuccess).toBeNull();
+            expect(component.EntitySaveError).toBe(
+                'Saved entity rule "Members"; failed on entity rule "Secrets": Secrets rule rejected. Not saved: entity rule "Payroll".',
+            );
+            expect(['e-1', 'e-2', 'e-3'].map((id) => component.GetEntityOverride(id))).toEqual(['exclude', 'exclude', 'exclude']);
+            expect(component.GetEntityDiff().ToCreate.map((c) => c.TargetKey)).toEqual(['e-2', 'e-3']);
+        });
+    });
+
+    describe('SkipAdminQueriesResourceComponent — promote targets, warnings, and unsaved overrides', () => {
+        it('offers only non-Skip targets, shows server warnings, and keeps unsaved overrides across promote and delete', async () => {
+            const category = (id: string, path: string) => ({
+                CategoryID: id, CategoryPath: path, EffectiveExposed: false, InheritedExposed: false,
+                Source: 'none' as const, OverrideState: 'inherit' as const, OverrideRowID: null,
+            });
+            mocks.execExposedCategoryResolution.mockResolvedValue({
+                Success: true,
+                Output: {
+                    Categories: [
+                        category('cat-golden', 'Golden-Queries'),
+                        category('cat-reports', 'Reports'),
+                        category('cat-skip', 'Skip/Sales'),
+                        category('cat-skip-root', 'Skip'),
+                    ],
+                    UnmatchedConfiguredCategories: [],
+                },
+            });
+            mocks.runView.mockResolvedValue({
+                Success: true,
+                Results: [{ ID: 'q-skip-1', Name: 'Monthly Sales', CategoryID: 'cat-skip', Category: 'Skip/Sales', SQL: 'SELECT 1', Status: 'Approved', Reusable: true }],
+            });
+            mocks.getEntityObject.mockImplementation(async () => createFakeWritableEntity());
+
+            const component = new SkipAdminQueriesResourceComponent();
+            await component.LoadData();
+            component.OnOverrideChange('cat-reports', 'expose');
+
+            const skipRow = component.CatalogView.SkipReviewQueries[0];
+            component.StartPromote(skipRow);
+            expect(component.PromoteTargetCategories.map((c) => c.CategoryID)).toEqual(['cat-golden', 'cat-reports']);
+            expect(component.PromoteTargetCategoryID).toBe('cat-golden');
+
+            // A Skip-generated target is refused before calling the server.
+            component.PromoteTargetCategoryID = 'cat-skip-root';
+            await component.ConfirmPromote();
+            expect(component.PromoteError).toContain('outside Skip/*');
+            expect(mocks.execPromoteSkipQuery).not.toHaveBeenCalled();
+
+            component.PromoteTargetCategoryID = 'cat-reports';
+            component.PromoteApproveImmediately = true;
+            mocks.execPromoteSkipQuery.mockResolvedValueOnce({
+                Success: true,
+                Output: {
+                    PromotedQueryID: 'q-new',
+                    Name: 'Monthly Sales',
+                    TargetCategoryID: 'cat-reports',
+                    Status: 'Pending',
+                    CopiedPermissionCount: 0,
+                    CopiedQuerySQLCount: 0,
+                    Warnings: ['The copy was left Pending: its parameters did not extract like the source\'s.'],
+                },
+            });
+            await component.ConfirmPromote();
+            expect(component.PromoteSuccess).toContain('(Pending)');
+            expect(component.PromoteWarnings).toEqual(['The copy was left Pending: its parameters did not extract like the source\'s.']);
+            expect(component.GetOverrideState('cat-reports')).toBe('expose');
+            expect(component.HasCategoryChanges()).toBe(true);
+
+            component.RequestDelete(component.CatalogView.SkipReviewQueries[0]);
+            await component.ConfirmDelete();
+            expect(component.DeleteSuccess).toContain('Monthly Sales');
+            expect(component.GetOverrideState('cat-reports')).toBe('expose');
+
+            // Header Refresh discards the unsaved override.
+            await component.LoadData();
+            expect(component.GetOverrideState('cat-reports')).toBe('inherit');
+            expect(component.HasCategoryChanges()).toBe(false);
+        });
+    });
+
+    describe('SkipAdminSettingsResourceComponent — partly failed save', () => {
+        it('keeps the values that were not saved and says exactly what was', async () => {
+            const settingRows: Array<{ ID: string; Key: string; Value: string }> = [];
+            mocks.runView.mockImplementation(async () => ({ Success: true, Results: settingRows.map((r) => ({ ...r })) }));
+            mocks.execGetLocalModelSummaries.mockResolvedValue({ Success: true, Output: { SubAgents: [] } });
+            mocks.getEntityObject.mockImplementation(async () => {
+                const entity = createFakeWritableEntity();
+                entity['Save'] = vi.fn(async () => {
+                    if (entity['Key'] === 'skipLocalMaxRows') {
+                        entity['LatestResult'] = { CompleteMessage: 'maxRows rejected' };
+                        return false;
+                    }
+                    settingRows.push({ ID: `s-${settingRows.length + 1}`, Key: String(entity['Key']), Value: String(entity['Value']) });
+                    return true;
+                });
+                return entity;
+            });
+
+            const component = new SkipAdminSettingsResourceComponent();
+            await component.LoadData();
+            const defaultMaxRows = component.FormState.SkipLocalMaxRows;
+
+            component.OnIncludeAgentNotesChange(false);
+            component.OnMaxRowsChange(123);
+            component.OnColumnMaxLengthChange(77);
+            await component.SaveSettings();
+
+            expect(component.SaveSuccess).toBeNull();
+            expect(component.SaveError).toBe(
+                'Saved "includeAgentNotes"; failed on "skipLocalMaxRows": maxRows rejected. Not saved: "skipLocalColumnMaxLength".',
+            );
+            expect(settingRows.map((r) => r.Key)).toEqual(['includeAgentNotes']);
+            expect(component.FormState.IncludeAgentNotes).toBe(false);
+            expect(component.FormState.SkipLocalMaxRows).toBe(123);
+            expect(component.FormState.SkipLocalColumnMaxLength).toBe(77);
+            expect(component.HasPendingChanges).toBe(true);
+
+            // Header Refresh shows only what is stored.
+            await component.LoadData();
+            expect(component.FormState.IncludeAgentNotes).toBe(false);
+            expect(component.FormState.SkipLocalMaxRows).toBe(defaultMaxRows);
+        });
+    });
 });
+

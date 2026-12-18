@@ -1,19 +1,30 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Metadata, RunView } from '@memberjunction/core';
+import { HasSkipAdministratorRole } from '@askskip/core-entities';
+import { Metadata, RunView, type RunViewParams } from '@memberjunction/core';
 import { MJAIAgentPermissionEntity, ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { HasSkipAdministratorRole } from '../skip-admin.helpers.js';
+import {
+    ApplyEntityDiff,
+    DescribeError,
+    FormatEntityDiffFailure,
+    type EntityDiffResult,
+    type EntityDiffWriters,
+} from '../skip-admin.helpers.js';
 import {
     AI_AGENT_PERMISSIONS_ENTITY_NAME,
     AI_AGENTS_ENTITY_NAME,
     BuildRoleAccessMatrix,
     CheckAgentPermissionCapabilities,
     ComputeRoleAccessDiff,
+    DescribeAgentAccess,
+    GetEffectiveRunRoleIDs,
+    IsAgentOpenToEveryone,
     OPEN_TO_RESTRICTED_WARNING,
+    ReconcileRoleSelectionsAfterReload,
     RESTRICTED_TO_OPEN_WARNING,
     ROLES_ENTITY_NAME,
     type AccessPageCapabilities,
@@ -23,6 +34,9 @@ import {
     type RoleAccessDiff,
     type SkipManagedAgent,
 } from './skip-access.logic.js';
+
+type RoleCreate = RoleAccessDiff['ToCreate'][number];
+type RoleUpdate = RoleAccessDiff['ToUpdate'][number];
 
 /**
  * Skip Admin — Access page (`SkipAdminAccessResource`, #66 / #80).
@@ -82,81 +96,9 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         return 'fa-solid fa-user-shield';
     }
 
+    /** Header Refresh: reloads every agent and discards all unsaved selections. */
     public async LoadData(): Promise<void> {
-        this.IsLoading = true;
-        this.LoadError = null;
-        this.ConfirmOpenAgentID = null;
-        this.ConfirmRestrictAgentID = null;
-        this.NotifyLoadStarted();
-
-        try {
-            const md = new Metadata();
-            const currentUser = md.CurrentUser;
-
-            this.IsSkipAdministrator = HasSkipAdministratorRole(currentUser);
-            if (!this.IsSkipAdministrator) {
-                this.AgentRows = [];
-                return;
-            }
-
-            const agentPermRights = md.EntityByName(AI_AGENT_PERMISSIONS_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            const agentsReadRight = md.EntityByName(AI_AGENTS_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            const rolesReadRight = md.EntityByName(ROLES_ENTITY_NAME)?.GetUserPermisions(currentUser);
-
-            this.Capabilities = CheckAgentPermissionCapabilities(agentPermRights, agentsReadRight, rolesReadRight);
-            if (!this.Capabilities.CanLoad) {
-                this.AgentRows = [];
-                return;
-            }
-
-            const rv = new RunView();
-            const [agentsResult, rolesResult, permsResult] = await rv.RunViews([
-                {
-                    EntityName: AI_AGENTS_ENTITY_NAME,
-                    Fields: ['ID', 'Name', 'Description', 'DriverClass', 'OwnerUserID', 'ParentID'],
-                    OrderBy: 'Name ASC',
-                    ResultType: 'simple',
-                },
-                {
-                    EntityName: ROLES_ENTITY_NAME,
-                    Fields: ['ID', 'Name'],
-                    OrderBy: 'Name ASC',
-                    ResultType: 'simple',
-                },
-                {
-                    EntityName: AI_AGENT_PERMISSIONS_ENTITY_NAME,
-                    // Load all four flags so revoking CanRun never deletes a row holding CanView/CanEdit/CanDelete (#66).
-                    Fields: ['ID', 'AgentID', 'RoleID', 'UserID', 'CanView', 'CanRun', 'CanEdit', 'CanDelete'],
-                    ResultType: 'simple',
-                },
-            ]);
-
-            if (!agentsResult.Success) {
-                this.LoadError = agentsResult.ErrorMessage || `Failed to load ${AI_AGENTS_ENTITY_NAME}.`;
-                return;
-            }
-            if (!rolesResult.Success) {
-                this.LoadError = rolesResult.ErrorMessage || `Failed to load ${ROLES_ENTITY_NAME}.`;
-                return;
-            }
-            if (!permsResult.Success) {
-                this.LoadError = permsResult.ErrorMessage || `Failed to load ${AI_AGENT_PERMISSIONS_ENTITY_NAME}.`;
-                return;
-            }
-
-            const agents = (agentsResult.Results ?? []) as SkipManagedAgent[];
-            const roles = (rolesResult.Results ?? []) as MJRoleSummary[];
-            const permissions = this.mapPermissionRows((permsResult.Results ?? []) as Array<Record<string, unknown>>);
-
-            this.AgentRows = BuildRoleAccessMatrix(agents, roles, permissions);
-            this.resetSelectionsFromRows();
-        } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.IsLoading = false;
-            this.NotifyLoadComplete();
-            this.RefreshView();
-        }
+        await this.loadMatrix(() => this.resetSelectionsFromRows());
     }
 
     public IsRoleSelected(agentId: string, roleId: string): boolean {
@@ -197,14 +139,17 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         return diff.ToCreate.length > 0 || diff.ToUpdate.length > 0 || diff.ToDelete.length > 0;
     }
 
+    /**
+     * True while an open agent (no permission rows, so everyone can run it) has no roles selected.
+     * The template then shows each role as "everyone" rather than as unchecked, without changing what Save writes.
+     */
+    public ShowsOpenToEveryone(agentRow: AgentRoleAccessRow): boolean {
+        const selection = this.selectedRolesByAgent.get(agentRow.AgentID.toLowerCase());
+        return IsAgentOpenToEveryone(agentRow) && (selection?.size ?? 0) === 0;
+    }
+
     public ResetAgent(agentRow: AgentRoleAccessRow): void {
-        const set = new Set<string>();
-        for (const grant of agentRow.RoleGrants) {
-            if (grant.EffectiveCanRun) {
-                set.add(grant.RoleID.toLowerCase());
-            }
-        }
-        this.selectedRolesByAgent.set(agentRow.AgentID.toLowerCase(), set);
+        this.selectedRolesByAgent.set(agentRow.AgentID.toLowerCase(), GetEffectiveRunRoleIDs(agentRow));
         if (this.ConfirmOpenAgentID === agentRow.AgentID) {
             this.ConfirmOpenAgentID = null;
         }
@@ -255,6 +200,79 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         void this.saveAgentDiff(agentRow, diff);
     }
 
+    private async loadMatrix(applySelections: (previousRows: readonly AgentRoleAccessRow[]) => void): Promise<void> {
+        this.IsLoading = true;
+        this.LoadError = null;
+        this.ConfirmOpenAgentID = null;
+        this.ConfirmRestrictAgentID = null;
+        this.NotifyLoadStarted();
+
+        try {
+            const previousRows = this.AgentRows;
+            const rows = this.canLoadPage(new Metadata()) ? await this.fetchAgentRows() : [];
+            if (rows === null) return;
+            this.AgentRows = rows;
+            applySelections(previousRows);
+        } catch (err: unknown) {
+            this.LoadError = DescribeError(err);
+        } finally {
+            this.IsLoading = false;
+            this.NotifyLoadComplete();
+            this.RefreshView();
+        }
+    }
+
+    /** Sets the role and permission flags; false when the user cannot see the matrix at all. */
+    private canLoadPage(md: Metadata): boolean {
+        const currentUser = md.CurrentUser;
+        this.IsSkipAdministrator = HasSkipAdministratorRole(currentUser);
+        if (!this.IsSkipAdministrator) return false;
+
+        this.Capabilities = CheckAgentPermissionCapabilities(
+            md.EntityByName(AI_AGENT_PERMISSIONS_ENTITY_NAME)?.GetUserPermisions(currentUser),
+            md.EntityByName(AI_AGENTS_ENTITY_NAME)?.GetUserPermisions(currentUser),
+            md.EntityByName(ROLES_ENTITY_NAME)?.GetUserPermisions(currentUser),
+        );
+        return this.Capabilities.CanLoad;
+    }
+
+    /** Loads agents, roles and permission rows; `null` (with `LoadError` set) when a view fails. */
+    private async fetchAgentRows(): Promise<AgentRoleAccessRow[] | null> {
+        const [agentsResult, rolesResult, permsResult] = await new RunView().RunViews(this.buildMatrixViews());
+        const failed = [
+            { Result: agentsResult, EntityName: AI_AGENTS_ENTITY_NAME },
+            { Result: rolesResult, EntityName: ROLES_ENTITY_NAME },
+            { Result: permsResult, EntityName: AI_AGENT_PERMISSIONS_ENTITY_NAME },
+        ].find((v) => !v.Result.Success);
+        if (failed) {
+            this.LoadError = failed.Result.ErrorMessage || `Failed to load ${failed.EntityName}.`;
+            return null;
+        }
+
+        const agents = (agentsResult.Results ?? []) as SkipManagedAgent[];
+        const roles = (rolesResult.Results ?? []) as MJRoleSummary[];
+        const permissions = this.mapPermissionRows((permsResult.Results ?? []) as Array<Record<string, unknown>>);
+        return BuildRoleAccessMatrix(agents, roles, permissions);
+    }
+
+    private buildMatrixViews(): RunViewParams[] {
+        return [
+            {
+                EntityName: AI_AGENTS_ENTITY_NAME,
+                Fields: ['ID', 'Name', 'Description', 'DriverClass', 'OwnerUserID', 'ParentID'],
+                OrderBy: 'Name ASC',
+                ResultType: 'simple',
+            },
+            { EntityName: ROLES_ENTITY_NAME, Fields: ['ID', 'Name'], OrderBy: 'Name ASC', ResultType: 'simple' },
+            {
+                EntityName: AI_AGENT_PERMISSIONS_ENTITY_NAME,
+                // Load all four flags so revoking CanRun never deletes a row holding CanView/CanEdit/CanDelete (#66).
+                Fields: ['ID', 'AgentID', 'RoleID', 'UserID', 'CanView', 'CanRun', 'CanEdit', 'CanDelete'],
+                ResultType: 'simple',
+            },
+        ];
+    }
+
     private mapPermissionRows(rows: readonly Record<string, unknown>[]): AIAgentPermissionRecord[] {
         return rows.map(
             (row): AIAgentPermissionRecord => ({
@@ -273,16 +291,16 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
     private resetSelectionsFromRows(): void {
         this.selectedRolesByAgent.clear();
         for (const row of this.AgentRows) {
-            const set = new Set<string>();
-            for (const grant of row.RoleGrants) {
-                if (grant.EffectiveCanRun) {
-                    set.add(grant.RoleID.toLowerCase());
-                }
-            }
-            this.selectedRolesByAgent.set(row.AgentID.toLowerCase(), set);
+            this.selectedRolesByAgent.set(row.AgentID.toLowerCase(), GetEffectiveRunRoleIDs(row));
         }
     }
 
+    /**
+     * Saves one agent's diff. Rows are written one at a time, creates before deletes, so a failure part-way
+     * never leaves fewer roles able to run the agent than the admin chose (see `ApplyEntityDiff`).
+     * Afterwards only the saved agent resets to the server state (on success); every other agent keeps its
+     * unsaved selection, and after a failure the saved agent keeps its selection too so the admin can retry.
+     */
     private async saveAgentDiff(agentRow: AgentRoleAccessRow, diff: RoleAccessDiff): Promise<void> {
         this.SavingAgentID = agentRow.AgentID;
         this.ConfirmOpenAgentID = null;
@@ -291,76 +309,56 @@ export class SkipAdminAccessResourceComponent extends BaseResourceComponent impl
         this.SaveSuccessByAgent.delete(agentRow.AgentID);
         this.RefreshView();
 
-        let failedMessage: string | null = null;
-        try {
-            const md = new Metadata();
-            failedMessage =
-                (await this.createAgentPermissions(md, diff.ToCreate)) ??
-                (await this.updateAgentPermissions(md, diff.ToUpdate)) ??
-                (await this.deleteAgentPermissions(md, diff.ToDelete));
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.SavingAgentID = null;
-        }
+        const result = await ApplyEntityDiff(diff, this.permissionWriters(agentRow));
+        this.SavingAgentID = null;
 
-        await this.LoadData();
+        const previousSelections = new Map(this.selectedRolesByAgent);
+        await this.loadMatrix((previousRows) => {
+            this.selectedRolesByAgent = ReconcileRoleSelectionsAfterReload(
+                previousRows,
+                previousSelections,
+                this.AgentRows,
+                result.Success ? agentRow.AgentID : null,
+            );
+        });
+        this.reportSaveResult(agentRow, result);
+    }
 
-        if (failedMessage) {
-            this.SaveErrorByAgent.set(agentRow.AgentID, failedMessage);
-        } else {
+    private reportSaveResult(agentRow: AgentRoleAccessRow, result: EntityDiffResult): void {
+        if (result.Success) {
             this.SaveSuccessByAgent.set(agentRow.AgentID, `Saved role access changes for ${agentRow.AgentName}.`);
+        } else {
+            const freshRow = this.AgentRows.find((r) => r.AgentID.toLowerCase() === agentRow.AgentID.toLowerCase());
+            const access = freshRow ? ` ${DescribeAgentAccess(freshRow)}` : '';
+            this.SaveErrorByAgent.set(agentRow.AgentID, `${FormatEntityDiffFailure(result)}${access}`);
         }
         this.RefreshView();
     }
 
-    private async createAgentPermissions(
-        md: Metadata,
-        toCreate: RoleAccessDiff['ToCreate'],
-    ): Promise<string | null> {
-        for (const create of toCreate) {
-            const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-            entity.NewRecord();
-            entity.AgentID = create.AgentID;
-            entity.RoleID = create.RoleID;
-            entity.CanView = false;
-            entity.CanRun = true;
-            entity.CanEdit = false;
-            entity.CanDelete = false;
-            if (!(await entity.Save())) {
-                return entity.LatestResult?.CompleteMessage || 'Failed to create agent permission row.';
-            }
-        }
-        return null;
-    }
-
-    private async updateAgentPermissions(
-        md: Metadata,
-        toUpdate: RoleAccessDiff['ToUpdate'],
-    ): Promise<string | null> {
-        for (const update of toUpdate) {
-            const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-            if (!(await entity.Load(update.PermissionID))) {
-                return `Failed to load permission row ${update.PermissionID} for update.`;
-            }
-            entity.CanRun = update.CanRun;
-            if (!(await entity.Save())) {
-                return entity.LatestResult?.CompleteMessage || 'Failed to update agent permission row.';
-            }
-        }
-        return null;
-    }
-
-    private async deleteAgentPermissions(md: Metadata, toDelete: readonly string[]): Promise<string | null> {
-        for (const deleteId of toDelete) {
-            const entity = await md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME);
-            if (!(await entity.Load(deleteId))) {
-                return `Failed to load permission row ${deleteId} for deletion.`;
-            }
-            if (!(await entity.Delete())) {
-                return entity.LatestResult?.CompleteMessage || 'Failed to delete agent permission row.';
-            }
-        }
-        return null;
+    /** Entity writes for `MJ: AI Agent Permissions`, naming each row by its role in save messages. */
+    private permissionWriters(agentRow: AgentRoleAccessRow): EntityDiffWriters<MJAIAgentPermissionEntity, RoleCreate, RoleUpdate> {
+        const roleNameByRoleID = new Map(agentRow.RoleGrants.map((g) => [g.RoleID.toLowerCase(), g.RoleName]));
+        const roleNameByRowID = new Map(
+            agentRow.RoleGrants.flatMap((g) => g.Rows.map((r): [string, string] => [r.ID.toLowerCase(), g.RoleName])),
+        );
+        const md = new Metadata();
+        return {
+            CreateEntity: () => md.GetEntityObject<MJAIAgentPermissionEntity>(AI_AGENT_PERMISSIONS_ENTITY_NAME),
+            SetCreateFields: (entity, item) => {
+                entity.AgentID = item.AgentID;
+                entity.RoleID = item.RoleID;
+                entity.CanView = false;
+                entity.CanRun = true;
+                entity.CanEdit = false;
+                entity.CanDelete = false;
+            },
+            GetUpdateID: (item) => item.PermissionID,
+            SetUpdateFields: (entity, item) => {
+                entity.CanRun = item.CanRun;
+            },
+            DescribeCreate: (item) => roleNameByRoleID.get(item.RoleID.toLowerCase()) ?? item.RoleID,
+            DescribeUpdate: (item) => roleNameByRowID.get(item.PermissionID.toLowerCase()) ?? `permission ${item.PermissionID}`,
+            DescribeDelete: (id) => roleNameByRowID.get(id.toLowerCase()) ?? `permission ${id}`,
+        };
     }
 }

@@ -298,6 +298,16 @@
               <span>{{ PromoteSuccess }}</span>
             </div>
           }
+          @if (PromoteWarnings.length > 0) {
+            <div class="skip-admin-banner skip-admin-banner-warning" role="status">
+              <i class="fa-solid fa-triangle-exclamation"></i>
+              <div>
+                @for (warning of PromoteWarnings; track warning) {
+                  <div>{{ warning }}</div>
+                }
+              </div>
+            </div>
+          }
           @if (DeleteSuccess) {
             <div class="skip-admin-banner skip-admin-banner-success" role="status">
               <i class="fa-solid fa-circle-check"></i>
@@ -322,12 +332,17 @@
                 <label class="skip-admin-field">
                   <span>Target Category</span>
                   <select class="skip-admin-select" [(ngModel)]="PromoteTargetCategoryID" [disabled]="IsPromoting">
-                    @for (cat of CategoryResolutions; track cat.CategoryID) {
+                    @for (cat of PromoteTargetCategories; track cat.CategoryID) {
                       <option [value]="cat.CategoryID">{{ cat.CategoryPath }}</option>
                     }
                   </select>
                 </label>
               </div>
+              @if (PromoteTargetCategories.length === 0) {
+                <p class="skip-admin-muted">
+                  No category outside <code>Skip/*</code> is available. Create a curated category in MJ first.
+                </p>
+              }
               <label class="skip-admin-checkbox-row">
                 <input
                   type="checkbox"

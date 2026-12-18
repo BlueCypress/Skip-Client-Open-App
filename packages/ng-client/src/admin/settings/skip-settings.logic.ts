@@ -225,3 +225,25 @@ export function GetSkipLocalDataSharingNotice(
         ? 'Skip Local is enabled, but because the data-sharing level is below "Schema + profiles + sample rows", row-reading sub-agents, Run Ad-hoc Query, and Execute Code are unavailable.'
         : 'Row-reading Skip Local sub-agents, Run Ad-hoc Query, and Execute Code require data-sharing level "Schema + profiles + sample rows".';
 }
+
+/**
+ * Rebuilds the form after a reload, keeping the admin's unsaved edits: a setting whose form value differed from
+ * what `previousRows` stored keeps the form value; every other setting takes its value from `nextRows`.
+ * After a save, settings that saved now match the server and settings that failed or were not attempted keep
+ * the admin's choice.
+ */
+export function ReconcileSettingsFormAfterReload(
+    previousRows: readonly SkipSettingRowRecord[],
+    desired: SkipAdminSettingsFormState,
+    nextRows: readonly SkipSettingRowRecord[],
+): SkipAdminSettingsFormState {
+    const previousValues = ToSkipClientSettingValues(ParseSettingsFormState(previousRows).State);
+    const desiredValues = ToSkipClientSettingValues(desired);
+    const nextValues = ToSkipClientSettingValues(ParseSettingsFormState(nextRows).State);
+    const mergedRows = SKIP_CLIENT_SETTING_DEFINITIONS.map(({ Key: key }): SkipSettingRowRecord => ({
+        ID: '',
+        Key: key,
+        Value: desiredValues[key] !== previousValues[key] ? desiredValues[key] : nextValues[key],
+    }));
+    return ParseSettingsFormState(mergedRows).State;
+}

@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
+    HasSkipAdministratorRole,
     GetSkipLocalModelSummariesOperation,
     skipclientSettingEntity,
     type SkipLocalSubAgentModelsOutputItem,
@@ -19,7 +20,12 @@ import { ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { HasSkipAdministratorRole } from '../skip-admin.helpers.js';
+import {
+    ApplyEntityDiff,
+    DescribeError,
+    FormatEntityDiffFailure,
+    type EntityDiffWriters,
+} from '../skip-admin.helpers.js';
 import {
     CheckSettingsPageCapabilities,
     ComputeSettingsDiff,
@@ -27,6 +33,7 @@ import {
     GetSkipLocalDataSharingNotice,
     NormalizeSkipLocalDependencies,
     ParseSettingsFormState,
+    ReconcileSettingsFormAfterReload,
     ValidateSettingsFormState,
     type SettingsPageCapabilities,
     type SettingsSaveDiff,
@@ -34,12 +41,17 @@ import {
     type SkipSettingRowRecord,
 } from './skip-settings.logic.js';
 
+type SettingCreate = SettingsSaveDiff['ToCreate'][number];
+type SettingUpdate = SettingsSaveDiff['ToUpdate'][number];
+
 /**
  * Skip Admin — Settings page (`SkipAdminSettingsResource`, #69 / #67 / #80).
  *
  * Thin Angular resource component over `skip-settings.logic.ts` and `@askskip/settings`.
  * - Reads and writes `Skip Client: Settings` exclusively via MJ `RunView` and `skipclientSettingEntity`
  *   (rewriting `Key` as well as `Value` on updates so case-mismatched keys are normalized on save).
+ * - After a save (even a partly failed one) the form keeps the admin's values for settings that were not written;
+ *   only the header Refresh resets the form to the stored values.
  * - Fetches Skip Local sub-agent model summaries read-only via `SkipAdmin.GetSkipLocalModelSummaries`
  *   with direct links to edit the underlying `MJ: AI Prompts` records in MJ Explorer.
  */
@@ -85,70 +97,9 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
         return 'fa-solid fa-gear';
     }
 
+    /** Header Refresh: reloads the stored settings and discards unsaved form edits. */
     public async LoadData(): Promise<void> {
-        this.IsLoading = true;
-        this.LoadError = null;
-        this.ModelsLoadError = null;
-        this.NotifyLoadStarted();
-
-        try {
-            const md = new Metadata();
-            const currentUser = md.CurrentUser;
-
-            this.IsSkipAdministrator = HasSkipAdministratorRole(currentUser);
-            if (!this.IsSkipAdministrator) {
-                this.existingRows = [];
-                this.SubAgentModels = [];
-                return;
-            }
-
-            const settingPerms = md.EntityByName(SKIP_CLIENT_SETTING_ENTITY_NAME)?.GetUserPermisions(currentUser);
-            this.Capabilities = CheckSettingsPageCapabilities(settingPerms);
-            if (!this.Capabilities.CanView) {
-                this.existingRows = [];
-                this.SubAgentModels = [];
-                return;
-            }
-
-            const rv = new RunView();
-            const [settingsResult, modelsResult] = await Promise.all([
-                rv.RunView<Record<string, unknown>>({
-                    EntityName: SKIP_CLIENT_SETTING_ENTITY_NAME,
-                    Fields: ['ID', 'Key', 'Value'],
-                    ResultType: 'simple',
-                }),
-                new GetSkipLocalModelSummariesOperation().Execute({}),
-            ]);
-
-            if (!settingsResult.Success) {
-                this.LoadError = settingsResult.ErrorMessage || `Failed to load ${SKIP_CLIENT_SETTING_ENTITY_NAME}.`;
-                return;
-            }
-
-            this.existingRows = (settingsResult.Results ?? []).map((row): SkipSettingRowRecord => ({
-                ID: String(row['ID'] ?? ''),
-                Key: String(row['Key'] ?? ''),
-                Value: row['Value'] != null ? String(row['Value']) : null,
-            }));
-
-            const parsed = ParseSettingsFormState(this.existingRows);
-            this.FormState = { ...parsed.State };
-            this.ParseWarnings = parsed.Warnings;
-
-            if (modelsResult.Success && modelsResult.Output) {
-                this.SubAgentModels = modelsResult.Output.SubAgents ?? [];
-            } else {
-                this.SubAgentModels = [];
-                this.ModelsLoadError =
-                    modelsResult.ErrorMessage || 'Could not load Skip Local model summaries.';
-            }
-        } catch (err: unknown) {
-            this.LoadError = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.IsLoading = false;
-            this.NotifyLoadComplete();
-            this.RefreshView();
-        }
+        await this.loadPage(false);
     }
 
     public get AllowsRows(): boolean {
@@ -254,59 +205,112 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
         this.SaveSuccess = null;
         this.RefreshView();
 
-        let failedMessage: string | null = null;
-        try {
-            failedMessage = await this.applySettingsDiff(diff);
-        } catch (err: unknown) {
-            failedMessage = err instanceof Error ? err.message : String(err);
-        } finally {
-            this.IsSaving = false;
-        }
+        const result = await ApplyEntityDiff(diff, this.settingWriters());
+        this.IsSaving = false;
 
-        await this.LoadData();
-
-        if (failedMessage) {
-            this.SaveError = failedMessage;
-        } else {
-            this.SaveSuccess = 'Saved Skip settings.';
-        }
+        await this.loadPage(true);
+        this.SaveError = result.Success ? null : FormatEntityDiffFailure(result);
+        this.SaveSuccess = result.Success ? 'Saved Skip settings.' : null;
         this.RefreshView();
     }
 
-    private async applySettingsDiff(diff: SettingsSaveDiff): Promise<string | null> {
+    /**
+     * Loads stored settings and model summaries. `preserveEdits` (after a save) keeps the admin's unsaved form
+     * values; the header Refresh passes false and resets the form to the stored values.
+     */
+    private async loadPage(preserveEdits: boolean): Promise<void> {
+        this.IsLoading = true;
+        this.LoadError = null;
+        this.ModelsLoadError = null;
+        this.NotifyLoadStarted();
+
+        try {
+            if (!this.canLoadPage(new Metadata())) {
+                this.existingRows = [];
+                this.SubAgentModels = [];
+                return;
+            }
+            const [rows, modelsResult] = await Promise.all([this.fetchSettingRows(), new GetSkipLocalModelSummariesOperation().Execute({})]);
+            if (rows === null) return;
+            this.applySettingRows(rows, preserveEdits);
+            this.applyModelSummaries(modelsResult);
+        } catch (err: unknown) {
+            this.LoadError = DescribeError(err);
+        } finally {
+            this.IsLoading = false;
+            this.NotifyLoadComplete();
+            this.RefreshView();
+        }
+    }
+
+    /** Sets the role and permission flags; false when the user cannot view the settings. */
+    private canLoadPage(md: Metadata): boolean {
+        this.IsSkipAdministrator = HasSkipAdministratorRole(md.CurrentUser);
+        if (!this.IsSkipAdministrator) return false;
+        this.Capabilities = CheckSettingsPageCapabilities(
+            md.EntityByName(SKIP_CLIENT_SETTING_ENTITY_NAME)?.GetUserPermisions(md.CurrentUser),
+        );
+        return this.Capabilities.CanView;
+    }
+
+    /** Loads the stored setting rows; `null` (with `LoadError` set) when the view fails. */
+    private async fetchSettingRows(): Promise<SkipSettingRowRecord[] | null> {
+        const settingsResult = await new RunView().RunView<Record<string, unknown>>({
+            EntityName: SKIP_CLIENT_SETTING_ENTITY_NAME,
+            Fields: ['ID', 'Key', 'Value'],
+            ResultType: 'simple',
+        });
+        if (!settingsResult.Success) {
+            this.LoadError = settingsResult.ErrorMessage || `Failed to load ${SKIP_CLIENT_SETTING_ENTITY_NAME}.`;
+            return null;
+        }
+        return (settingsResult.Results ?? []).map((row): SkipSettingRowRecord => ({
+            ID: String(row['ID'] ?? ''),
+            Key: String(row['Key'] ?? ''),
+            Value: row['Value'] != null ? String(row['Value']) : null,
+        }));
+    }
+
+    private applySettingRows(rows: SkipSettingRowRecord[], preserveEdits: boolean): void {
+        const previousRows = this.existingRows;
+        const parsed = ParseSettingsFormState(rows);
+        this.existingRows = rows;
+        this.ParseWarnings = parsed.Warnings;
+        this.FormState = preserveEdits
+            ? ReconcileSettingsFormAfterReload(previousRows, this.FormState, rows)
+            : { ...parsed.State };
+    }
+
+    private applyModelSummaries(modelsResult: Awaited<ReturnType<GetSkipLocalModelSummariesOperation['Execute']>>): void {
+        if (modelsResult.Success && modelsResult.Output) {
+            this.SubAgentModels = modelsResult.Output.SubAgents ?? [];
+        } else {
+            this.SubAgentModels = [];
+            this.ModelsLoadError = modelsResult.ErrorMessage || 'Could not load Skip Local model summaries.';
+        }
+    }
+
+    /** Entity writes for `Skip Client: Settings`, naming each row by its setting key in messages. */
+    private settingWriters(): EntityDiffWriters<skipclientSettingEntity, SettingCreate, SettingUpdate> {
+        const keyByRowID = new Map(this.existingRows.map((r) => [r.ID.toLowerCase(), r.Key]));
         const md = new Metadata();
-        for (const create of diff.ToCreate) {
-            const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
-            entity.NewRecord();
-            entity.Key = create.Key;
-            entity.Value = create.Value;
-            entity.Description = create.Description;
-            if (!(await entity.Save())) {
-                return entity.LatestResult?.CompleteMessage || `Failed to create setting "${create.Key}".`;
-            }
-        }
-        for (const update of diff.ToUpdate) {
-            const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
-            if (!(await entity.Load(update.ID))) {
-                return `Failed to load setting row ${update.ID} for update.`;
-            }
-            // Write Key as well as Value so rows stored in another letter case are normalized (#80).
-            entity.Key = update.Key;
-            entity.Value = update.Value;
-            if (!(await entity.Save())) {
-                return entity.LatestResult?.CompleteMessage || `Failed to update setting "${update.Key}".`;
-            }
-        }
-        for (const deleteId of diff.ToDelete) {
-            const entity = await md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME);
-            if (!(await entity.Load(deleteId))) {
-                return `Failed to load setting row ${deleteId} for deletion.`;
-            }
-            if (!(await entity.Delete())) {
-                return entity.LatestResult?.CompleteMessage || `Failed to reset setting row ${deleteId}.`;
-            }
-        }
-        return null;
+        return {
+            CreateEntity: () => md.GetEntityObject<skipclientSettingEntity>(SKIP_CLIENT_SETTING_ENTITY_NAME),
+            SetCreateFields: (entity, item) => {
+                entity.Key = item.Key;
+                entity.Value = item.Value;
+                entity.Description = item.Description;
+            },
+            GetUpdateID: (item) => item.ID,
+            SetUpdateFields: (entity, item) => {
+                // Write Key as well as Value so rows stored in another letter case are normalized (#80).
+                entity.Key = item.Key;
+                entity.Value = item.Value;
+            },
+            DescribeCreate: (item) => `"${item.Key}"`,
+            DescribeUpdate: (item) => `"${item.Key}"`,
+            DescribeDelete: (id) => `"${keyByRowID.get(id.toLowerCase()) ?? id}" (reset to default)`,
+        };
     }
 
     private clearStatus(): void {
