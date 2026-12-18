@@ -17,7 +17,7 @@ import type { EntityInfo } from '@memberjunction/core';
 import type { SkipMessage } from './conversation-types.js';
 import type { SkipQueryInfo, SkipQueryCatalogEntry } from './query-types.js';
 import type { SkipAPIRequestAPIKey } from './auth-types.js';
-import type { SkipAPIArtifact } from './artifact-types.js';
+import type { SkipAPIArtifact, SkipAPIAttachment } from './artifact-types.js';
 import type { SkipAPIAgentNote, SkipAPIAgentNoteType } from './agent-types.js';
 import type { SkipErrorDetail } from './error-types.js';
 import type { SkipCatalogItems, SkipCatalogManifests, SkipCatalogRefs } from './catalog-types.js';
@@ -269,6 +269,18 @@ export class SkipAPIRequest {
      * Defaults to `'schema-profiles-and-sample-rows'` when omitted (older clients).
      */
     dataSharingLevel?: SkipDataSharingLevel;
+
+    /**
+     * Non-component conversation attachments (uploaded PDFs, spreadsheets, CSVs, Word docs, images,
+     * and other agents' artifacts). Kept separate from `artifacts` so component routing never confuses them.
+     */
+    attachments?: SkipAPIAttachment[];
+
+    /**
+     * Client-configured flag governing whether AI models may read uploaded file contents.
+     * Defaults to `true` when omitted (older clients); when `false`, Skip parses attachments in code only.
+     */
+    allowUploadedFileReads?: boolean;
 }
 
 /** Data-sharing levels governing what client data Skip's AI may receive (#69 / Skip-Brain#758). */
@@ -287,6 +299,8 @@ export type SkipDataSharingLevel = typeof SkipDataSharingLevel[keyof typeof Skip
 export const SkipClientCapability = {
     /** The client forwards a response's `artifactRequest` to MJ as an `artifactDirective`. */
     ArtifactDirective: 'artifactDirective',
+    /** The client sends uploaded files and other agents' artifacts on `SkipAPIRequest.attachments` and supports `GetSkipArtifactContent`. */
+    ConversationAttachments: 'conversationAttachments',
 } as const;
 
 export type SkipClientCapability = typeof SkipClientCapability[keyof typeof SkipClientCapability];
