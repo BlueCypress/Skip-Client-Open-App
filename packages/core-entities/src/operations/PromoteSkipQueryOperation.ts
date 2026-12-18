@@ -3,14 +3,18 @@
  * copying it into a curated category on the server (#68 / #85).
  *
  * Runs server-side so:
+ * - Only a Skip-generated query (category `Skip/*`) can be promoted, and only into a different category that is not
+ *   Skip-generated (`IsSkipGeneratedCategoryPath`).
  * - Source `MJ: Query Permissions` and `MJ: Query SQLs` are verified before creating the copy
  *   (any failed read aborts before writing anything).
  * - The new `MJ: Queries` row is ALWAYS created in `Pending` status first, and only transitions
  *   to `Approved` after all permission and dialect SQL rows succeed (never leaving an open copy).
  * - `MJ: Query Parameters` are NOT copied — MJ's server extraction pipeline populates them
  *   automatically from the SQL without colliding on the `(QueryID, Name)` unique constraint.
+ * - Before approving, the copy is reloaded and checked: a templated source needs a templated copy with the same
+ *   number of parameters. A copy that fails the check stays `Pending` and the reason is in `Warnings`.
  * - Any failure while copying child rows or approving rolls back the newly created copy and
- *   surfaces the real error message.
+ *   surfaces the real error message (naming the copy when the rollback could not delete it).
  *
  * The server implementation is `PromoteSkipQueryOperationServer` (`@askskip/server`), registered
  * under the same key.
@@ -42,6 +46,12 @@ export interface PromoteSkipQueryOutput {
     readonly Status: 'Approved' | 'Pending';
     readonly CopiedPermissionCount: number;
     readonly CopiedQuerySQLCount: number;
+    /**
+     * Things the admin should know about a copy that was created: it is open to every user because the source had
+     * no `MJ: Query Permissions`, or it was left `Pending` (or should be reviewed) because its template or
+     * parameters did not extract like the source's. Empty when there is nothing to report.
+     */
+    readonly Warnings: readonly string[];
 }
 
 @RegisterClass(BaseRemotableOperation, PROMOTE_SKIP_QUERY_OPERATION_KEY)

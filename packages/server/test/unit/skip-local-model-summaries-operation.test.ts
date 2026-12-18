@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { BaseRemotableOperation, type UserInfo } from '@memberjunction/core';
+import { BaseRemotableOperation, UserInfo, type IMetadataProvider } from '@memberjunction/core';
 import { MJGlobal } from '@memberjunction/global';
-import { GET_SKIP_LOCAL_MODEL_SUMMARIES_OPERATION_KEY } from '@askskip/core-entities';
+import { GET_SKIP_LOCAL_MODEL_SUMMARIES_OPERATION_KEY, SKIP_ADMINISTRATOR_ROLE_ID } from '@askskip/core-entities';
 
 const mockGetUserPermisions = vi.fn();
 const mockRunView = vi.fn();
@@ -21,11 +21,25 @@ vi.mock('@memberjunction/core', async () => {
     };
 });
 
+const mockGetSkipServiceUser = vi.fn();
 vi.mock('../../src/skip-service-user.js', () => ({
-    GetSkipServiceUser: vi.fn().mockResolvedValue(null),
+    GetSkipServiceUser: () => mockGetSkipServiceUser(),
 }));
 
 import { GetSkipLocalModelSummariesOperationServer } from '../../src/operations/GetSkipLocalModelSummariesOperationServer.js';
+
+/** The operation reads through `RunView`, never through the provider it is handed. */
+const PROVIDER = {} as IMetadataProvider;
+const ADMIN = new UserInfo(undefined, {
+    ID: 'u1',
+    Name: 'Admin',
+    UserRoles: [{ RoleID: SKIP_ADMINISTRATOR_ROLE_ID, Role: 'Skip Administrator' }],
+});
+const NON_ADMIN = new UserInfo(undefined, { ID: 'u2', Name: 'Settings Reader', UserRoles: [{ RoleID: 'r-ui', Role: 'UI' }] });
+
+function execute(user: UserInfo = ADMIN) {
+    return new GetSkipLocalModelSummariesOperationServer().ExecuteServer({}, { provider: PROVIDER, user, emitProgress: () => undefined });
+}
 
 describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)', () => {
     beforeEach(() => {
@@ -40,20 +54,21 @@ describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)',
         expect(reg?.SubClass).toBe(GetSkipLocalModelSummariesOperationServer);
     });
 
-    it('authorizes callers with Read permission on Skip Client: Settings and rejects others', async () => {
-        const op = new GetSkipLocalModelSummariesOperationServer();
-        const fakeUser = { ID: 'u1', Name: 'Admin' } as unknown as UserInfo;
-
+    it('authorizes only Skip Administrators who can read Skip Client: Settings', async () => {
         mockGetUserPermisions.mockReturnValue({ CanRead: false });
-        expect(await (op as unknown as { Authorize: (i: unknown, u: UserInfo) => Promise<boolean> }).Authorize({}, fakeUser)).toBe(false);
+        expect((await execute(ADMIN)).ResultCode).toBe('FORBIDDEN');
 
         mockGetUserPermisions.mockReturnValue({ CanRead: true });
-        expect(await (op as unknown as { Authorize: (i: unknown, u: UserInfo) => Promise<boolean> }).Authorize({}, fakeUser)).toBe(true);
+        expect((await execute(NON_ADMIN)).ResultCode).toBe('FORBIDDEN');
+        expect(mockRunView).not.toHaveBeenCalled();
+
+        mockRunView.mockResolvedValueOnce({ Success: true, Results: [] });
+        const allowed = await execute(ADMIN);
+        expect(allowed.Success).toBe(true);
     });
 
-    it('loads AI Prompt Models for Skip Local sub-agents and groups them sorted by priority', async () => {
-        const op = new GetSkipLocalModelSummariesOperationServer();
-        const fakeUser = { ID: 'u1', Name: 'Admin' } as unknown as UserInfo;
+    it('loads AI Prompt Models for Skip Local sub-agents as the calling user and groups them sorted by priority', async () => {
+        mockGetUserPermisions.mockReturnValue({ CanRead: true });
 
         mockRunView
             .mockResolvedValueOnce({
@@ -94,13 +109,13 @@ describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)',
                 ],
             });
 
-        const out = await (
-            op as unknown as {
-                InternalExecute: (i: unknown, p: unknown, u: UserInfo, c: unknown) => Promise<{
-                    SubAgents: Array<{ AgentName: string; ReadsRows: boolean; PromptModels: Array<{ ModelName: string }> }>;
-                }>;
-            }
-        ).InternalExecute({}, {}, fakeUser, {});
+        const res = await execute(ADMIN);
+        expect(res.Success).toBe(true);
+        const out = res.Output!;
+        for (const call of mockRunView.mock.calls) {
+            expect(call[1]).toBe(ADMIN);
+        }
+        expect(mockGetSkipServiceUser).not.toHaveBeenCalled();
 
         const answerer = out.SubAgents.find((s) => s.AgentName === 'Skip: Data Answerer');
         expect(answerer?.ReadsRows).toBe(true);
@@ -112,13 +127,11 @@ describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)',
     });
 
     it('propagates RunView failures as Success=false errors instead of returning empty summaries', async () => {
-        const op = new GetSkipLocalModelSummariesOperationServer();
-        const fakeUser = { ID: 'u1', Name: 'Admin' } as unknown as UserInfo;
         mockGetUserPermisions.mockReturnValue({ CanRead: true });
 
         // 1. Failure loading MJ: AI Agents
         mockRunView.mockResolvedValueOnce({ Success: false, ErrorMessage: 'AI Agents DB timeout' });
-        const agentsFailed = await op.ExecuteServer({}, { provider: {} as never, user: fakeUser, emitProgress: () => undefined });
+        const agentsFailed = await execute();
         expect(agentsFailed.Success).toBe(false);
         expect(agentsFailed.Output).toBeUndefined();
         expect(agentsFailed.ErrorMessage).toContain('AI Agents DB timeout');
@@ -127,7 +140,7 @@ describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)',
         mockRunView
             .mockResolvedValueOnce({ Success: true, Results: [{ ID: 'agent-1', Name: 'Skip: Data Answerer' }] })
             .mockResolvedValueOnce({ Success: false, ErrorMessage: 'Agent Prompts permission denied' });
-        const promptsFailed = await op.ExecuteServer({}, { provider: {} as never, user: fakeUser, emitProgress: () => undefined });
+        const promptsFailed = await execute();
         expect(promptsFailed.Success).toBe(false);
         expect(promptsFailed.Output).toBeUndefined();
         expect(promptsFailed.ErrorMessage).toContain('Agent Prompts permission denied');
@@ -137,7 +150,7 @@ describe('SkipAdmin.GetSkipLocalModelSummaries Remote Operation (#67 L5 / #80)',
             .mockResolvedValueOnce({ Success: true, Results: [{ ID: 'agent-1', Name: 'Skip: Data Answerer' }] })
             .mockResolvedValueOnce({ Success: true, Results: [{ AgentID: 'agent-1', PromptID: 'prompt-1', Prompt: 'P1' }] })
             .mockResolvedValueOnce({ Success: false, ErrorMessage: 'Prompt Models query failed' });
-        const modelsFailed = await op.ExecuteServer({}, { provider: {} as never, user: fakeUser, emitProgress: () => undefined });
+        const modelsFailed = await execute();
         expect(modelsFailed.Success).toBe(false);
         expect(modelsFailed.Output).toBeUndefined();
         expect(modelsFailed.ErrorMessage).toContain('Prompt Models query failed');

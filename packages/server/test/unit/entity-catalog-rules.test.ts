@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { EntityInfo, UserInfo } from '@memberjunction/core';
+import { EntityFieldInfo, UserInfo } from '@memberjunction/core';
 
 const mockRunViews = vi.fn();
 const mockEntityByName = vi.fn();
@@ -38,7 +38,7 @@ import {
     ResetEntityCatalogRulesStateForTests,
 } from '../../src/entity-catalog-rules.js';
 
-const FAKE_SVC = { ID: 'svc-1', Email: 'skip-service@skip.internal' } as unknown as UserInfo;
+const FAKE_SVC = new UserInfo(undefined, { ID: 'svc-1', Email: 'skip-service@skip.internal' });
 
 describe('entity-catalog-rules (#24)', () => {
     beforeEach(() => {
@@ -248,12 +248,12 @@ describe('entity-catalog-rules (#24)', () => {
         ]);
         const excluded = await GetFieldsExcludedFromSkipCatalog({
             Fields: [
-                { ID: 'f-ssn', Name: 'SSN', ScopeDefault: null },
-                { ID: 'f-notes', Name: 'Notes', ScopeDefault: 'Users' },
-                { ID: 'f-internal', Name: 'Internal', ScopeDefault: 'Users' },
-                { ID: 'f-name', Name: 'Name', ScopeDefault: null },
+                new EntityFieldInfo({ ID: 'f-ssn', Name: 'SSN', ScopeDefault: null }),
+                new EntityFieldInfo({ ID: 'f-notes', Name: 'Notes', ScopeDefault: 'Users' }),
+                new EntityFieldInfo({ ID: 'f-internal', Name: 'Internal', ScopeDefault: 'Users' }),
+                new EntityFieldInfo({ ID: 'f-name', Name: 'Name', ScopeDefault: null }),
             ],
-        } as unknown as Pick<EntityInfo, 'Fields'>);
+        });
         expect([...excluded].sort()).toEqual(['internal', 'ssn']);
     });
 });

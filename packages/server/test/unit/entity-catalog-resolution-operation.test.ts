@@ -3,7 +3,7 @@
  * config, the rule rows and the same resolution the catalog uses.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { IMetadataProvider, UserInfo } from '@memberjunction/core';
+import type { IMetadataProvider } from '@memberjunction/core';
 import type { SkipEntitiesToSendConfig } from '@askskip/core';
 
 const mocks = vi.hoisted(() => ({
@@ -32,12 +32,17 @@ vi.mock('../../src/entity-catalog-rules.js', async (importOriginal) => ({
     LoadEntityCatalogRules: mocks.loadRules,
 }));
 
-import { BaseRemotableOperation } from '@memberjunction/core';
+import { BaseRemotableOperation, UserInfo } from '@memberjunction/core';
 import { MJGlobal } from '@memberjunction/global';
-import { GET_ENTITY_CATALOG_RESOLUTION_OPERATION_KEY, type GetEntityCatalogResolutionInput } from '@askskip/core-entities';
+import { GET_ENTITY_CATALOG_RESOLUTION_OPERATION_KEY, SKIP_ADMINISTRATOR_ROLE_ID, type GetEntityCatalogResolutionInput } from '@askskip/core-entities';
 import { GetEntityCatalogResolutionOperationServer } from '../../src/operations/GetEntityCatalogResolutionOperationServer.js';
 
-const ADMIN = { ID: 'u-admin', Email: 'admin@example.org' } as UserInfo;
+const ADMIN = new UserInfo(undefined, {
+    ID: 'u-admin',
+    Email: 'admin@example.org',
+    UserRoles: [{ RoleID: SKIP_ADMINISTRATOR_ROLE_ID, Role: 'Skip Administrator' }],
+});
+const NON_ADMIN = new UserInfo(undefined, { ID: 'u-dev', Email: 'dev@example.org', UserRoles: [{ RoleID: 'r-dev', Role: 'Developer' }] });
 const PROVIDER = {
     Entities: [
         { ID: 'E-MEMBERS', Name: 'Members', SchemaName: 'dbo', ScopeDefault: null, Fields: [
@@ -82,6 +87,13 @@ describe('SkipAdmin.GetEntityCatalogResolution (server)', () => {
 
         mocks.entityByName.mockReturnValue(undefined);
         expect((await execute()).Success).toBe(false);
+        expect(mocks.loadRules).not.toHaveBeenCalled();
+    });
+
+    it('refuses a caller without the Skip Administrator role, without loading anything', async () => {
+        const denied = await execute({}, NON_ADMIN);
+        expect(denied.Success).toBe(false);
+        expect(denied.Output).toBeUndefined();
         expect(mocks.loadRules).not.toHaveBeenCalled();
     });
 

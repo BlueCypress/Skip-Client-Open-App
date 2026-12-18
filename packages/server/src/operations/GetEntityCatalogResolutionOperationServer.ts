@@ -21,6 +21,7 @@ import { getSkipConfig, type SkipEntitiesToSendConfig } from '@askskip/core';
 import {
     GET_ENTITY_CATALOG_RESOLUTION_OPERATION_KEY,
     GetEntityCatalogResolutionOperation,
+    HasSkipAdministratorRole,
     type GetEntityCatalogResolutionInput,
     type GetEntityCatalogResolutionOutput,
     type SkipCatalogItemResolution,
@@ -105,6 +106,7 @@ function resolveFields(entity: EntityInfo | undefined, rules: EntityCatalogRuleS
 @RegisterClass(BaseRemotableOperation, GET_ENTITY_CATALOG_RESOLUTION_OPERATION_KEY)
 export class GetEntityCatalogResolutionOperationServer extends GetEntityCatalogResolutionOperation {
     protected override async Authorize(_input: GetEntityCatalogResolutionInput, user: UserInfo): Promise<boolean> {
+        if (!HasSkipAdministratorRole(user)) return false;
         const md = new Metadata();
         return RULE_ENTITY_NAMES.every((name) => md.EntityByName(name)?.GetUserPermisions(user)?.CanRead === true);
     }
