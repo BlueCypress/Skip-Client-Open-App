@@ -177,10 +177,34 @@ export interface HydratedInputArtifact extends InputArtifact {
 export interface AttachmentContentPolicy {
     readonly DataSharingLevel: SkipDataSharingLevel;
     /**
-     * Lower-cased `MJ: Artifact Versions` IDs that a `MJ: Conversation Detail Attachments` row points at:
-     * the versions MJ created from a user's upload. Any other version is treated as agent output.
+     * Lower-cased `MJ: Artifact Versions` IDs of the user's uploads (see {@link UserUploadVersionIDsFromLinks}).
+     * Any other version is treated as agent output.
      */
     readonly UserUploadVersionIDs: ReadonlySet<string>;
+}
+
+/** A `MJ: Conversation Detail Artifacts` junction row: how a version is linked to a message. */
+export interface ConversationArtifactLink {
+    readonly ArtifactVersionID?: string | null;
+    readonly Direction?: string | null;
+}
+
+/**
+ * The versions that are a user's uploads, from their `MJ: Conversation Detail Artifacts` rows. MJ links an
+ * upload to the user's message as `Input` (the deprecated `MJ: Conversation Detail Attachments` table is no
+ * longer the record of uploads); an agent links what it produced as `Output`. A version linked as `Output`
+ * anywhere is agent output even when a user attached it again, so its rows stay gated by data sharing.
+ */
+export function UserUploadVersionIDsFromLinks(links: readonly ConversationArtifactLink[]): Set<string> {
+    const inputs = new Set<string>();
+    const outputs = new Set<string>();
+    for (const link of links) {
+        const id = link.ArtifactVersionID?.trim().toLowerCase();
+        if (!id) continue;
+        if (link.Direction === 'Output') outputs.add(id);
+        else if (link.Direction === 'Input') inputs.add(id);
+    }
+    return new Set([...inputs].filter((id) => !outputs.has(id)));
 }
 
 export interface SerializeAttachmentsOptions {

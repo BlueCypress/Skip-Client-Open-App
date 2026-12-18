@@ -6,6 +6,7 @@ import {
     WithholdDataSnapshotContent,
     type AttachmentContentPolicy,
     type HydratedInputArtifact,
+    UserUploadVersionIDsFromLinks,
 } from '../../src/attachment-serializer.js';
 
 const UPLOAD_V1 = '11111111-1111-4111-8111-111111111111';
@@ -241,5 +242,26 @@ describe('WithholdDataSnapshotContent', () => {
     it('keeps Data Snapshot content at full data sharing', () => {
         const result = WithholdDataSnapshotContent([artifact('Data Snapshot')], SkipDataSharingLevel.SchemaProfilesAndSampleRows);
         expect(result[0].versions[0].content).toBe('{"rows":[1]}');
+    });
+});
+
+describe('UserUploadVersionIDsFromLinks', () => {
+    it('treats a version linked only as Input as an upload, case-insensitively', () => {
+        const ids = UserUploadVersionIDsFromLinks([{ ArtifactVersionID: UPLOAD_V1.toUpperCase(), Direction: 'Input' }]);
+        expect([...ids]).toEqual([UPLOAD_V1]);
+    });
+
+    it('treats a version linked as Output anywhere as agent output, even when also attached as Input', () => {
+        const ids = UserUploadVersionIDsFromLinks([
+            { ArtifactVersionID: AGENT_V1, Direction: 'Output' },
+            { ArtifactVersionID: AGENT_V1, Direction: 'Input' },
+            { ArtifactVersionID: AGENT_V2, Direction: 'Output' },
+        ]);
+        expect(ids.size).toBe(0);
+    });
+
+    it('ignores rows with no version or an unknown direction', () => {
+        const ids = UserUploadVersionIDsFromLinks([{ ArtifactVersionID: null, Direction: 'Input' }, { ArtifactVersionID: UPLOAD_V2, Direction: null }]);
+        expect(ids.size).toBe(0);
     });
 });

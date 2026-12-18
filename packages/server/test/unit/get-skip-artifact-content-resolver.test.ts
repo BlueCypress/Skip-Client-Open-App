@@ -98,8 +98,9 @@ function input(conversationId = CONVERSATION_ID) {
 function linkedConversation(options: { Upload: boolean }) {
     viewRows['MJ: Conversations'] = [{ ID: CONVERSATION_ID, UserID: OWNER_ID }];
     viewRows['MJ: Conversation Details'] = [{ ID: DETAIL_ID }];
-    viewRows['MJ: Conversation Detail Artifacts'] = [{ ConversationDetailID: DETAIL_ID }];
-    viewRows['MJ: Conversation Detail Attachments'] = options.Upload ? [{ ConversationDetailID: DETAIL_ID }] : [];
+    viewRows['MJ: Conversation Detail Artifacts'] = [
+        { ConversationDetailID: DETAIL_ID, ArtifactVersionID: VERSION_ID, Direction: options.Upload ? 'Input' : 'Output' },
+    ];
 }
 
 function inlineVersion(content: string, contentSizeBytes: number | null = null) {
@@ -202,6 +203,23 @@ describe('GetSkipArtifactContentResolver', () => {
         const result = await resolver.GetSkipArtifactContent(input(), context('hash'));
         expect(result.Success).toBe(false);
         expect(result.ErrorMessage).toMatch(/data-sharing level/);
+    });
+
+    it('treats an agent output the user attached again (Input here, Output elsewhere) as agent output', async () => {
+        settings = { DataSharingLevel: SkipDataSharingLevel.Schema, AllowUploadedFileReads: true };
+        linkedConversation({ Upload: true });
+        viewRows['MJ: Conversation Detail Artifacts'].push({ ConversationDetailID: 'other-detail', ArtifactVersionID: VERSION_ID, Direction: 'Output' });
+        inlineVersion('{"rows":[]}');
+        const result = await resolver.GetSkipArtifactContent(input(), context('hash'));
+        expect(result.Success).toBe(false);
+        expect(result.ErrorMessage).toMatch(/data-sharing level/);
+    });
+
+    it('never reads the deprecated MJ: Conversation Detail Attachments entity', async () => {
+        linkedConversation({ Upload: true });
+        inlineVersion('a,b');
+        await resolver.GetSkipArtifactContent(input(), context('hash'));
+        expect(runViewUsers.map((r) => r.Entity)).not.toContain('MJ: Conversation Detail Attachments');
     });
 
     it('returns an uploaded file at schema-only sharing with uploaded-file reads off (Skip parses it in code)', async () => {

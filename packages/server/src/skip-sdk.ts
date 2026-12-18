@@ -33,7 +33,9 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import {
     SerializeAttachmentsForRequest,
+    UserUploadVersionIDsFromLinks,
     WithholdDataSnapshotContent,
+    type ConversationArtifactLink,
     type HydratedInputArtifact,
 } from './attachment-serializer.js';
 import { isValidUUID, requireValidUUID } from './uuid-guard.js';
@@ -735,25 +737,25 @@ export class SkipSDK {
     }
 
     /**
-     * The input artifacts' version IDs (lower-cased) that MJ created from a user's upload: the ones a
-     * `MJ: Conversation Detail Attachments` row points at. A failed lookup returns none, so every version
-     * is then treated as agent output and gated by the data-sharing level (fail closed).
+     * The input artifacts' version IDs (lower-cased) that are a user's uploads, from their
+     * `MJ: Conversation Detail Artifacts` links ({@link UserUploadVersionIDsFromLinks}). A failed lookup returns
+     * none, so every version is then treated as agent output and gated by the data-sharing level (fail closed).
      */
     private async loadUserUploadVersionIDs(inputArtifacts: HydratedInputArtifact[], contextUser: UserInfo): Promise<Set<string>> {
         const versionIds = [...new Set(inputArtifacts.map((a) => a.versionId?.trim().toLowerCase()))].filter(isValidUUID);
         if (versionIds.length === 0) return new Set<string>();
 
-        const result = await new RunView().RunView<{ ArtifactVersionID: string }>({
-            EntityName: 'MJ: Conversation Detail Attachments',
+        const result = await new RunView().RunView<ConversationArtifactLink>({
+            EntityName: 'MJ: Conversation Detail Artifacts',
             ExtraFilter: `ArtifactVersionID IN ('${versionIds.join("','")}')`,
-            Fields: ['ArtifactVersionID'],
+            Fields: ['ArtifactVersionID', 'Direction'],
             ResultType: 'simple',
         }, contextUser);
         if (!result.Success) {
-            LogError(`[SkipSDK] Could not load uploaded-file links; treating all attachments as agent output: ${result.ErrorMessage}`);
+            LogError(`[SkipSDK] Could not load attachment links; treating all attachments as agent output: ${result.ErrorMessage}`);
             return new Set<string>();
         }
-        return new Set((result.Results ?? []).map((r) => r.ArtifactVersionID?.toLowerCase()).filter(isValidUUID));
+        return UserUploadVersionIDsFromLinks(result.Results ?? []);
     }
 
     /**

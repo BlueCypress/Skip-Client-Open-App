@@ -10,8 +10,8 @@
  *
  * What is fetchable: MJ's `AgentRunner.gatherConversationArtifacts` (6.2) builds every input artifact that
  * carries a `versionId` from a `MJ: Conversation Detail Artifacts` row; uploaded files reach it the same way,
- * because MJ pairs each `MJ: Conversation Detail Attachments` row with an artifact version and links it with
- * an `Input` junction row. So every attachment the serializer marks `fetchByReference` passes the link check.
+ * because MJ stores each upload as an artifact version linked to the user's message as `Input`. So every
+ * attachment the serializer marks `fetchByReference` passes the link check.
  */
 
 import { Arg, Ctx, Field, InputType, Int, ObjectType, Query, Resolver } from 'type-graphql';
@@ -26,6 +26,7 @@ import type {
 } from '@askskip/types';
 import {
     CanSendAttachmentContent,
+    UserUploadVersionIDsFromLinks,
     InferAttachmentMimeType,
     MAX_ATTACHMENT_BYTES,
     ParseBase64DataUrl,
@@ -58,6 +59,8 @@ interface ScopeRow {
     ID?: string;
     UserID?: string;
     ConversationDetailID?: string;
+    ArtifactVersionID?: string;
+    Direction?: string;
 }
 
 /** The pieces of an MJ storage driver this resolver uses (`FileStorageBase`). */
@@ -192,19 +195,23 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
     }
 
     /**
-     * Loads, in one batch, the conversation, its messages, the version's junction rows and any upload row
-     * that created the version, and checks the version is linked to one of this conversation's messages.
+     * Loads, in one batch, the conversation, its messages and the version's junction rows, and checks the
+     * version is linked to one of this conversation's messages. The links also say whether it is an upload.
      */
     private async loadConversationScope(ids: ValidatedIDs, caller: UserInfo): Promise<Outcome<ConversationScope>> {
         const rv = new RunView();
-        const [conversation, details, links, uploads] = await rv.RunViews<ScopeRow>([
+        const [conversation, details, links] = await rv.RunViews<ScopeRow>([
             { EntityName: 'MJ: Conversations', ExtraFilter: `ID='${ids.ConversationID}'`, Fields: ['ID', 'UserID'], ResultType: 'simple' },
             { EntityName: 'MJ: Conversation Details', ExtraFilter: `ConversationID='${ids.ConversationID}'`, Fields: ['ID'], ResultType: 'simple' },
-            { EntityName: 'MJ: Conversation Detail Artifacts', ExtraFilter: `ArtifactVersionID='${ids.VersionID}'`, Fields: ['ConversationDetailID'], ResultType: 'simple' },
-            { EntityName: 'MJ: Conversation Detail Attachments', ExtraFilter: `ArtifactVersionID='${ids.VersionID}'`, Fields: ['ConversationDetailID'], ResultType: 'simple' },
+            {
+                EntityName: 'MJ: Conversation Detail Artifacts',
+                ExtraFilter: `ArtifactVersionID='${ids.VersionID}'`,
+                Fields: ['ConversationDetailID', 'ArtifactVersionID', 'Direction'],
+                ResultType: 'simple',
+            },
         ], caller);
 
-        const failed = [conversation, details, links, uploads].find((r) => !r?.Success);
+        const failed = [conversation, details, links].find((r) => !r?.Success);
         if (failed) return { Error: `Could not verify the artifact's conversation: ${failed?.ErrorMessage ?? 'the lookup returned no result'}` };
 
         const ownerUserID = conversation.Results?.[0]?.UserID;
@@ -215,10 +222,11 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
             const detailID = row.ConversationDetailID?.toLowerCase();
             return Boolean(detailID) && detailIDs.has(detailID);
         };
-        if (!(links.Results ?? []).some(inConversation)) {
+        const linkRows = links.Results ?? [];
+        if (!linkRows.some(inConversation)) {
             return { Error: 'Artifact version is not linked to this conversation.' };
         }
-        return { Value: { OwnerUserID: ownerUserID, IsUserUpload: (uploads.Results ?? []).some(inConversation) } };
+        return { Value: { OwnerUserID: ownerUserID, IsUserUpload: UserUploadVersionIDsFromLinks(linkRows).has(ids.VersionID.toLowerCase()) } };
     }
 
     /** Applies the same data-sharing rule the request builder applied. Returns the refusal, if any. */
