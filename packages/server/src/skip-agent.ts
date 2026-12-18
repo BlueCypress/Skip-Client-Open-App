@@ -234,6 +234,7 @@ export class SkipProxyAgent extends BaseAgent {
             forceEntityRefresh: context.forceEntityRefresh || false,
             includeCallbackAuth: true,
             externalReferenceID: this.AgentRun?.ID ?? undefined,
+            inputArtifacts: params.inputArtifacts,
             onStatusUpdate: (message: string, responsePhase?: string) => {
                 // Forward Skip status updates to MJ progress callback
                 if (params.onProgress) {

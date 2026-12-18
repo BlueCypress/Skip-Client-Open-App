@@ -29,6 +29,8 @@ import {
 } from '@askskip/types';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import type { InputArtifact } from '@memberjunction/ai-core-plus';
+import { SerializeAttachmentsForRequest } from './attachment-serializer.js';
 import { isValidUUID, requireValidUUID } from './uuid-guard.js';
 import { noteBrainContact } from './registry-reconciler.js';
 import { DataContext } from '@memberjunction/data-context';
@@ -85,7 +87,10 @@ type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
 /** Features this SDK acts on, sent to Skip as `clientCapabilities`. */
-const CLIENT_CAPABILITIES: string[] = [SkipClientCapability.ArtifactDirective];
+const CLIENT_CAPABILITIES: string[] = [
+    SkipClientCapability.ArtifactDirective,
+    SkipClientCapability.ConversationAttachments,
+];
 
 /**
  * Configuration options for Skip SDK
@@ -194,6 +199,12 @@ export interface SkipCallOptions {
      * correlation and debugging.
      */
     externalReferenceID?: string;
+
+    /**
+     * Optional hydrated conversation artifacts provided by MJ's `AgentRunner` (uploaded files,
+     * other agents' artifacts). Non-component/non-snapshot entries are serialized onto `SkipAPIRequest.attachments`.
+     */
+    inputArtifacts?: InputArtifact[];
 
     /**
      * Internal flag to prevent infinite retry loops during callback key re-provisioning.
@@ -633,7 +644,8 @@ export class SkipSDK {
             forceEntityRefresh = false,
             includeCallbackAuth = true,
             payload,
-            externalReferenceID
+            externalReferenceID,
+            inputArtifacts
         } = options;
 
         // Build base request with metadata
@@ -651,6 +663,12 @@ export class SkipSDK {
         // Build artifacts for this conversation
         const artifacts = await this.buildArtifacts(contextUser, dataSource, conversationId);
 
+        // Serialize non-component attachments (uploaded files, other agents' artifacts) separately from `artifacts`.
+        const componentAndSnapshotIDs = new Set(artifacts.map((a) => a.id.toLowerCase()));
+        const attachments = SerializeAttachmentsForRequest(inputArtifacts, {
+            ExcludeArtifactIDs: componentAndSnapshotIDs,
+        });
+
         // Process messages: filter delegation messages and enrich with metadata
         const processedMessages = this.processMessages(messages);
 
@@ -661,6 +679,8 @@ export class SkipSDK {
             dataContext: dataContext ? CopyScalarsAndArrays(dataContext) as DataContext : undefined,
             requestPhase,
             artifacts,
+            attachments: attachments.length > 0 ? attachments : undefined,
+            allowUploadedFileReads: baseRequest.allowUploadedFileReads,
             payload, // Pass through payload for incremental artifact building (e.g., PRD in progress)
             entities: baseRequest.entities || [],
             queries: baseRequest.queries || [],
@@ -729,6 +749,7 @@ export class SkipSDK {
             callingServerAPIKey,
             databasePlatform: getDbType(),
             dataSharingLevel: clientSettings.DataSharingLevel,
+            allowUploadedFileReads: clientSettings.AllowUploadedFileReads,
         };
     }
 
@@ -946,10 +967,6 @@ export class SkipSDK {
                 }
             }, contextUser);
 
-            if (!result.Success || !result.Results || result.Results.length === 0) {
-                return [];
-            }
-
             // Query returns flat result set: one row per artifact version
             // Group by ArtifactID to build SkipAPIArtifact objects with their versions
             const artifactMap = new Map<string, {
@@ -958,8 +975,10 @@ export class SkipSDK {
                 versions: SkipAPIArtifactVersion[]
             }>();
 
-            // Process each row (represents one version)
-            for (const row of result.Results) {
+            // Process each row (represents one version) when Skip has produced output artifacts.
+            // Do NOT return early when empty — input artifacts (e.g. Data Snapshots) may still exist on Turn 1.
+            const rows = result.Success && Array.isArray(result.Results) ? result.Results : [];
+            for (const row of rows) {
                 const artifactId = row.ArtifactID;
 
                 // Initialize artifact entry if not exists
@@ -1129,6 +1148,9 @@ export class SkipSDK {
 
                 const typeRow = typeMap.get(aRow.TypeID as string);
                 if (!typeRow) continue;
+                // Only Data Snapshots belong on `request.artifacts`; uploaded files (PDF, CSV, Excel,
+                // Docx, Images) travel separately on `request.attachments` via SerializeAttachmentsForRequest.
+                if (String(typeRow.Name ?? '').trim().toLowerCase() !== 'data snapshot') continue;
 
                 let entry = inputArtifactMap.get(aRow.ID as string);
                 if (!entry) {
