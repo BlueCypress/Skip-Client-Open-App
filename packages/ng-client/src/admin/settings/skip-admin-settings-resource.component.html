@@ -119,24 +119,44 @@
       </div>
     </section>
 
-    <!-- ── S2: Agent Notes ─────────────────────────────────────────────────── -->
+    <!-- ── S2: Agent Notes & Conversation Attachments ──────────────────────── -->
     <section class="skip-admin-card">
-      <h2 class="skip-admin-card-title">Context &amp; Notes</h2>
-      <label class="skip-admin-toggle-row">
-        <input
-          #includeAgentNotesCb
-          type="checkbox"
-          [checked]="FormState.IncludeAgentNotes"
-          [disabled]="!Capabilities.CanSave || IsSaving"
-          (change)="OnIncludeAgentNotesChange(includeAgentNotesCb.checked)"
-        />
-        <div>
-          <div class="skip-admin-strong">Include organization agent notes</div>
-          <div class="skip-admin-muted">
-            When enabled (default), MJ organization agent notes are included with Skip requests.
+      <h2 class="skip-admin-card-title">Context &amp; Attachments</h2>
+      <div class="skip-admin-toggle-stack">
+        <label class="skip-admin-toggle-row">
+          <input
+            #includeAgentNotesCb
+            type="checkbox"
+            [checked]="FormState.IncludeAgentNotes"
+            [disabled]="!Capabilities.CanSave || IsSaving"
+            (change)="OnIncludeAgentNotesChange(includeAgentNotesCb.checked)"
+          />
+          <div>
+            <div class="skip-admin-strong">Include organization agent notes</div>
+            <div class="skip-admin-muted">
+              When enabled (default), MJ organization agent notes are included with Skip requests.
+            </div>
           </div>
-        </div>
-      </label>
+        </label>
+
+        <label class="skip-admin-toggle-row">
+          <input
+            #allowUploadedFileReadsCb
+            type="checkbox"
+            [checked]="FormState.AllowUploadedFileReads"
+            [disabled]="!Capabilities.CanSave || IsSaving"
+            (change)="OnAllowUploadedFileReadsChange(allowUploadedFileReadsCb.checked)"
+          />
+          <div>
+            <div class="skip-admin-strong">Allow AI models to read uploaded conversation files</div>
+            <div class="skip-admin-muted">
+              When enabled (default), Skip's AI models may inspect PDFs, spreadsheets, documents, and images
+              that users attach to a conversation. When off, uploaded spreadsheets are still parsed in code
+              for structural summaries and comparisons, but no file contents are sent to AI providers.
+            </div>
+          </div>
+        </label>
+      </div>
     </section>
 
     <!-- ── L1 / L3 / L4: Skip Local Settings ───────────────────────────────── -->

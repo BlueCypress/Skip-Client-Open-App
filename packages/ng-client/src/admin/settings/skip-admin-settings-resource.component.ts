@@ -186,6 +186,11 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
         this.clearStatus();
     }
 
+    public OnAllowUploadedFileReadsChange(checked: boolean): void {
+        this.FormState = { ...this.FormState, AllowUploadedFileReads: checked };
+        this.clearStatus();
+    }
+
     public OnEnableSkipLocalChange(checked: boolean): void {
         this.FormState = NormalizeSkipLocalDependencies({
             ...this.FormState,

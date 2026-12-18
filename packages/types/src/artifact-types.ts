@@ -151,3 +151,63 @@ export type SkipAPIArtifactRequest = {
      */
     description?: string;
 }
+
+/** Source of a conversation attachment sent on {@link SkipAPIRequest.attachments}. */
+export type SkipAPIAttachmentSource = 'user_upload' | 'agent_output';
+
+/** Content encoding for an inline {@link SkipAPIAttachment}. */
+export type SkipAPIAttachmentEncoding = 'utf8' | 'base64';
+
+/**
+ * A non-component file or other-agent artifact attached to a Skip conversation.
+ *
+ * Sent separately from `SkipAPIRequest.artifacts` so component-artifact routing
+ * never conflates uploaded files with Skip component specs.
+ */
+export interface SkipAPIAttachment {
+    /** MJ Artifact ID (or stable identifier for this attachment). */
+    id: string;
+    /** MJ ArtifactVersion ID used for reference fetches and deduplication. */
+    versionId: string;
+    /** Sequential version number (defaults to 1). */
+    versionNumber: number;
+    /** Optional MJ ConversationDetail ID this attachment was linked to. */
+    conversationDetailId?: string;
+    /** Display name of the artifact. */
+    name: string;
+    /** Original file name, when available (e.g. `Q3_Revenue.xlsx`). */
+    fileName?: string;
+    /** MJ Artifact Type name (e.g. `PDF`, `Excel`, `CSV`, `Image`, `Document`). */
+    artifactTypeName: string;
+    /** MIME type (e.g. `application/pdf`, `image/png`, `text/csv`). */
+    mimeType: string;
+    /** Unencoded size in bytes. */
+    sizeBytes: number;
+    /** Encoding of `content` when inlined on the request. */
+    contentEncoding?: SkipAPIAttachmentEncoding;
+    /** File content (UTF-8 text or base64 bytes) when within the inline wire cap. */
+    content?: string;
+    /** True when `content` was omitted due to the inline cap and Skip should fetch via `GetSkipArtifactContent`. */
+    fetchByReference?: boolean;
+    /** True when the file exceeded the maximum supported size and cannot be fetched. */
+    exceedsSizeLimit?: boolean;
+    /** Whether this attachment came from a user upload or another agent's output. */
+    source: SkipAPIAttachmentSource;
+}
+
+/** Input for the client `GetSkipArtifactContent` callback resolver (used for attachments above the inline wire cap). */
+export interface GetSkipArtifactContentInput {
+    ArtifactVersionID: string;
+}
+
+/** Result returned by the client `GetSkipArtifactContent` callback resolver. */
+export interface GetSkipArtifactContentResult {
+    Success: boolean;
+    ErrorMessage?: string;
+    ArtifactVersionID?: string;
+    FileName?: string;
+    MimeType?: string;
+    SizeBytes?: number;
+    ContentEncoding?: SkipAPIAttachmentEncoding;
+    Content?: string;
+}

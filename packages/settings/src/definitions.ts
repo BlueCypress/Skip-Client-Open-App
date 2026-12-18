@@ -9,6 +9,7 @@ export const SKIP_CLIENT_SETTING_ENTITY_NAME = 'Skip Client: Settings';
 export const SKIP_CLIENT_SETTING_KEYS = {
     DataSharingLevel: 'dataSharingLevel',
     IncludeAgentNotes: 'includeAgentNotes',
+    AllowUploadedFileReads: 'allowUploadedFileReads',
     EnableSkipLocal: 'enableSkipLocal',
     AllowRunAdHocQuery: 'allowRunAdHocQuery',
     AllowExecuteCode: 'allowExecuteCode',
@@ -37,6 +38,7 @@ export const SKIP_DATA_SHARING_LEVELS: readonly SkipDataSharingLevel[] = [
 export interface ResolvedSkipClientSettings {
     readonly DataSharingLevel: SkipDataSharingLevel;
     readonly IncludeAgentNotes: boolean;
+    readonly AllowUploadedFileReads: boolean;
     readonly EnableSkipLocal: boolean;
     readonly AllowRunAdHocQuery: boolean;
     readonly AllowExecuteCode: boolean;
@@ -48,6 +50,7 @@ export interface ResolvedSkipClientSettings {
 export const DEFAULT_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
     DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
     IncludeAgentNotes: true,
+    AllowUploadedFileReads: true,
     EnableSkipLocal: false,
     AllowRunAdHocQuery: false,
     AllowExecuteCode: false,
@@ -59,6 +62,7 @@ export const DEFAULT_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
 export const FAIL_CLOSED_SKIP_CLIENT_SETTINGS: ResolvedSkipClientSettings = {
     ...DEFAULT_SKIP_CLIENT_SETTINGS,
     DataSharingLevel: SkipDataSharingLevel.Schema,
+    AllowUploadedFileReads: false,
     EnableSkipLocal: false,
     AllowRunAdHocQuery: false,
     AllowExecuteCode: false,
@@ -108,6 +112,12 @@ export const SKIP_CLIENT_SETTING_DEFINITIONS: readonly SkipClientSettingDefiniti
         Type: 'boolean',
         Default: DEFAULT_SKIP_CLIENT_SETTINGS.IncludeAgentNotes,
         Description: 'Whether to include organization agent notes in Skip requests.',
+    },
+    {
+        Key: SKIP_CLIENT_SETTING_KEYS.AllowUploadedFileReads,
+        Type: 'boolean',
+        Default: DEFAULT_SKIP_CLIENT_SETTINGS.AllowUploadedFileReads,
+        Description: 'Whether AI models may read the contents of files users attach to Skip conversations.',
     },
     {
         Key: SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal,
