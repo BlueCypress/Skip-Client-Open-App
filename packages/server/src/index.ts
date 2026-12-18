@@ -14,6 +14,8 @@
  *   - hooks.postInstallModule -> "@askskip/core/setup"
  *   - hooks.preRemoveModule   -> "@askskip/core/teardown"
  */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { LogStatus } from '@memberjunction/core';
 import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
@@ -40,6 +42,13 @@ export * from './skip-local-settings.js';
 export * from './entity-catalog-rules.js';
 export * from './attachment-serializer.js';
 export * from './generated/generated.js';
+
+/**
+ * The `skip_client` entities' generated CRUD resolvers, which MJAPI globs into its schema for an Open App
+ * server package. Hosts exclude the app's schema from their own CodeGen, so without this the Skip Admin
+ * pages' saves fail with `Unknown type "Createskipclient…Input"`.
+ */
+export const RESOLVER_PATHS = [path.join(path.dirname(fileURLToPath(import.meta.url)), 'generated', 'generated.{js,ts}')];
 
 /**
  * Open App server bootstrap entry point — referenced by the manifest as
