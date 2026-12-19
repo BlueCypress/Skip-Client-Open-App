@@ -190,6 +190,7 @@ describe('SerializeAttachmentsForRequest', () => {
                 expect(agentOutput.content).toBeUndefined();
                 expect(agentOutput.contentEncoding).toBeUndefined();
                 expect(agentOutput.fetchByReference).toBeUndefined();
+                expect(agentOutput.contentWithheld).toBe('data-sharing');
                 expect(agentOutput.sizeBytes).toBeGreaterThan(0);
             }
         });
@@ -201,6 +202,7 @@ describe('SerializeAttachmentsForRequest', () => {
             });
 
             expect(result[0]).toMatchObject({ id: 'up-1', source: 'user_upload', content: 'a,b\n1,2' });
+            expect(result[0].contentWithheld).toBeUndefined();
             expect(result[1].content).toBeUndefined();
             expect(result[2].fetchByReference).toBeUndefined();
         });

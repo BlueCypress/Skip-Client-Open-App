@@ -335,7 +335,7 @@ function serializeOne(
 
 /**
  * Decides how an attachment travels: over the hard cap it is flagged and empty; withheld by policy it is
- * metadata only (no content, no fetch); otherwise inline when it fits, by reference when it has a real
+ * metadata only (no content, no fetch) and says so in `contentWithheld`; otherwise inline when it fits, by reference when it has a real
  * version to fetch, and flagged as unavailable when it has neither.
  */
 function placeContent(
@@ -347,7 +347,7 @@ function placeContent(
     state: SerializeState,
 ): SkipAPIAttachment {
     if (measured.SizeBytes > limits.MaxBytes) return { ...base, exceedsSizeLimit: true };
-    if (!canSend) return base;
+    if (!canSend) return { ...base, contentWithheld: 'data-sharing' };
 
     const fitsInline = measured.SizeBytes <= limits.MaxInline
         && (state.TotalInlineBytes + measured.SizeBytes) <= limits.MaxTotalInline;

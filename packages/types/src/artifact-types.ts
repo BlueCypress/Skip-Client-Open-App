@@ -164,6 +164,9 @@ export type SkipAPIAttachmentEncoding = 'utf8' | 'base64';
  * Sent separately from `SkipAPIRequest.artifacts` so component-artifact routing
  * never conflates uploaded files with Skip component specs.
  */
+/** Why the client held back an attachment's content (`SkipAPIAttachment.contentWithheld`). */
+export type SkipAPIAttachmentWithheldReason = 'data-sharing';
+
 export interface SkipAPIAttachment {
     /** MJ Artifact ID, or a stable content-hash identifier when the host MJ sends no artifact ID (MJ 6.1.x). */
     id: string;
@@ -187,7 +190,7 @@ export interface SkipAPIAttachment {
     contentEncoding?: SkipAPIAttachmentEncoding;
     /**
      * File content (UTF-8 text or base64 bytes) when within the inline wire cap. Omitted, with no
-     * `fetchByReference`, when the organization's data-sharing level or `allowUploadedFileReads` withholds it.
+     * `fetchByReference`, when the organization's data-sharing level withholds it (see `contentWithheld`).
      */
     content?: string;
     /**
@@ -197,6 +200,11 @@ export interface SkipAPIAttachment {
     fetchByReference?: boolean;
     /** True when the file exceeded the maximum supported size and cannot be fetched. */
     exceedsSizeLimit?: boolean;
+    /**
+     * Why the client sent no content for this attachment, when it held it back on purpose:
+     * `'data-sharing'` means the organization's data-sharing level does not allow it to leave the client.
+     */
+    contentWithheld?: SkipAPIAttachmentWithheldReason;
     /** Whether this attachment came from a user upload or another agent's output. */
     source: SkipAPIAttachmentSource;
 }
