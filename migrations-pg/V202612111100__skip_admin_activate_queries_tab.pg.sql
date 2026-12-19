@@ -5,8 +5,8 @@
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE SCHEMA IF NOT EXISTS skip_client;
-SET search_path TO skip_client, public;
+CREATE SCHEMA IF NOT EXISTS ${flyway:defaultSchema};
+SET search_path TO ${flyway:defaultSchema}, public;
 SET standard_conforming_strings = on;
 
 /* ============================================================================ */
@@ -19,7 +19,7 @@ SET standard_conforming_strings = on;
 /* Literal GUIDs only (no DECLARE variables) so `npm run mj:migrate:convert` */
 /* generates a 0-gap PostgreSQL twin cleanly. */
 /* ============================================================================ */
-UPDATE "__mj"."Application" SET "DefaultNavItems" = REPLACE(
+UPDATE "${mjSchema}"."Application" SET "DefaultNavItems" = REPLACE(
   "DefaultNavItems",
   '"DriverClass":"SkipAdminQueriesResource","Status":"Pending"',
   '"DriverClass":"SkipAdminQueriesResource","Status":"Active"'

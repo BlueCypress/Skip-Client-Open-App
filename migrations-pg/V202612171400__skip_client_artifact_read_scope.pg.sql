@@ -4,11 +4,11 @@
 --
 -- Skip Client Open App — `agent:artifact_read` API scope
 --
--- DML-only migration (no DDL): seeds __mj."APIScope" and __mj."APIApplicationScope"
+-- DML-only migration (no DDL): seeds "${mjSchema}"."APIScope" and "${mjSchema}"."APIApplicationScope"
 -- for `GetSkipArtifactContent`.
 -- ============================================================================
 
-SET search_path TO __mj, public;
+SET search_path TO "${mjSchema}", public;
 SET standard_conforming_strings = on;
 
 BEGIN;

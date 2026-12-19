@@ -15,22 +15,22 @@ GRANT USAGE ON SCHEMA "skip_client" TO "cdp_UI", "cdp_Developer", "cdp_Integrati
 GRANT SELECT ON ALL TABLES IN SCHEMA "skip_client" TO "cdp_UI";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "skip_client" TO "cdp_Developer", "cdp_Integration";
 
-GRANT EXECUTE ON FUNCTION "skip_client"."spCreateSetting" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spUpdateSetting" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spDeleteSetting" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spCreateSetting" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spUpdateSetting" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spDeleteSetting" TO "cdp_Developer", "cdp_Integration";
 
-GRANT EXECUTE ON FUNCTION "skip_client"."spCreateExposedQueryCategory" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spUpdateExposedQueryCategory" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spDeleteExposedQueryCategory" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spCreateExposedQueryCategory" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spUpdateExposedQueryCategory" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spDeleteExposedQueryCategory" TO "cdp_Developer", "cdp_Integration";
 
-GRANT EXECUTE ON FUNCTION "skip_client"."spCreateSchemaCatalogRule" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spUpdateSchemaCatalogRule" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spDeleteSchemaCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spCreateSchemaCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spUpdateSchemaCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spDeleteSchemaCatalogRule" TO "cdp_Developer", "cdp_Integration";
 
-GRANT EXECUTE ON FUNCTION "skip_client"."spCreateEntityCatalogRule" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spUpdateEntityCatalogRule" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spDeleteEntityCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spCreateEntityCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spUpdateEntityCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spDeleteEntityCatalogRule" TO "cdp_Developer", "cdp_Integration";
 
-GRANT EXECUTE ON FUNCTION "skip_client"."spCreateEntityFieldCatalogRule" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spUpdateEntityFieldCatalogRule" TO "cdp_Developer", "cdp_Integration";
-GRANT EXECUTE ON FUNCTION "skip_client"."spDeleteEntityFieldCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spCreateEntityFieldCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spUpdateEntityFieldCatalogRule" TO "cdp_Developer", "cdp_Integration";
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}."spDeleteEntityFieldCatalogRule" TO "cdp_Developer", "cdp_Integration";
