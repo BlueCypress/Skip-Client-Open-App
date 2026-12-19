@@ -9,6 +9,12 @@
  */
 import type { SkipCatalogItemResolution, SkipCatalogOverrideState } from '@askskip/core-entities';
 import type { EntityPermissionCheck } from '../access/skip-access.logic.js';
+import {
+    ApplyPendingEdits,
+    ExtractPendingEdits,
+    ReconcilePendingEdits,
+    type PendingEditAccessors,
+} from '../skip-admin.helpers.js';
 
 export const SCHEMA_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Schema Catalog Rules';
 export const ENTITY_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Catalog Rules';
@@ -87,3 +93,40 @@ export function ComputeCatalogOverrideDiff(
 
     return { ToCreate: toCreate, ToUpdate: toUpdate, ToDelete: toDelete };
 }
+
+/**
+ * Rebuilds a section's desired-override map from freshly reloaded server resolutions while
+ * preserving any unsaved pending edits the admin had made against the previous snapshot.
+ *
+ * A key counts as a pending edit when `previousDesired.get(key)` differs from its
+ * `OverrideState` in `previousItems`. Pending edits for items still present in `nextItems`
+ * are preserved; all untouched items take their fresh server `OverrideState`.
+ */
+export function ReconcileDesiredOverridesAfterReload(
+    previousItems: readonly SkipCatalogItemResolution[],
+    previousDesired: ReadonlyMap<string, SkipCatalogOverrideState>,
+    nextItems: readonly SkipCatalogItemResolution[],
+): Map<string, SkipCatalogOverrideState> {
+    return ReconcilePendingEdits(previousItems, previousDesired, nextItems, CATALOG_OVERRIDE_ACCESSORS);
+}
+
+/** The admin's unsaved edits: desired overrides that differ from each item's server `OverrideState`. */
+export function ExtractPendingCatalogOverrides(
+    items: readonly SkipCatalogItemResolution[],
+    desired: ReadonlyMap<string, SkipCatalogOverrideState>,
+): Map<string, SkipCatalogOverrideState> {
+    return ExtractPendingEdits(items, desired, CATALOG_OVERRIDE_ACCESSORS);
+}
+
+/** A desired-override map for `items`: each item's server `OverrideState`, unless `pending` holds an edit for it. */
+export function ApplyPendingCatalogOverrides(
+    items: readonly SkipCatalogItemResolution[],
+    pending: ReadonlyMap<string, SkipCatalogOverrideState>,
+): Map<string, SkipCatalogOverrideState> {
+    return ApplyPendingEdits(items, pending, CATALOG_OVERRIDE_ACCESSORS);
+}
+
+const CATALOG_OVERRIDE_ACCESSORS: PendingEditAccessors<SkipCatalogItemResolution, SkipCatalogOverrideState> = {
+    Key: (item) => item.TargetKey,
+    ServerState: (item) => item.OverrideState,
+};

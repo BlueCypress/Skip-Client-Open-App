@@ -41,6 +41,7 @@ export function ParseSkipClientSettingRows(rows: readonly SkipClientSettingRow[]
     const settings: ResolvedSkipClientSettings = {
         DataSharingLevel: parseDataSharingLevel(read(SKIP_CLIENT_SETTING_KEYS.DataSharingLevel), warnings),
         IncludeAgentNotes: parseBoolean(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes, read(SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes), DEFAULT_SKIP_CLIENT_SETTINGS.IncludeAgentNotes, warnings),
+        AllowUploadedFileReads: parseBoolean(SKIP_CLIENT_SETTING_KEYS.AllowUploadedFileReads, read(SKIP_CLIENT_SETTING_KEYS.AllowUploadedFileReads), DEFAULT_SKIP_CLIENT_SETTINGS.AllowUploadedFileReads, warnings),
         EnableSkipLocal: parseBoolean(SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal, read(SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal), DEFAULT_SKIP_CLIENT_SETTINGS.EnableSkipLocal, warnings),
         AllowRunAdHocQuery: parseBoolean(SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery, read(SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery), DEFAULT_SKIP_CLIENT_SETTINGS.AllowRunAdHocQuery, warnings),
         AllowExecuteCode: parseBoolean(SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode, read(SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode), DEFAULT_SKIP_CLIENT_SETTINGS.AllowExecuteCode, warnings),
@@ -56,6 +57,7 @@ export function ToSkipClientSettingValues(settings: ResolvedSkipClientSettings):
     return {
         [SKIP_CLIENT_SETTING_KEYS.DataSharingLevel]: settings.DataSharingLevel,
         [SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes]: String(settings.IncludeAgentNotes),
+        [SKIP_CLIENT_SETTING_KEYS.AllowUploadedFileReads]: String(settings.AllowUploadedFileReads),
         [SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal]: String(settings.EnableSkipLocal),
         [SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery]: String(settings.AllowRunAdHocQuery),
         [SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode]: String(settings.AllowExecuteCode),

@@ -3,7 +3,7 @@
  * from the config list, the override rows and the same resolution the catalog uses.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { IMetadataProvider, UserInfo } from '@memberjunction/core';
+import type { IMetadataProvider } from '@memberjunction/core';
 
 const mocks = vi.hoisted(() => ({
     entityByName: vi.fn(),
@@ -47,12 +47,17 @@ vi.mock('../../src/query-catalog.js', async (importOriginal) => ({
     LoadExposedQueryCategoryOverrides: mocks.loadOverrides,
 }));
 
-import { BaseRemotableOperation } from '@memberjunction/core';
+import { BaseRemotableOperation, UserInfo } from '@memberjunction/core';
 import { MJGlobal } from '@memberjunction/global';
-import { GET_EXPOSED_QUERY_CATEGORY_RESOLUTION_OPERATION_KEY } from '@askskip/core-entities';
+import { GET_EXPOSED_QUERY_CATEGORY_RESOLUTION_OPERATION_KEY, SKIP_ADMINISTRATOR_ROLE_ID } from '@askskip/core-entities';
 import { GetExposedQueryCategoryResolutionOperationServer } from '../../src/operations/GetExposedQueryCategoryResolutionOperationServer.js';
 
-const ADMIN = { ID: 'u-admin', Email: 'admin@example.org' } as UserInfo;
+const ADMIN = new UserInfo(undefined, {
+    ID: 'u-admin',
+    Email: 'admin@example.org',
+    UserRoles: [{ RoleID: SKIP_ADMINISTRATOR_ROLE_ID, Role: 'Skip Administrator' }],
+});
+const NON_ADMIN = new UserInfo(undefined, { ID: 'u-dev', Email: 'dev@example.org', UserRoles: [{ RoleID: 'r-dev', Role: 'Developer' }] });
 const PROVIDER = {} as IMetadataProvider;
 
 function execute(user: UserInfo = ADMIN) {
@@ -85,6 +90,13 @@ describe('SkipAdmin.GetExposedQueryCategoryResolution (server)', () => {
 
         mocks.entityByName.mockReturnValue(undefined);
         expect((await execute()).Success).toBe(false);
+        expect(mocks.loadOverrides).not.toHaveBeenCalled();
+    });
+
+    it('refuses a caller without the Skip Administrator role, without loading anything', async () => {
+        const denied = await execute(NON_ADMIN);
+        expect(denied.Success).toBe(false);
+        expect(denied.Output).toBeUndefined();
         expect(mocks.loadOverrides).not.toHaveBeenCalled();
     });
 

@@ -109,6 +109,11 @@ export interface RoleAccessDiff {
     readonly TransitionsFromOpenToRestricted: boolean;
     /** True when this save removes the last row (no user grants or retained rows remain), opening the agent to everyone. */
     readonly TransitionsFromRestrictedToOpen: boolean;
+    /**
+     * Names of listed roles that will lose access when transitioning from open (0 rows) to restricted.
+     * Empty when the agent is not transitioning from open to restricted.
+     */
+    readonly RolesLosingAccess: readonly string[];
 }
 
 /** True when a single permission row grants effective Run under MJ's hierarchy (`Delete -> Edit -> Run -> View`). */
@@ -143,7 +148,9 @@ export function CheckAgentPermissionCapabilities(
             CanEdit: false,
             MissingReadEntities: missingRead,
             MissingEditPermissions: [],
-            DisabledReason: `Cannot load the Access page: missing Read permission on ${missingRead.map((e) => `"${e}"`).join(', ')}. Contact an MJ Administrator.`,
+            DisabledReason:
+                `Cannot load the Access page: missing Read permission on ${missingRead.map((e) => `"${e}"`).join(', ')}. ` +
+                `The Skip Administrator role only grants access to skip_client tables; pair it with an MJ role that grants Read (such as UI) or full management permissions (such as Developer).`,
         };
     }
 
@@ -158,7 +165,9 @@ export function CheckAgentPermissionCapabilities(
             CanEdit: false,
             MissingReadEntities: [],
             MissingEditPermissions: missingEdit,
-            DisabledReason: `Editing is disabled: missing ${missingEdit.join(', ')} permission(s) on "${AI_AGENT_PERMISSIONS_ENTITY_NAME}".`,
+            DisabledReason:
+                `Editing is disabled: missing ${missingEdit.join(', ')} permission(s) on "${AI_AGENT_PERMISSIONS_ENTITY_NAME}". ` +
+                `The Skip Administrator role intentionally only grants access to skip_client tables; assign an MJ role with Create, Update, and Delete permissions on "${AI_AGENT_PERMISSIONS_ENTITY_NAME}" (such as Developer) to manage agent access.`,
         };
     }
 
@@ -320,13 +329,68 @@ export function ComputeRoleAccessDiff(
     }
 
     const totalRemainingRows = agentRow.UserSpecificGrants.length + retainedRoleRows + toCreate.length;
+    const transitionsFromOpenToRestricted = !agentRow.HasAnyRestrictions && toCreate.length > 0;
+    const rolesLosingAccess = transitionsFromOpenToRestricted
+        ? agentRow.RoleGrants.filter((grant) => !desired.has(grant.RoleID.toLowerCase())).map((grant) => grant.RoleName)
+        : [];
 
     return {
         ToCreate: toCreate,
         ToUpdate: toUpdate,
         ToDelete: toDelete,
         RevokeWarnings: revokeWarnings,
-        TransitionsFromOpenToRestricted: !agentRow.HasAnyRestrictions && toCreate.length > 0,
+        TransitionsFromOpenToRestricted: transitionsFromOpenToRestricted,
         TransitionsFromRestrictedToOpen: agentRow.HasAnyRestrictions && totalRemainingRows === 0,
+        RolesLosingAccess: rolesLosingAccess,
     };
+}
+
+/** Lowercased IDs of the roles that can run the agent today: the page's starting selection for it. */
+export function GetEffectiveRunRoleIDs(agentRow: AgentRoleAccessRow): Set<string> {
+    return new Set(agentRow.RoleGrants.filter((g) => g.EffectiveCanRun).map((g) => g.RoleID.toLowerCase()));
+}
+
+/** True when an agent has no permission rows at all, so every user can run it. */
+export function IsAgentOpenToEveryone(agentRow: AgentRoleAccessRow): boolean {
+    return !agentRow.HasAnyRestrictions;
+}
+
+/** Who can run the agent according to the server rows, for messages after a save ("now open to everyone", "now restricted to: ..."). */
+export function DescribeAgentAccess(agentRow: AgentRoleAccessRow): string {
+    if (IsAgentOpenToEveryone(agentRow)) return `"${agentRow.AgentName}" is now open to everyone.`;
+    const roles = agentRow.RoleGrants.filter((g) => g.EffectiveCanRun).map((g) => g.RoleName);
+    const users = agentRow.UserSpecificGrantsSummary ? ` (plus ${agentRow.UserSpecificGrantsSummary})` : '';
+    return `"${agentRow.AgentName}" is now restricted to: ${roles.length > 0 ? roles.join(', ') : 'no roles'}${users}.`;
+}
+
+/**
+ * Rebuilds the per-agent role selections (keyed by lowercase agent ID) after a reload.
+ * An agent whose selection differed from its previous server state has unsaved edits, which are kept;
+ * every other agent, and `resetAgentID` (the agent that was just saved), takes its fresh server state.
+ */
+export function ReconcileRoleSelectionsAfterReload(
+    previousRows: readonly AgentRoleAccessRow[],
+    previousSelections: ReadonlyMap<string, ReadonlySet<string>>,
+    nextRows: readonly AgentRoleAccessRow[],
+    resetAgentID: string | null,
+): Map<string, Set<string>> {
+    const previousById = new Map(previousRows.map((r) => [r.AgentID.toLowerCase(), r]));
+    const resetKey = resetAgentID?.toLowerCase() ?? null;
+    const next = new Map<string, Set<string>>();
+    for (const row of nextRows) {
+        const key = row.AgentID.toLowerCase();
+        const previousRow = previousById.get(key);
+        const previousSelection = previousSelections.get(key);
+        const hasEdits =
+            key !== resetKey &&
+            previousRow !== undefined &&
+            previousSelection !== undefined &&
+            !sameRoleSet(previousSelection, GetEffectiveRunRoleIDs(previousRow));
+        next.set(key, hasEdits && previousSelection ? new Set(previousSelection) : GetEffectiveRunRoleIDs(row));
+    }
+    return next;
+}
+
+function sameRoleSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+    return a.size === b.size && [...a].every((id) => b.has(id));
 }

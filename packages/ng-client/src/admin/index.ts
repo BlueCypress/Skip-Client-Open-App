@@ -2,11 +2,30 @@
  * Skip Admin feature module barrel (`@askskip/ng-client/admin`, #64).
  */
 export {
+    ApplyEntityDiff,
+    ApplyPendingEdits,
+    DescribeError,
+    ExtractPendingEdits,
     FindSkipAdminTab,
-    HasSkipAdministratorRole,
-    registerSkipAdmin,
-    type UserWithRoles,
+    FormatEntityDiffFailure,
+    ReconcilePendingEdits,
+    type EntityDiff,
+    type EntityDiffOperation,
+    type EntityDiffResult,
+    type EntityDiffRowOutcome,
+    type EntityDiffRowStatus,
+    type EntityDiffWriters,
+    type LoadableEntity,
+    type PendingEditAccessors,
 } from './skip-admin.helpers.js';
+// Shared with the server through @askskip/core-entities; re-exported because they are part of this package's public API.
+export {
+    HasSkipAdministratorRole,
+    IsSkipGeneratedCategoryPath,
+    type SkipAdminUserWithRoles as UserWithRoles,
+} from '@askskip/core-entities';
+export { registerSkipAdmin } from './skip-admin.register.js';
+export { SkipAdminAccessResourceComponent } from './access/skip-admin-access-resource.component.js';
 export {
     AI_AGENT_PERMISSIONS_ENTITY_NAME,
     AI_AGENTS_ENTITY_NAME,
@@ -18,7 +37,11 @@ export {
     BuildRoleAccessMatrix,
     CheckAgentPermissionCapabilities,
     ComputeRoleAccessDiff,
+    DescribeAgentAccess,
     FilterSkipManagedAgents,
+    GetEffectiveRunRoleIDs,
+    IsAgentOpenToEveryone,
+    ReconcileRoleSelectionsAfterReload,
     RowGrantsEffectiveRun,
     type AccessPageCapabilities,
     type AgentRoleAccessRow,
@@ -30,31 +53,31 @@ export {
     type SkipManagedAgent,
 } from './access/skip-access.logic.js';
 export {
+    EXPOSED_QUERY_CATEGORIES_ENTITY_NAME,
+    SkipAdminQueriesResourceComponent,
+} from './queries/skip-admin-queries-resource.component.js';
+export {
     APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
     QUERIES_ENTITY_NAME,
     SKIP_QUERY_DELETE_WARNING,
     SKIP_QUERY_MOVE_BLOCKED_REASON,
     SKIP_QUERY_RENAME_WARNING,
     SKIP_QUERY_SQL_EDIT_WARNING,
-    BuildPromotedQueryPayload,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
     ComputeExposedCategoryOverrideDiff,
+    GetPromoteTargetCategories,
     GetSkipQueryMutationGuard,
-    IsSkipGeneratedCategoryPath,
+    ReconcileCategoryOverridesAfterReload,
     type ActionCapability,
     type ExposedCategoryOverrideDiff,
-    type PromotedQueryPayload,
-    type PromoteQueryOptions,
     type QueryEntityPermissions,
     type QueryPageCapabilities,
-    type QueryParameterSampleCopy,
-    type QueryPermissionCopy,
-    type QuerySQLCopy,
     type QuerySummaryRecord,
     type SkipAdminQueryCatalogView,
     type SkipAdminQueryRow,
 } from './queries/skip-queries.logic.js';
+export { SkipAdminSettingsResourceComponent } from './settings/skip-admin-settings-resource.component.js';
 export {
     DATA_SHARING_LEVEL_OPTIONS,
     CheckSettingsPageCapabilities,
@@ -62,6 +85,7 @@ export {
     GetSkipLocalDataSharingNotice,
     NormalizeSkipLocalDependencies,
     ParseSettingsFormState,
+    ReconcileSettingsFormAfterReload,
     ValidateSettingsFormState,
     type DataSharingLevelOption,
     type ParsedSettingsFormResult,
@@ -72,11 +96,20 @@ export {
     type SkipSettingRowRecord,
 } from './settings/skip-settings.logic.js';
 export {
+    SCHEMA_INCLUDE_WARNING,
+    SkipAdminDataAccessResourceComponent,
+    type DataAccessSection,
+    type LoadDataAccessOptions,
+} from './data-access/skip-admin-data-access-resource.component.js';
+export {
     ENTITY_CATALOG_RULE_ENTITY_NAME,
     ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
     SCHEMA_CATALOG_RULE_ENTITY_NAME,
+    ApplyPendingCatalogOverrides,
     CheckDataAccessCapabilities,
     ComputeCatalogOverrideDiff,
+    ExtractPendingCatalogOverrides,
+    ReconcileDesiredOverridesAfterReload,
     type CatalogOverrideDiff,
     type DataAccessPageCapabilities,
 } from './data-access/skip-data-access.logic.js';

@@ -9,16 +9,17 @@
  *    and reporting of unmatched `skip.config.cjs` entries.
  *  - `Skip/*` review queue with breakage warnings on delete, SQL edit, and rename, plus a hard
  *    block on moving `Skip/*` queries (directing admins to promote-as-copy instead).
- *  - Full promote-as-copy builder preserving all entity fields (including `SQLDialectID` and
- *    `Reusable`), `QueryPermissions`, `QuerySQLs`, and parameter samples, defaulting to `Pending`
- *    unless the user can approve, and rejecting empty SQL or name collisions.
+ *  - Promote-as-copy target choices (never a `Skip/*` category, never the source's own category);
+ *    the copy itself is made on the server by `SkipAdmin.PromoteSkipQuery`.
  *  - Per-query `UserCanRun` and split `CanEdit` vs. `CanApprove` capabilities.
  */
-import type {
-    SkipQueryCategoryExposureResolution,
-    SkipQueryCategoryExposureSource,
-    SkipQueryCategoryOverrideState,
+import {
+    IsSkipGeneratedCategoryPath,
+    type SkipQueryCategoryExposureResolution,
+    type SkipQueryCategoryExposureSource,
+    type SkipQueryCategoryOverrideState,
 } from '@askskip/core-entities';
+import { ReconcilePendingEdits, type PendingEditAccessors } from '../skip-admin.helpers.js';
 
 export const QUERIES_ENTITY_NAME = 'MJ: Queries';
 
@@ -37,24 +38,6 @@ export const SKIP_QUERY_MOVE_BLOCKED_REASON =
 export const APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE =
     'Editing an Approved query on MJ 6.3+ will return its status to Pending until it is re-approved.';
 
-export interface QueryPermissionCopy {
-    readonly RoleID: string;
-}
-
-export interface QuerySQLCopy {
-    readonly SQLDialectID: string;
-    readonly SQL: string;
-}
-
-export interface QueryParameterSampleCopy {
-    readonly Name: string;
-    readonly DefaultValue?: string | null;
-    readonly SampleValue?: string | null;
-    readonly Description?: string | null;
-    readonly Type?: string | null;
-    readonly IsRequired?: boolean;
-}
-
 /** Minimal query projection compatible with `MJQueryEntity` / `QueryInfo`. */
 export interface QuerySummaryRecord {
     readonly ID: string;
@@ -67,11 +50,6 @@ export interface QuerySummaryRecord {
     readonly Reusable?: boolean;
     /** Per-query execution permission (`QueryInfo.UserCanRun(user)`). */
     readonly UserCanRun?: boolean;
-    /** Full entity field map (e.g., from `entity.GetAll()`) used for faithful promote-as-copy. */
-    readonly Fields?: Readonly<Record<string, unknown>>;
-    readonly Permissions?: readonly QueryPermissionCopy[];
-    readonly QuerySQLs?: readonly QuerySQLCopy[];
-    readonly Parameters?: readonly QueryParameterSampleCopy[];
 }
 
 export interface QueryEntityPermissions {
@@ -112,48 +90,11 @@ export interface SkipAdminQueryCatalogView {
     readonly UnmatchedConfiguredCategories: readonly string[];
 }
 
-export interface PromotedQueryPayload {
-    readonly OriginalQueryID: string;
-    readonly TargetCategoryID: string;
-    readonly Fields: Readonly<Record<string, unknown>>;
-    readonly Permissions: readonly QueryPermissionCopy[];
-    readonly QuerySQLs: readonly QuerySQLCopy[];
-    readonly Parameters: readonly QueryParameterSampleCopy[];
-}
-
-export interface PromoteQueryOptions {
-    readonly Name?: string;
-    readonly Status?: 'Approved' | 'Pending';
-    readonly CanApprove?: boolean;
-    readonly ExistingNamesInTargetCategory?: readonly string[];
-}
-
 export interface ExposedCategoryOverrideDiff {
     readonly ToCreate: ReadonlyArray<{ readonly QueryCategoryID: string; readonly IsExposed: boolean }>;
     readonly ToUpdate: ReadonlyArray<{ readonly ID: string; readonly QueryCategoryID: string; readonly IsExposed: boolean }>;
     readonly ToDelete: readonly string[];
 }
-
-const EXCLUDED_PROMOTE_FIELDS = new Set([
-    'ID',
-    '__mj_CreatedAt',
-    '__mj_UpdatedAt',
-    'ApprovedByUserID',
-    'ApprovedAt',
-    'Status',
-    'CategoryID',
-    'Name',
-    'EmbeddingVector',
-    'EmbeddingModelID',
-    'ExtractedEntities',
-    'ExtractedFields',
-    'ExtractedParameters',
-    // Display names the view adds for the source row's foreign keys.
-    'Category',
-    'EmbeddingModel',
-    'SQLDialect',
-    'ExternalDataSource',
-]);
 
 /**
  * Checks page-level capabilities on `MJ: Queries` (splitting `CanEdit` from `CanApprove`).
@@ -167,27 +108,44 @@ export function CheckQueryPageCapabilities(
     return {
         CanBrowse: p.CanRead
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Viewing queries is disabled: missing Read permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Viewing queries is disabled: missing Read permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `The Skip Administrator role only grants access to skip_client tables (such as Category Exposure); pair it with an MJ role that grants Read on "${QUERIES_ENTITY_NAME}" (such as UI or Developer).`,
+              },
         CanEdit: p.CanUpdate
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Editing queries is disabled: missing Update permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Editing queries is disabled: missing Update permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `Assign an MJ role with Update permission on "${QUERIES_ENTITY_NAME}" (such as Developer).`,
+              },
         CanApprove: canApproveQueries
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: 'Approving queries is disabled: you do not have permission to approve queries.' },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      'Approving queries is disabled: requires Update permission on "MJ: Queries" and an MJ Owner account.',
+              },
         CanPromote: p.CanCreate
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Promoting (copying) queries is disabled: missing Create permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Promoting (copying) queries is disabled: missing Create permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `The Skip Administrator role only grants access to skip_client tables; assign an MJ role with Create permissions on "${QUERIES_ENTITY_NAME}", "MJ: Query Permissions", and "MJ: Query SQLs" (such as Developer).`,
+              },
         CanDelete: p.CanDelete
             ? { Allowed: true, DisabledReason: null }
-            : { Allowed: false, DisabledReason: `Deleting queries is disabled: missing Delete permission on "${QUERIES_ENTITY_NAME}".` },
+            : {
+                  Allowed: false,
+                  DisabledReason:
+                      `Deleting queries is disabled: missing Delete permission on "${QUERIES_ENTITY_NAME}". ` +
+                      `The Skip Administrator role only grants access to skip_client tables; assign an MJ role with Delete permission on "${QUERIES_ENTITY_NAME}" (such as Developer).`,
+              },
     };
-}
-
-/** Returns true when a category path is `Skip` or `Skip/*` (case-insensitive). */
-export function IsSkipGeneratedCategoryPath(categoryPath: string | null | undefined): boolean {
-    if (!categoryPath) return false;
-    const normalized = categoryPath.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
-    return normalized === 'skip' || normalized.startsWith('skip/');
 }
 
 /**
@@ -251,53 +209,6 @@ export function BuildSkipAdminQueryCatalogView(
 }
 
 /**
- * Builds a complete promote-as-copy payload:
- * - Copies all fields from `sourceQuery.Fields` (`GetAll()`) minus ID/timestamps/approval/extraction columns.
- * - Preserves `SQLDialectID`, `Reusable`, `Permissions`, `QuerySQLs`, and `Parameters` (samples).
- * - Defaults `Status` to `'Pending'` unless `options.CanApprove` is true and `'Approved'` is requested.
- * - Rejects missing SQL, empty target name, or name collisions in the target category.
- */
-export function BuildPromotedQueryPayload(
-    sourceQuery: QuerySummaryRecord,
-    targetCategoryID: string,
-    options: PromoteQueryOptions = {},
-): PromotedQueryPayload {
-    const trimmedTarget = targetCategoryID.trim();
-    if (!trimmedTarget) throw new Error('TargetCategoryID is required to promote a query.');
-
-    const name = (options.Name ?? sourceQuery.Name ?? '').trim();
-    if (!name) throw new Error('A non-empty query name is required to promote a query.');
-
-    const existingLower = new Set((options.ExistingNamesInTargetCategory ?? []).map((n) => n.trim().toLowerCase()));
-    if (existingLower.has(name.toLowerCase())) {
-        throw new Error(`A query named "${name}" already exists in the target category. Choose a different name.`);
-    }
-
-    const sql = (sourceQuery.SQL ?? (typeof sourceQuery.Fields?.SQL === 'string' ? sourceQuery.Fields.SQL : '')).trim();
-    if (!sql) throw new Error(`Cannot promote query "${sourceQuery.Name}": source SQL is missing.`);
-
-    const copiedFields: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(sourceQuery.Fields ?? {})) {
-        if (!EXCLUDED_PROMOTE_FIELDS.has(k)) copiedFields[k] = v;
-    }
-    copiedFields.Name = name;
-    copiedFields.CategoryID = trimmedTarget;
-    copiedFields.SQL = sql;
-    if (sourceQuery.SQLDialectID !== undefined) copiedFields.SQLDialectID = sourceQuery.SQLDialectID;
-    copiedFields.Reusable = sourceQuery.Reusable ?? Boolean(copiedFields.Reusable);
-    copiedFields.Status = options.CanApprove && options.Status === 'Approved' ? 'Approved' : 'Pending';
-
-    return {
-        OriginalQueryID: sourceQuery.ID,
-        TargetCategoryID: trimmedTarget,
-        Fields: copiedFields,
-        Permissions: [...(sourceQuery.Permissions ?? [])],
-        QuerySQLs: [...(sourceQuery.QuerySQLs ?? [])],
-        Parameters: [...(sourceQuery.Parameters ?? [])],
-    };
-}
-
-/**
  * Computes the create/update/delete operations on `Skip Client: Exposed Query Categories` for 3-state per-category
  * overrides (`inherit` / `expose` / `hide`).
  *
@@ -329,4 +240,36 @@ export function ComputeExposedCategoryOverrideDiff(
     }
 
     return { ToCreate: toCreate, ToUpdate: toUpdate, ToDelete: toDelete };
+}
+
+/**
+ * Categories a Skip query can be promoted into: never a Skip-generated category (`Skip` or `Skip/*`, where
+ * Skip owns and may overwrite queries) and never the source's own category. The server applies the same rule
+ * in `SkipAdmin.PromoteSkipQuery`; this keeps the picker from offering a choice the server would reject.
+ */
+export function GetPromoteTargetCategories(
+    resolutions: readonly SkipQueryCategoryExposureResolution[],
+    sourceCategoryID: string | null | undefined,
+): SkipQueryCategoryExposureResolution[] {
+    const sourceID = (sourceCategoryID ?? '').trim().toLowerCase();
+    return resolutions.filter(
+        (c) => !IsSkipGeneratedCategoryPath(c.CategoryPath) && c.CategoryID.trim().toLowerCase() !== sourceID,
+    );
+}
+
+const CATEGORY_OVERRIDE_ACCESSORS: PendingEditAccessors<SkipQueryCategoryExposureResolution, SkipQueryCategoryOverrideState> = {
+    Key: (c) => c.CategoryID.toLowerCase(),
+    ServerState: (c) => c.OverrideState,
+};
+
+/**
+ * Rebuilds the desired category overrides (keyed by lowercase `CategoryID`) after a reload, keeping the admin's
+ * unsaved edits; categories without an edit take their fresh server `OverrideState`.
+ */
+export function ReconcileCategoryOverridesAfterReload(
+    previousResolutions: readonly SkipQueryCategoryExposureResolution[],
+    previousDesired: ReadonlyMap<string, SkipQueryCategoryOverrideState>,
+    nextResolutions: readonly SkipQueryCategoryExposureResolution[],
+): Map<string, SkipQueryCategoryOverrideState> {
+    return ReconcilePendingEdits(previousResolutions, previousDesired, nextResolutions, CATEGORY_OVERRIDE_ACCESSORS);
 }
