@@ -1,5 +1,11 @@
 # @askskip/core
 
+## 0.3.12
+
+### Patch Changes
+
+- @askskip/types@0.3.12
+
 ## 0.3.11
 
 ### Patch Changes
