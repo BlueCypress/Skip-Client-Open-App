@@ -2,7 +2,8 @@
  * `GetSkipArtifactContent` — on-demand callback resolver for conversation attachments
  * that exceeded the inline wire cap (5 MB) on `SkipAPIRequest.attachments`.
  *
- * Only Skip calls it, with its scoped API key (`agent:artifact_read`). Every read is bounded four ways:
+ * Only Skip calls it: the caller must use an API key with the `agent:artifact_read` scope that belongs to the Skip
+ * service account. Every read is bounded four ways:
  * - the version must be linked (`MJ: Conversation Detail Artifacts`) to a message of the named conversation;
  * - a Skip request must be running on that conversation (a `Running` Skip agent run), so Skip can only read
  *   attachments of the conversation it is answering right now;
@@ -151,6 +152,19 @@ function hasGatedFileResolution(engine: object): engine is GatedFileStorage {
     return 'ResolveFileObject' in engine && typeof engine.ResolveFileObject === 'function';
 }
 
+/**
+ * Only Skip's callback key may fetch: it needs an API key (MJ's scope check returns at once for a session login),
+ * and the key must belong to the Skip service account, since any user can issue a key carrying the scope.
+ */
+function callerRefusal(context: AppContext): string | null {
+    if (!context.userPayload?.apiKeyHash) return 'GetSkipArtifactContent requires an API key.';
+    const serviceUser = FindSkipServiceUser();
+    if (!serviceUser || !UUIDsEqual(context.userPayload.userRecord?.ID, serviceUser.ID)) {
+        return "GetSkipArtifactContent is only available to Skip's service account.";
+    }
+    return null;
+}
+
 @Resolver()
 export class GetSkipArtifactContentResolver extends ResolverBase {
     @Query(() => GetSkipArtifactContentResult, {
@@ -161,10 +175,8 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
         @Ctx() context: AppContext,
     ): Promise<GetSkipArtifactContentResult> {
         try {
-            // CheckAPIKeyScopeAuthorization returns at once for a session (JWT) caller, so require a key first.
-            if (!context.userPayload?.apiKeyHash) {
-                return failure('GetSkipArtifactContent requires an API key.');
-            }
+            const callerError = callerRefusal(context);
+            if (callerError) return failure(callerError);
             await this.CheckAPIKeyScopeAuthorization('agent:artifact_read', '*', context.userPayload);
 
             const ids = validateIDs(input);

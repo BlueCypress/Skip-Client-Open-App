@@ -91,8 +91,8 @@ import { GetSkipArtifactContentResolver } from '../../src/resolvers/GetSkipArtif
 import { MAX_ATTACHMENT_BYTES } from '../../src/attachment-serializer.js';
 import { SKIP_AGENT_ID } from '@askskip/core';
 
-function context(apiKeyHash: string | undefined) {
-    return { userPayload: { userRecord: SERVICE_USER, apiKeyHash }, providers: [] } as AppContext;
+function context(apiKeyHash: string | undefined, userRecord: UserInfo = SERVICE_USER) {
+    return { userPayload: { userRecord, apiKeyHash }, providers: [] } as AppContext;
 }
 
 function input(conversationId = CONVERSATION_ID) {
@@ -208,6 +208,15 @@ describe('GetSkipArtifactContentResolver', () => {
         const result = await resolver.GetSkipArtifactContent(input(), context('hash'));
         expect(result.Success).toBe(false);
         expect(result.ErrorMessage).toMatch(/data-sharing level/);
+    });
+
+    it("refuses another user's API key even when it carries the scope", async () => {
+        linkedConversation({ Upload: true });
+        inlineVersion('a,b');
+        const result = await resolver.GetSkipArtifactContent(input(), context('hash', OWNER));
+        expect(result.Success).toBe(false);
+        expect(result.ErrorMessage).toMatch(/only available to Skip's service account/);
+        expect(runViewUsers).toHaveLength(0);
     });
 
     it('refuses when no Skip request is running on the conversation', async () => {
