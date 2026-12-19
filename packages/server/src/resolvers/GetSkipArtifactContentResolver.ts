@@ -2,8 +2,10 @@
  * `GetSkipArtifactContent` — on-demand callback resolver for conversation attachments
  * that exceeded the inline wire cap (5 MB) on `SkipAPIRequest.attachments`.
  *
- * Only Skip calls it, with its scoped API key (`agent:artifact_read`). Every read is bounded three ways:
+ * Only Skip calls it, with its scoped API key (`agent:artifact_read`). Every read is bounded four ways:
  * - the version must be linked (`MJ: Conversation Detail Artifacts`) to a message of the named conversation;
+ * - a Skip request must be running on that conversation (a `Running` Skip agent run), so Skip can only read
+ *   attachments of the conversation it is answering right now;
  * - the version and its file are read as the conversation's owner, so the owner's permissions are the ceiling;
  * - the organization's data-sharing level applies exactly as it does when the request is built
  *   ({@link CanSendAttachmentContent}), so a fetch never returns withheld content.
@@ -19,6 +21,7 @@ import { LogError, RunView, type UserInfo } from '@memberjunction/core';
 import { UUIDsEqual } from '@memberjunction/global';
 import { AppContext, ResolverBase } from '@memberjunction/server';
 import { UserCache } from '@memberjunction/sqlserver-dataprovider';
+import { SKIP_AGENT_ID } from '@askskip/core';
 import type {
     GetSkipArtifactContentInput as GetSkipArtifactContentInputContract,
     GetSkipArtifactContentResult as GetSkipArtifactContentResultContract,
@@ -195,12 +198,13 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
     }
 
     /**
-     * Loads, in one batch, the conversation, its messages and the version's junction rows, and checks the
-     * version is linked to one of this conversation's messages. The links also say whether it is an upload.
+     * Loads, in one batch, the conversation, its messages, the version's junction rows and any running Skip run on
+     * the conversation, and checks the version is linked to one of its messages while Skip is answering in it.
+     * The links also say whether the version is an upload.
      */
     private async loadConversationScope(ids: ValidatedIDs, caller: UserInfo): Promise<Outcome<ConversationScope>> {
         const rv = new RunView();
-        const [conversation, details, links] = await rv.RunViews<ScopeRow>([
+        const [conversation, details, links, activeRuns] = await rv.RunViews<ScopeRow>([
             { EntityName: 'MJ: Conversations', ExtraFilter: `ID='${ids.ConversationID}'`, Fields: ['ID', 'UserID'], ResultType: 'simple' },
             { EntityName: 'MJ: Conversation Details', ExtraFilter: `ConversationID='${ids.ConversationID}'`, Fields: ['ID'], ResultType: 'simple' },
             {
@@ -209,13 +213,20 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
                 Fields: ['ConversationDetailID', 'ArtifactVersionID', 'Direction'],
                 ResultType: 'simple',
             },
+            {
+                EntityName: 'MJ: AI Agent Runs',
+                ExtraFilter: `ConversationID='${ids.ConversationID}' AND AgentID='${SKIP_AGENT_ID}' AND Status='Running'`,
+                Fields: ['ID'],
+                ResultType: 'simple',
+            },
         ], caller);
 
-        const failed = [conversation, details, links].find((r) => !r?.Success);
+        const failed = [conversation, details, links, activeRuns].find((r) => !r?.Success);
         if (failed) return { Error: `Could not verify the artifact's conversation: ${failed?.ErrorMessage ?? 'the lookup returned no result'}` };
 
         const ownerUserID = conversation.Results?.[0]?.UserID;
         if (!ownerUserID) return { Error: 'Conversation does not exist or you do not have access to it.' };
+        if ((activeRuns.Results ?? []).length === 0) return { Error: 'No Skip request is running on this conversation.' };
 
         const detailIDs = new Set((details.Results ?? []).map((d) => d.ID?.toLowerCase() ?? ''));
         const inConversation = (row: ScopeRow): boolean => {

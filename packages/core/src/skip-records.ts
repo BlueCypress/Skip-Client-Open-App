@@ -40,7 +40,8 @@ import type { ResolvedSkipRegistryURI } from './skip-config.js';
  * MJ core ships `deleteRecord` tombstones for these IDs, but on instances where the Open
  * App is installed the DELETE is a no-op (FK references from agent run history block it).
  */
-const SKIP_AGENT_ID = 'A829FAAC-9E64-440C-B650-83F92A37E990';
+/** The `MJ: AI Agents` ID of the Skip proxy agent (`SkipProxyAgent`). */
+export const SKIP_AGENT_ID = 'A829FAAC-9E64-440C-B650-83F92A37E990';
 const SKIP_REGISTRY_ID = 'B2F8C247-D22E-4991-9A69-0F73954A68D6';
 
 /**

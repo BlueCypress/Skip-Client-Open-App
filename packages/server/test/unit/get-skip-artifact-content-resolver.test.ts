@@ -29,6 +29,8 @@ let settings: Settings;
 /** What each view returns, keyed by entity name; the test sets these per case. */
 let viewRows: Record<string, Array<Record<string, string | number | null>>>;
 const runViewUsers: Array<{ Entity: string; UserID: string }> = [];
+/** The last `ExtraFilter` each entity was read with. */
+const viewFilters: Record<string, string> = {};
 
 vi.mock('../../src/skip-settings.js', () => ({
     LoadSkipClientSettings: vi.fn(async () => settings),
@@ -53,6 +55,7 @@ vi.mock('@memberjunction/server', () => ({
 
 function viewResult(params: RunViewParams, user: UserInfo) {
     runViewUsers.push({ Entity: params.EntityName ?? '', UserID: user.ID });
+    viewFilters[params.EntityName ?? ''] = params.ExtraFilter ?? '';
     return { Success: true, Results: viewRows[params.EntityName ?? ''] ?? [], ErrorMessage: '' };
 }
 
@@ -86,6 +89,7 @@ vi.mock('@memberjunction/storage', () => ({
 
 import { GetSkipArtifactContentResolver } from '../../src/resolvers/GetSkipArtifactContentResolver.js';
 import { MAX_ATTACHMENT_BYTES } from '../../src/attachment-serializer.js';
+import { SKIP_AGENT_ID } from '@askskip/core';
 
 function context(apiKeyHash: string | undefined) {
     return { userPayload: { userRecord: SERVICE_USER, apiKeyHash }, providers: [] } as AppContext;
@@ -101,6 +105,7 @@ function linkedConversation(options: { Upload: boolean }) {
     viewRows['MJ: Conversation Detail Artifacts'] = [
         { ConversationDetailID: DETAIL_ID, ArtifactVersionID: VERSION_ID, Direction: options.Upload ? 'Input' : 'Output' },
     ];
+    viewRows['MJ: AI Agent Runs'] = [{ ID: 'skip-run-1' }];
 }
 
 function inlineVersion(content: string, contentSizeBytes: number | null = null) {
@@ -203,6 +208,26 @@ describe('GetSkipArtifactContentResolver', () => {
         const result = await resolver.GetSkipArtifactContent(input(), context('hash'));
         expect(result.Success).toBe(false);
         expect(result.ErrorMessage).toMatch(/data-sharing level/);
+    });
+
+    it('refuses when no Skip request is running on the conversation', async () => {
+        linkedConversation({ Upload: true });
+        viewRows['MJ: AI Agent Runs'] = [];
+        inlineVersion('a,b');
+        const result = await resolver.GetSkipArtifactContent(input(), context('hash'));
+        expect(result.Success).toBe(false);
+        expect(result.ErrorMessage).toMatch(/No Skip request is running on this conversation/);
+        expect(runViewUsers.map((r) => r.Entity)).not.toContain('MJ: Artifact Versions');
+    });
+
+    it('looks for a Running Skip agent run on the named conversation', async () => {
+        linkedConversation({ Upload: true });
+        inlineVersion('a,b');
+        await resolver.GetSkipArtifactContent(input(), context('hash'));
+        const filter = viewFilters['MJ: AI Agent Runs'];
+        expect(filter).toContain(`ConversationID='${CONVERSATION_ID}'`);
+        expect(filter).toContain(`AgentID='${SKIP_AGENT_ID}'`);
+        expect(filter).toContain("Status='Running'");
     });
 
     it('treats an agent output the user attached again (Input here, Output elsewhere) as agent output', async () => {
