@@ -11,8 +11,7 @@
  *   to `Approved` after all permission and dialect SQL rows succeed (never leaving an open copy).
  * - `MJ: Query Parameters` are NOT copied — MJ's server extraction pipeline populates them
  *   automatically from the SQL without colliding on the `(QueryID, Name)` unique constraint.
- * - Before approving, the copy is reloaded and checked: a templated source needs a templated copy with the same
- *   number of parameters. A copy that fails the check stays `Pending` and the reason is in `Warnings`.
+ * - Before approving, the copy is reloaded so approval does not overwrite what MJ's extraction wrote.
  * - Any failure while copying child rows or approving rolls back the newly created copy and
  *   surfaces the real error message (naming the copy when the rollback could not delete it).
  *
@@ -47,9 +46,8 @@ export interface PromoteSkipQueryOutput {
     readonly CopiedPermissionCount: number;
     readonly CopiedQuerySQLCount: number;
     /**
-     * Things the admin should know about a copy that was created: it is open to every user because the source had
-     * no `MJ: Query Permissions`, or it was left `Pending` (or should be reviewed) because its template or
-     * parameters did not extract like the source's. Empty when there is nothing to report.
+     * Things the admin should know about a copy that was created, such as that it is open to every user because the
+     * source had no `MJ: Query Permissions`. Empty when there is nothing to report.
      */
     readonly Warnings: readonly string[];
 }

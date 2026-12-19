@@ -654,12 +654,12 @@ describe('Skip Admin Angular resource component behaviors (#85)', () => {
                     Status: 'Pending',
                     CopiedPermissionCount: 0,
                     CopiedQuerySQLCount: 0,
-                    Warnings: ['The copy was left Pending: its parameters did not extract like the source\'s.'],
+                    Warnings: ['The source query has no MJ: Query Permissions, so the copy can be run by every user.'],
                 },
             });
             await component.ConfirmPromote();
             expect(component.PromoteSuccess).toContain('(Pending)');
-            expect(component.PromoteWarnings).toEqual(['The copy was left Pending: its parameters did not extract like the source\'s.']);
+            expect(component.PromoteWarnings).toEqual(['The source query has no MJ: Query Permissions, so the copy can be run by every user.']);
             expect(component.GetOverrideState('cat-reports')).toBe('expose');
             expect(component.HasCategoryChanges()).toBe(true);
 

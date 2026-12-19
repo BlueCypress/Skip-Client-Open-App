@@ -3,8 +3,7 @@
  * query into a target category atomically on the server.
  *
  * Security & atomicity invariants:
- * - Reads `MJ: Query Permissions`, `MJ: Query SQLs`, source `MJ: Query Parameters`, `MJ: Query Categories`,
- *   and target-category query names in a single `RunViews` batch and checks every `.Success` before creating
+ * - Reads `MJ: Query Permissions`, `MJ: Query SQLs`, `MJ: Query Categories` and target-category query names in a single `RunViews` batch and checks every `.Success` before creating
  *   anything.
  * - Only promotes a Skip-generated query (category `Skip/*`) into a different category that is not
  *   Skip-generated (`IsSkipGeneratedCategoryPath`, shared with the Skip Admin Queries page).
@@ -19,10 +18,10 @@
  * - Does NOT copy `MJ: Query Parameters` — MJ's `MJQueryEntityServer` extracts parameters from
  *   the SQL automatically without colliding on the `(QueryID, Name)` unique constraint.
  * - Reloads the copy after its children are written (saving a dialect variant re-extracts the query
- *   on another instance, so this one is stale) and checks a templated source produced a templated copy
- *   with the same number of parameters. A copy that fails the check stays `'Pending'`, with a warning.
+ *   on another instance, so this one is stale) before approving it, so approval does not overwrite that.
+ *   Whether extraction worked is MJ's to record (`ExtractionStatus` from MJ 6.2), not checked here.
  * - Transitions the copy to `'Approved'` ONLY after all permissions and SQL variants succeed
- *   (and only when the caller holds approval authority and the copy passed the check).
+ *   (and only when the caller holds approval authority).
  * - On any failure after creating the copy, deletes created child rows and the Pending copy
  *   (falling back to the Skip Service account if the caller lacks Delete permission on the
  *   freshly-created orphan) and throws the real error, naming the copy when it could not be deleted.
@@ -108,14 +107,12 @@ interface PromoteReadRows {
     readonly QuerySQLs: readonly SimpleRow[];
     readonly TargetQueries: readonly SimpleRow[];
     readonly Categories: readonly SimpleRow[];
-    readonly SourceParameters: readonly SimpleRow[];
 }
 
 interface SourcePromoteContext {
     readonly SourceEntity: MJQueryEntity;
     readonly Permissions: readonly SourcePermissionRow[];
     readonly QuerySQLs: readonly SourceQuerySQLRow[];
-    readonly SourceParameterCount: number;
 }
 
 interface FinalizedCopy {
@@ -207,7 +204,7 @@ async function loadSourceQuery(provider: IMetadataProvider, user: UserInfo, sour
 /** Everything the promotion reads before writing, in one batch; any failed read aborts. */
 async function loadPromoteRows(user: UserInfo, sourceQueryID: string, targetCategoryID: string): Promise<PromoteReadRows> {
     const sourceFilter = `QueryID=${quoteSqlString(sourceQueryID)}`;
-    const [permRes, sqlRes, targetQueriesRes, categoriesRes, paramsRes] = await new RunView().RunViews<SimpleRow>(
+    const [permRes, sqlRes, targetQueriesRes, categoriesRes] = await new RunView().RunViews<SimpleRow>(
         [
             { EntityName: QUERY_PERMISSIONS_ENTITY_NAME, ExtraFilter: sourceFilter, Fields: ['RoleID'], ResultType: 'simple' },
             { EntityName: QUERY_SQLS_ENTITY_NAME, ExtraFilter: sourceFilter, Fields: ['SQLDialectID', 'SQL'], ResultType: 'simple' },
@@ -218,7 +215,6 @@ async function loadPromoteRows(user: UserInfo, sourceQueryID: string, targetCate
                 ResultType: 'simple',
             },
             { EntityName: QUERY_CATEGORIES_ENTITY_NAME, Fields: ['ID', 'Name', 'ParentID'], ResultType: 'simple' },
-            { EntityName: QUERY_PARAMETERS_ENTITY_NAME, ExtraFilter: sourceFilter, Fields: ['ID'], ResultType: 'simple' },
         ],
         user,
     );
@@ -227,7 +223,6 @@ async function loadPromoteRows(user: UserInfo, sourceQueryID: string, targetCate
         QuerySQLs: rowsOf(sqlRes, QUERY_SQLS_ENTITY_NAME),
         TargetQueries: rowsOf(targetQueriesRes, 'target category query names'),
         Categories: rowsOf(categoriesRes, QUERY_CATEGORIES_ENTITY_NAME),
-        SourceParameters: rowsOf(paramsRes, `source ${QUERY_PARAMETERS_ENTITY_NAME}`),
     };
 }
 
@@ -310,7 +305,6 @@ async function loadPromoteSource(provider: IMetadataProvider, user: UserInfo, re
         SourceEntity: sourceEntity,
         Permissions: toPermissionRows(rows.Permissions),
         QuerySQLs: toQuerySQLRows(rows.QuerySQLs),
-        SourceParameterCount: rows.SourceParameters.length,
     };
 }
 
@@ -449,54 +443,22 @@ async function copyQuerySQLVariants(
     }
 }
 
-/** The number of parameters MJ extracted for the copy, or the reason they could not be read. */
-async function countCopyParameters(user: UserInfo, queryID: string): Promise<number | string> {
-    const res = await new RunView().RunView<SimpleRow>(
-        { EntityName: QUERY_PARAMETERS_ENTITY_NAME, ExtraFilter: `QueryID=${quoteSqlString(queryID)}`, Fields: ['ID'], ResultType: 'simple' },
-        user,
-    );
-    if (!res.Success) {
-        return `Could not read the copy's ${QUERY_PARAMETERS_ENTITY_NAME}: ${res.ErrorMessage || 'RunView returned Success=false'}.`;
-    }
-    return (res.Results ?? []).length;
-}
-
 /**
- * Reloads the copy (saving a dialect variant re-extracts the query on another instance, so this one holds a stale
- * `UsesTemplate`) and checks a templated source produced a templated copy with as many parameters. Returns the
- * problem, or null when the copy extracted like the source.
+ * Reloads the copy before approving it: saving a dialect variant re-extracts the query on another instance, so this
+ * one holds stale columns that a save would write back.
  */
-async function verifyCopyExtraction(user: UserInfo, newQuery: MJQueryEntity, source: SourcePromoteContext): Promise<string | null> {
+async function reloadCopy(newQuery: MJQueryEntity): Promise<void> {
     if (!(await newQuery.Load(newQuery.ID))) {
         throw new Error(extractEntityError(newQuery, `Failed to reload promoted query "${newQuery.Name}" before finishing it.`));
     }
-    if (source.SourceEntity.UsesTemplate !== true) return null;
-    if (newQuery.UsesTemplate !== true) {
-        return 'The source query is a template, but MJ did not extract the copy as one (UsesTemplate is false), so its parameters are missing.';
-    }
-    const copyCount = await countCopyParameters(user, newQuery.ID);
-    if (typeof copyCount === 'string') return copyCount;
-    if (copyCount !== source.SourceParameterCount) {
-        return `The copy has ${copyCount} parameter(s) but the source query has ${source.SourceParameterCount}.`;
-    }
-    return null;
 }
 
-async function finalizePromotedCopy(
-    user: UserInfo,
-    newQuery: MJQueryEntity,
-    source: SourcePromoteContext,
-    approveImmediately: boolean,
-): Promise<FinalizedCopy> {
+async function finalizePromotedCopy(newQuery: MJQueryEntity, source: SourcePromoteContext, approveImmediately: boolean): Promise<FinalizedCopy> {
     const warnings: string[] = source.Permissions.length === 0 ? [OPEN_COPY_WARNING] : [];
-    const problem = await verifyCopyExtraction(user, newQuery, source);
-    if (problem) {
-        const outcome = approveImmediately ? 'The copy was left Pending instead of approved.' : 'The copy is Pending.';
-        warnings.push(`${problem} ${outcome} Review its SQL and parameters in ${QUERIES_ENTITY_NAME} before approving it.`);
-    }
-    if (!approveImmediately || problem) {
+    if (!approveImmediately) {
         return { Status: 'Pending', Warnings: warnings };
     }
+    await reloadCopy(newQuery);
     newQuery.Status = 'Approved';
     if (!(await newQuery.Save())) {
         throw new Error(extractEntityError(newQuery, 'Failed to approve promoted query.'));
@@ -581,7 +543,7 @@ async function completePromotedCopy(
     try {
         await copyPermissions(provider, user, newQuery.ID, source.Permissions, createdChildren);
         await copyQuerySQLVariants(provider, user, newQuery.ID, source.QuerySQLs, createdChildren);
-        const finalized = await finalizePromotedCopy(user, newQuery, source, request.ApproveImmediately);
+        const finalized = await finalizePromotedCopy(newQuery, source, request.ApproveImmediately);
         return {
             PromotedQueryID: newQuery.ID,
             Name: request.Name,
