@@ -6,15 +6,15 @@
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE SCHEMA IF NOT EXISTS skip_client;
-SET search_path TO skip_client, public;
+CREATE SCHEMA IF NOT EXISTS ${flyway:defaultSchema};
+SET search_path TO ${flyway:defaultSchema}, public;
 SET standard_conforming_strings = on;
 
 /* ============================================================================ */
 /* Skip Client Open App — Exposed Query Categories table */
 /* Part of Skip-Client-Open-App#63 (#68: manage the query catalog Skip uses). */
 /* Ordered after #64 (V202612061200) and #69 (V202612061300). */
-/*   * skip_client.ExposedQueryCategory — stores per-category exposure overrides */
+/*   * ${flyway:defaultSchema}.ExposedQueryCategory — stores per-category exposure overrides */
 /*     keyed by QueryCategoryID so renamed categories keep their override. */
 /*     IsExposed = 1 exposes the category and its descendants; IsExposed = 0 */
 /*     hides it. Nearest ancestor wins over skip.config.cjs / built-in defaults. */
@@ -22,10 +22,10 @@ SET standard_conforming_strings = on;
 /* spCreate/spUpdate/spDelete, and EntityPermission grants are appended via */
 /* `mj codegen` (see MJ/migrations/CLAUDE.md). */
 /* Placeholders (substituted by the Open App migration runner): */
-/*   __mj             -> MJ core schema (default '__mj') */
-/*   skip_client -> this app's schema ('skip_client') */
+/*   __mj             -> MJ core schema (default '${mjSchema}') */
+/*   skip_client -> this app's schema ('${flyway:defaultSchema}') */
 /* ============================================================================ */
-CREATE TABLE skip_client."ExposedQueryCategory" (
+CREATE TABLE ${flyway:defaultSchema}."ExposedQueryCategory" (
   "ID" UUID NOT NULL DEFAULT GEN_RANDOM_UUID(),
   "QueryCategoryID" UUID NOT NULL,
   "IsExposed" BOOLEAN NOT NULL DEFAULT TRUE,
@@ -34,7 +34,7 @@ CREATE TABLE skip_client."ExposedQueryCategory" (
   CONSTRAINT "UQ_skip_client_ExposedQueryCategory_QueryCategoryID" UNIQUE (
     "QueryCategoryID"
   ),
-  CONSTRAINT "FK_skip_client_ExposedQueryCategory_QueryCategory" FOREIGN KEY ("QueryCategoryID") REFERENCES "__mj"."QueryCategory" (
+  CONSTRAINT "FK_skip_client_ExposedQueryCategory_QueryCategory" FOREIGN KEY ("QueryCategoryID") REFERENCES "${mjSchema}"."QueryCategory" (
     "ID"
   ) ON DELETE CASCADE
 );
@@ -44,7 +44,7 @@ CREATE TABLE skip_client."ExposedQueryCategory" (
 /* EntityPermission grants for Skip Administrator + Skip Service) */
 /* ============================================================================ */
 /* SQL generated to create new entity Skip Client: Exposed Query Categories */
-INSERT INTO "__mj"."Entity" (
+INSERT INTO "${mjSchema}"."Entity" (
   "ID",
   "Name",
   "DisplayName",
@@ -76,7 +76,7 @@ VALUES
     NULL,
     'ExposedQueryCategory',
     'vwExposedQueryCategories',
-    'skip_client',
+    '${flyway:defaultSchema}',
     TRUE,
     TRUE,
     FALSE,
@@ -92,7 +92,7 @@ VALUES
     NOW()
   );
 /* SQL generated to add new entity Skip Client: Exposed Query Categories to application ID: 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20' */
-INSERT INTO "__mj"."ApplicationEntity" (
+INSERT INTO "${mjSchema}"."ApplicationEntity" (
   "ApplicationID",
   "EntityID",
   "Sequence",
@@ -106,7 +106,7 @@ VALUES
     (
       SELECT
         COALESCE(MAX("Sequence"), 0) + 1
-      FROM "__mj"."ApplicationEntity"
+      FROM "${mjSchema}"."ApplicationEntity"
       WHERE
         "ApplicationID" = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
     ),
@@ -114,7 +114,7 @@ VALUES
     NOW()
   );
 /* SQL generated to add new permission for entity Skip Client: Exposed Query Categories for role Skip Administrator */
-INSERT INTO "__mj"."EntityPermission" (
+INSERT INTO "${mjSchema}"."EntityPermission" (
   "EntityID",
   "RoleID",
   "CanRead",
@@ -136,7 +136,7 @@ VALUES
     NOW()
   );
 /* SQL generated to add new permission for entity Skip Client: Exposed Query Categories for role Skip Service */
-INSERT INTO "__mj"."EntityPermission" (
+INSERT INTO "${mjSchema}"."EntityPermission" (
   "EntityID",
   "RoleID",
   "CanRead",
@@ -157,11 +157,11 @@ VALUES
     NOW(),
     NOW()
   );
-ALTER TABLE skip_client."ExposedQueryCategory"
-ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity skip_client.ExposedQueryCategory */;
+ALTER TABLE ${flyway:defaultSchema}."ExposedQueryCategory"
+ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity ${flyway:defaultSchema}.ExposedQueryCategory */;
 
-/* SQL text to add special date field __mj_CreatedAt to entity skip_client.ExposedQueryCategory */
-UPDATE skip_client."ExposedQueryCategory" SET "__mj_CreatedAt" = NOW()
+/* SQL text to add special date field __mj_CreatedAt to entity ${flyway:defaultSchema}.ExposedQueryCategory */
+UPDATE ${flyway:defaultSchema}."ExposedQueryCategory" SET "__mj_CreatedAt" = NOW()
 WHERE
   "__mj_CreatedAt" IS NULL;
 
@@ -181,15 +181,15 @@ BEGIN
     EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
   END LOOP;
 END $$;
-ALTER TABLE skip_client."ExposedQueryCategory" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
+ALTER TABLE ${flyway:defaultSchema}."ExposedQueryCategory" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
 
-ALTER TABLE skip_client."ExposedQueryCategory" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
+ALTER TABLE ${flyway:defaultSchema}."ExposedQueryCategory" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
 
-ALTER TABLE skip_client."ExposedQueryCategory"
-ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity skip_client.ExposedQueryCategory */;
+ALTER TABLE ${flyway:defaultSchema}."ExposedQueryCategory"
+ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity ${flyway:defaultSchema}.ExposedQueryCategory */;
 
-/* SQL text to add special date field __mj_UpdatedAt to entity skip_client.ExposedQueryCategory */
-UPDATE skip_client."ExposedQueryCategory" SET "__mj_UpdatedAt" = NOW()
+/* SQL text to add special date field __mj_UpdatedAt to entity ${flyway:defaultSchema}.ExposedQueryCategory */
+UPDATE ${flyway:defaultSchema}."ExposedQueryCategory" SET "__mj_UpdatedAt" = NOW()
 WHERE
   "__mj_UpdatedAt" IS NULL;
 
@@ -209,63 +209,63 @@ BEGIN
     EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
   END LOOP;
 END $$;
-ALTER TABLE skip_client."ExposedQueryCategory" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
+ALTER TABLE ${flyway:defaultSchema}."ExposedQueryCategory" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
 
-ALTER TABLE skip_client."ExposedQueryCategory" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
+ALTER TABLE ${flyway:defaultSchema}."ExposedQueryCategory" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '24269c4b-77b4-496a-b0a3-4ff5962677a3' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'ID')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('24269c4b-77b4-496a-b0a3-4ff5962677a3', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, FALSE, 'newsequentialid()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, TRUE, FALSE, FALSE, TRUE, TRUE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '24269c4b-77b4-496a-b0a3-4ff5962677a3' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'ID')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('24269c4b-77b4-496a-b0a3-4ff5962677a3', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, FALSE, 'newsequentialid()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, TRUE, FALSE, FALSE, TRUE, TRUE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'c0f96c9b-4e41-473f-a7a8-1af103590c42' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'QueryCategoryID')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('c0f96c9b-4e41-473f-a7a8-1af103590c42', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100002, 'QueryCategoryID', 'Query Category ID', NULL, 'uniqueidentifier', 16, 0, 0, FALSE, NULL, FALSE, TRUE, FALSE, FALSE, '1A248F34-2837-EF11-86D4-6045BDEE16E6', 'ID', FALSE, FALSE, TRUE, FALSE, FALSE, TRUE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = 'c0f96c9b-4e41-473f-a7a8-1af103590c42' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'QueryCategoryID')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('c0f96c9b-4e41-473f-a7a8-1af103590c42', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100002, 'QueryCategoryID', 'Query Category ID', NULL, 'uniqueidentifier', 16, 0, 0, FALSE, NULL, FALSE, TRUE, FALSE, FALSE, '1A248F34-2837-EF11-86D4-6045BDEE16E6', 'ID', FALSE, FALSE, TRUE, FALSE, FALSE, TRUE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '9f13998b-75e4-4c23-be16-d2ecf9d79edb' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'IsExposed')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('9f13998b-75e4-4c23-be16-d2ecf9d79edb', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100003, 'IsExposed', 'Is Exposed', NULL, 'bit', 1, 1, 0, FALSE, '(1)', FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '9f13998b-75e4-4c23-be16-d2ecf9d79edb' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'IsExposed')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('9f13998b-75e4-4c23-be16-d2ecf9d79edb', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100003, 'IsExposed', 'Is Exposed', NULL, 'bit', 1, 1, 0, FALSE, '(1)', FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'c9902547-babf-4c9d-8be7-88c84c782845' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'Notes')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('c9902547-babf-4c9d-8be7-88c84c782845', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100004, 'Notes', 'Notes', NULL, 'nvarchar', 1000, 0, 0, TRUE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = 'c9902547-babf-4c9d-8be7-88c84c782845' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'Notes')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('c9902547-babf-4c9d-8be7-88c84c782845', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100004, 'Notes', 'Notes', NULL, 'nvarchar', 1000, 0, 0, TRUE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '1535a348-7058-47f1-8f50-60c4c8f6451d' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = '__mj_CreatedAt')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('1535a348-7058-47f1-8f50-60c4c8f6451d', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '1535a348-7058-47f1-8f50-60c4c8f6451d' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = '__mj_CreatedAt')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('1535a348-7058-47f1-8f50-60c4c8f6451d', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'ce90f269-4803-4ef0-aa9e-aaac42a24ee0' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = '__mj_UpdatedAt')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('ce90f269-4803-4ef0-aa9e-aaac42a24ee0', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = 'ce90f269-4803-4ef0-aa9e-aaac42a24ee0' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = '__mj_UpdatedAt')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('ce90f269-4803-4ef0-aa9e-aaac42a24ee0', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityRelationship" WHERE "ID" = '67f44ff7-d577-4c62-9dca-6c2cec5565fa') THEN
-    INSERT INTO "__mj"."EntityRelationship" ("ID", "EntityID", "RelatedEntityID", "RelatedEntityJoinField", "Type", "BundleInAPI", "DisplayInForm", "Sequence", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('67f44ff7-d577-4c62-9dca-6c2cec5565fa', '1A248F34-2837-EF11-86D4-6045BDEE16E6', '293734AB-186E-4431-BC97-626D9699E892', 'QueryCategoryID', 'One To Many', TRUE, TRUE, 3, NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityRelationship" WHERE "ID" = '67f44ff7-d577-4c62-9dca-6c2cec5565fa') THEN
+    INSERT INTO "${mjSchema}"."EntityRelationship" ("ID", "EntityID", "RelatedEntityID", "RelatedEntityJoinField", "Type", "BundleInAPI", "DisplayInForm", "Sequence", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('67f44ff7-d577-4c62-9dca-6c2cec5565fa', '1A248F34-2837-EF11-86D4-6045BDEE16E6', '293734AB-186E-4431-BC97-626D9699E892', 'QueryCategoryID', 'One To Many', TRUE, TRUE, 3, NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'bd6b797b-d020-4d57-affa-073d4596b3d8' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'QueryCategory')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('bd6b797b-d020-4d57-affa-073d4596b3d8', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100013, 'QueryCategory', 'Query Category', NULL, 'nvarchar', 100, 0, 0, FALSE, NULL, FALSE, FALSE, TRUE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = 'bd6b797b-d020-4d57-affa-073d4596b3d8' OR ("EntityID" = '293734AB-186E-4431-BC97-626D9699E892' AND "Name" = 'QueryCategory')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('bd6b797b-d020-4d57-affa-073d4596b3d8', '293734AB-186E-4431-BC97-626D9699E892' /* Entity: Skip Client: Exposed Query Categories */, 100013, 'QueryCategory', 'Query Category', NULL, 'nvarchar', 100, 0, 0, FALSE, NULL, FALSE, FALSE, TRUE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
@@ -276,7 +276,7 @@ END $$;
 -- Item: Index for Foreign Keys
 -- ============================================================
 CREATE INDEX IF NOT EXISTS "idx_auto_mj_fkey_exposed_query_category_query_category_id"
-    ON "skip_client"."ExposedQueryCategory" ("QueryCategoryID");
+    ON ${flyway:defaultSchema}."ExposedQueryCategory" ("QueryCategoryID");
 
 -- ============================================================
 -- PostgreSQL Generated SQL for Entity: Skip Client: Exposed Query Categories
@@ -291,15 +291,15 @@ CREATE INDEX IF NOT EXISTS "idx_auto_mj_fkey_exposed_query_category_query_catego
 ------------------------------------------------------------
 DO $vw_regen$
 DECLARE
-  vsql CONSTANT TEXT := $vsql$CREATE OR REPLACE VIEW "skip_client"."vwExposedQueryCategories"
+  vsql CONSTANT TEXT := $vsql$CREATE OR REPLACE VIEW ${flyway:defaultSchema}."vwExposedQueryCategories"
 AS
 SELECT
     e.*,
     MJQueryCategory_QueryCategoryID."Name" AS "QueryCategory"
 FROM
-    "skip_client"."ExposedQueryCategory" AS e
+    ${flyway:defaultSchema}."ExposedQueryCategory" AS e
 INNER JOIN
-    "__mj"."QueryCategory" AS MJQueryCategory_QueryCategoryID
+    "${mjSchema}"."QueryCategory" AS MJQueryCategory_QueryCategoryID
   ON
     "e"."QueryCategoryID" = MJQueryCategory_QueryCategoryID."ID"
 $vsql$;
@@ -385,7 +385,7 @@ EXCEPTION WHEN invalid_table_definition THEN
   JOIN pg_namespace dn ON dn.oid = dc.relnamespace
   JOIN pg_class tc ON tc.oid = d.refobjid
   JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-  WHERE tn.nspname = 'skip_client'
+  WHERE tn.nspname = '${flyway:defaultSchema}'
     AND tc.relname = 'vwExposedQueryCategories'
     AND tc.relkind IN ('v', 'm')
     AND dc.oid <> tc.oid;
@@ -411,7 +411,7 @@ EXCEPTION WHEN invalid_table_definition THEN
   JOIN pg_namespace pn ON pn.oid = pp.pronamespace
   JOIN pg_class tc ON tc.oid = d.refobjid
   JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-  WHERE tn.nspname = 'skip_client'
+  WHERE tn.nspname = '${flyway:defaultSchema}'
     AND tc.relname = 'vwExposedQueryCategories'
     AND tc.relkind IN ('v', 'm')
   UNION
@@ -428,12 +428,12 @@ EXCEPTION WHEN invalid_table_definition THEN
       SELECT 1 FROM pg_class tc
       JOIN pg_namespace tn ON tn.oid = tc.relnamespace
       WHERE tc.reltype = pt.oid
-        AND tn.nspname = 'skip_client'
+        AND tn.nspname = '${flyway:defaultSchema}'
         AND tc.relname = 'vwExposedQueryCategories'
         AND tc.relkind IN ('v', 'm')
   );
 
-  DROP VIEW IF EXISTS "skip_client"."vwExposedQueryCategories" CASCADE;
+  DROP VIEW IF EXISTS ${flyway:defaultSchema}."vwExposedQueryCategories" CASCADE;
   EXECUTE vsql;
 
   -- Replay captured dependents. Best-effort: log + continue on failure.
@@ -496,25 +496,25 @@ BEGIN
     FOR r IN SELECT oid::regprocedure AS sig
              FROM pg_proc
              WHERE proname = 'spCreateExposedQueryCategory'
-               AND pronamespace = 'skip_client'::regnamespace
+               AND pronamespace = '${flyway:defaultSchema}'::regnamespace
     LOOP
         EXECUTE 'DROP FUNCTION ' || r.sig::text;
     END LOOP;
 END
 $do$;
 
-CREATE OR REPLACE FUNCTION "skip_client"."spCreateExposedQueryCategory"(
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."spCreateExposedQueryCategory"(
     p_id UUID DEFAULT NULL,
     p_querycategoryid UUID DEFAULT NULL,
     p_isexposed BOOLEAN DEFAULT NULL,
     p_notes_clear boolean DEFAULT false,
     p_notes varchar(500) DEFAULT NULL
-) RETURNS SETOF "skip_client"."vwExposedQueryCategories" AS $$
+) RETURNS SETOF ${flyway:defaultSchema}."vwExposedQueryCategories" AS $$
 DECLARE
     v_new_id UUID;
 BEGIN
     v_new_id := COALESCE(p_id, gen_random_uuid());
-    INSERT INTO "skip_client"."ExposedQueryCategory"
+    INSERT INTO ${flyway:defaultSchema}."ExposedQueryCategory"
         (
             "ID",
             "QueryCategoryID",
@@ -531,7 +531,7 @@ BEGIN
     ;
 
     RETURN QUERY
-    SELECT * FROM "skip_client"."vwExposedQueryCategories"
+    SELECT * FROM ${flyway:defaultSchema}."vwExposedQueryCategories"
     WHERE "ID" = v_new_id;
 END;
 $$ LANGUAGE plpgsql;
@@ -552,24 +552,24 @@ BEGIN
     FOR r IN SELECT oid::regprocedure AS sig
              FROM pg_proc
              WHERE proname = 'spUpdateExposedQueryCategory'
-               AND pronamespace = 'skip_client'::regnamespace
+               AND pronamespace = '${flyway:defaultSchema}'::regnamespace
     LOOP
         EXECUTE 'DROP FUNCTION ' || r.sig::text;
     END LOOP;
 END
 $do$;
 
-CREATE OR REPLACE FUNCTION "skip_client"."spUpdateExposedQueryCategory"(
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."spUpdateExposedQueryCategory"(
     p_id UUID,
     p_querycategoryid UUID DEFAULT NULL,
     p_isexposed BOOLEAN DEFAULT NULL,
     p_notes_clear boolean DEFAULT false,
     p_notes varchar(500) DEFAULT NULL
-) RETURNS SETOF "skip_client"."vwExposedQueryCategories" AS $$
+) RETURNS SETOF ${flyway:defaultSchema}."vwExposedQueryCategories" AS $$
 DECLARE
     v_updated_count INTEGER;
 BEGIN
-    UPDATE "skip_client"."ExposedQueryCategory"
+    UPDATE ${flyway:defaultSchema}."ExposedQueryCategory"
     SET
         "QueryCategoryID" = COALESCE(p_querycategoryid, "QueryCategoryID"),
         "IsExposed" = COALESCE(p_isexposed, "IsExposed"),
@@ -586,7 +586,7 @@ BEGIN
 
     -- Return the updated record from the base view
     RETURN QUERY
-    SELECT * FROM "skip_client"."vwExposedQueryCategories"
+    SELECT * FROM ${flyway:defaultSchema}."vwExposedQueryCategories"
     WHERE "ID" = p_id;
 END;
 $$ LANGUAGE plpgsql;
@@ -596,7 +596,7 @@ $$ LANGUAGE plpgsql;
 ------------------------------------------------------------
 ----- TRIGGER FOR __mj_UpdatedAt field for the ExposedQueryCategory table
 ------------------------------------------------------------
-CREATE OR REPLACE FUNCTION "skip_client"."fn_trg_update_exposed_query_category"()
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."fn_trg_update_exposed_query_category"()
 RETURNS TRIGGER AS $$
 BEGIN
     NEW."__mj_UpdatedAt" := NOW() AT TIME ZONE 'UTC';
@@ -604,12 +604,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS "trg_update_exposed_query_category" ON "skip_client"."ExposedQueryCategory";
+DROP TRIGGER IF EXISTS "trg_update_exposed_query_category" ON ${flyway:defaultSchema}."ExposedQueryCategory";
 
 CREATE TRIGGER "trg_update_exposed_query_category"
-BEFORE UPDATE ON "skip_client"."ExposedQueryCategory"
+BEFORE UPDATE ON ${flyway:defaultSchema}."ExposedQueryCategory"
 FOR EACH ROW
-EXECUTE FUNCTION "skip_client"."fn_trg_update_exposed_query_category"();
+EXECUTE FUNCTION ${flyway:defaultSchema}."fn_trg_update_exposed_query_category"();
 
 
 
@@ -627,14 +627,14 @@ BEGIN
     FOR r IN SELECT oid::regprocedure AS sig
              FROM pg_proc
              WHERE proname = 'spDeleteExposedQueryCategory'
-               AND pronamespace = 'skip_client'::regnamespace
+               AND pronamespace = '${flyway:defaultSchema}'::regnamespace
     LOOP
         EXECUTE 'DROP FUNCTION ' || r.sig::text;
     END LOOP;
 END
 $do$;
 
-CREATE OR REPLACE FUNCTION "skip_client"."spDeleteExposedQueryCategory"(
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."spDeleteExposedQueryCategory"(
     p_id UUID
 ) RETURNS TABLE("ID" UUID) AS $$
 #variable_conflict use_column
@@ -642,7 +642,7 @@ DECLARE
     v_affected_count INTEGER;
 BEGIN
 
-    DELETE FROM "skip_client"."ExposedQueryCategory"
+    DELETE FROM ${flyway:defaultSchema}."ExposedQueryCategory"
     WHERE "ID" = p_id;
 
     GET DIAGNOSTICS v_affected_count = ROW_COUNT;

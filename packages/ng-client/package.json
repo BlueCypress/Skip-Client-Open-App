@@ -1,6 +1,6 @@
 {
   "name": "@askskip/ng-client",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "Skip Client Open App Angular UI package \u2014 hosts the Skip Admin application (admin/) and shared UI primitives (shared/), structured so the enterprise Skip Chat app (chat/) can live alongside.",
   "type": "module",
   "main": "./dist/public-api.js",
@@ -19,16 +19,34 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "watch": "tsc -p tsconfig.json --watch",
+    "build": "ngc -p tsconfig.json",
+    "watch": "ngc -p tsconfig.json --watch",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@askskip/core-entities": "0.3.11",
-    "@askskip/settings": "0.3.11"
+    "@askskip/core-entities": "0.3.12",
+    "@askskip/settings": "0.3.12"
+  },
+  "peerDependencies": {
+    "@angular/common": "^21.1.3",
+    "@angular/core": "^21.1.3",
+    "@angular/forms": "^21.1.3",
+    "@memberjunction/core": "^6.1.5",
+    "@memberjunction/core-entities": "^6.1.5",
+    "@memberjunction/global": "^6.1.5",
+    "@memberjunction/ng-shared": "^6.1.5",
+    "@memberjunction/ng-shared-generic": "^6.1.5",
+    "@memberjunction/ng-ui-components": "^6.1.5"
   },
   "devDependencies": {
+    "@angular/common": "^21.1.3",
+    "@angular/compiler": "^21.1.3",
+    "@angular/compiler-cli": "^21.1.3",
+    "@angular/core": "^21.1.3",
+    "@angular/forms": "^21.1.3",
+    "@memberjunction/ng-shared-generic": "6.1.6",
+    "@memberjunction/ng-ui-components": "6.1.6",
     "typescript": "^5.9.3",
     "vitest": "^4.0.18"
   },

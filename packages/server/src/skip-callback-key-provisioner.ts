@@ -48,7 +48,7 @@ interface RequiredScope {
  * degrade rather than abort. Kept here beside {@link REQUIRED_SCOPES} so the two
  * lists cannot drift; `skip-middleware.ts` imports it for its startup diagnostic.
  */
-export const APP_OWNED_SCOPE_PATHS: readonly string[] = ['query:profile'];
+export const APP_OWNED_SCOPE_PATHS: readonly string[] = ['query:profile', 'agent:artifact_read'];
 
 const REQUIRED_SCOPES: RequiredScope[] = [
     { path: 'view:run' },
@@ -65,6 +65,8 @@ const REQUIRED_SCOPES: RequiredScope[] = [
     { path: 'search:execute' },
     { path: 'prompt:execute' },
     { path: 'agent:execute' },
+    // Seeded by this app — guards GetSkipArtifactContent for large (> 5 MB) conversation attachments.
+    { path: 'agent:artifact_read' },
     { path: 'embedding:generate' },
     // Narrowly scoped entity CRUD — only for query-family entities that
     // the CreateClientQuery/UpdateClientQuery/DeleteClientQuery actions need.

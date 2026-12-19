@@ -26,6 +26,7 @@ describe('skip-settings (#69)', () => {
         expect(keys).toEqual([
             SKIP_CLIENT_SETTING_KEYS.DataSharingLevel,
             SKIP_CLIENT_SETTING_KEYS.IncludeAgentNotes,
+            SKIP_CLIENT_SETTING_KEYS.AllowUploadedFileReads,
             SKIP_CLIENT_SETTING_KEYS.EnableSkipLocal,
             SKIP_CLIENT_SETTING_KEYS.AllowRunAdHocQuery,
             SKIP_CLIENT_SETTING_KEYS.AllowExecuteCode,
@@ -47,6 +48,7 @@ describe('skip-settings (#69)', () => {
         expect(ParseSkipClientSettings([
             { Key: 'dataSharingLevel', Value: 'schema-profiles-and-sample-rows' },
             { Key: 'includeAgentNotes', Value: '0' },
+            { Key: 'allowUploadedFileReads', Value: 'false' },
             { Key: 'enableSkipLocal', Value: 'true' },
             { Key: 'allowRunAdHocQuery', Value: '1' },
             { Key: 'allowExecuteCode', Value: 'yes' },
@@ -55,6 +57,7 @@ describe('skip-settings (#69)', () => {
         ])).toEqual({
             DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
             IncludeAgentNotes: false,
+            AllowUploadedFileReads: false,
             EnableSkipLocal: true,
             AllowRunAdHocQuery: true,
             AllowExecuteCode: true,
@@ -68,6 +71,7 @@ describe('skip-settings (#69)', () => {
         ])).toEqual({
             DataSharingLevel: SkipDataSharingLevel.SchemaAndProfiles,
             IncludeAgentNotes: true,
+            AllowUploadedFileReads: true,
             EnableSkipLocal: false,
             AllowRunAdHocQuery: false,
             AllowExecuteCode: false,

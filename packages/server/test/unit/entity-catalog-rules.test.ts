@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { EntityInfo, UserInfo } from '@memberjunction/core';
+import { EntityFieldInfo, UserInfo } from '@memberjunction/core';
 
 const mockRunViews = vi.fn();
 const mockEntityByName = vi.fn();
@@ -31,13 +31,14 @@ import {
     EMPTY_ENTITY_CATALOG_RULES,
     EvaluateEntityInclusion,
     EvaluateFieldInclusion,
+    EvaluateSchemaInclusion,
     GetFieldsExcludedFromSkipCatalog,
     InvalidateEntityCatalogRulesCache,
     LoadEntityCatalogRules,
     ResetEntityCatalogRulesStateForTests,
 } from '../../src/entity-catalog-rules.js';
 
-const FAKE_SVC = { ID: 'svc-1', Email: 'skip-service@skip.internal' } as unknown as UserInfo;
+const FAKE_SVC = new UserInfo(undefined, { ID: 'svc-1', Email: 'skip-service@skip.internal' });
 
 describe('entity-catalog-rules (#24)', () => {
     beforeEach(() => {
@@ -83,6 +84,68 @@ describe('entity-catalog-rules (#24)', () => {
             Included: false,
             InheritedIncluded: false,
             Source: 'scope-default',
+        });
+    });
+
+    it('excludes skip_client entities and schema by default even when skip.config.cjs only excludes __mj, and allows explicit overrides', () => {
+        const settingEntity = { ID: 'e-setting', Name: 'Skip Client: Settings', SchemaName: 'skip_client', ScopeDefault: null };
+        const upperSchemaEntity = { ID: 'e-upper', Name: 'Skip Client: Rules', SchemaName: 'SKIP_CLIENT', ScopeDefault: null };
+        const existingInstallConfig = { excludeSchemas: ['__mj'], includeEntitiesFromExcludedSchemas: [] };
+
+        // Excluded with no DB rows and no config
+        expect(EvaluateEntityInclusion(settingEntity, EMPTY_ENTITY_CATALOG_RULES, undefined)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+        expect(EvaluateSchemaInclusion('skip_client', EMPTY_ENTITY_CATALOG_RULES, undefined)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+
+        // Still excluded with an existing skip.config.cjs that only excludes ['__mj'] (case-insensitively)
+        expect(EvaluateEntityInclusion(settingEntity, EMPTY_ENTITY_CATALOG_RULES, existingInstallConfig)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+        expect(EvaluateEntityInclusion(upperSchemaEntity, EMPTY_ENTITY_CATALOG_RULES, existingInstallConfig)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+        expect(EvaluateSchemaInclusion('SKIP_CLIENT', EMPTY_ENTITY_CATALOG_RULES, existingInstallConfig)).toEqual({
+            Included: false,
+            InheritedIncluded: false,
+            Source: 'app-schema',
+        });
+
+        // Explicit schema Include row overrides the default app-schema exclusion
+        const schemaIncluded = {
+            ...EMPTY_ENTITY_CATALOG_RULES,
+            SchemaRules: [{ SchemaName: 'skip_client', IsIncluded: true }],
+        };
+        expect(EvaluateEntityInclusion(settingEntity, schemaIncluded, existingInstallConfig)).toEqual({
+            Included: true,
+            InheritedIncluded: true,
+            Source: 'schema-row',
+        });
+        expect(EvaluateSchemaInclusion('skip_client', schemaIncluded, existingInstallConfig)).toEqual({
+            Included: true,
+            InheritedIncluded: false,
+            Source: 'schema-row',
+        });
+
+        // Explicit entity Include row overrides the default app-schema exclusion without a schema row
+        const entityIncluded = {
+            ...EMPTY_ENTITY_CATALOG_RULES,
+            EntityRules: [{ EntityID: 'e-setting', IsIncluded: true }],
+        };
+        expect(EvaluateEntityInclusion(settingEntity, entityIncluded, existingInstallConfig)).toEqual({
+            Included: true,
+            InheritedIncluded: false,
+            Source: 'entity-row',
         });
     });
 
@@ -185,12 +248,12 @@ describe('entity-catalog-rules (#24)', () => {
         ]);
         const excluded = await GetFieldsExcludedFromSkipCatalog({
             Fields: [
-                { ID: 'f-ssn', Name: 'SSN', ScopeDefault: null },
-                { ID: 'f-notes', Name: 'Notes', ScopeDefault: 'Users' },
-                { ID: 'f-internal', Name: 'Internal', ScopeDefault: 'Users' },
-                { ID: 'f-name', Name: 'Name', ScopeDefault: null },
+                new EntityFieldInfo({ ID: 'f-ssn', Name: 'SSN', ScopeDefault: null }),
+                new EntityFieldInfo({ ID: 'f-notes', Name: 'Notes', ScopeDefault: 'Users' }),
+                new EntityFieldInfo({ ID: 'f-internal', Name: 'Internal', ScopeDefault: 'Users' }),
+                new EntityFieldInfo({ ID: 'f-name', Name: 'Name', ScopeDefault: null }),
             ],
-        } as unknown as Pick<EntityInfo, 'Fields'>);
+        });
         expect([...excluded].sort()).toEqual(['internal', 'ssn']);
     });
 });
