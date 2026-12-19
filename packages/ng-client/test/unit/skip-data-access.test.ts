@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import type { SkipCatalogItemResolution, SkipCatalogOverrideState } from '@askskip/core-entities';
-import { CheckDataAccessCapabilities, ComputeCatalogOverrideDiff, ReconcileDesiredOverridesAfterReload } from '../../src/public-api.js';
+import {
+    BuildDataAccessSectionTabs,
+    CheckDataAccessCapabilities,
+    ComputeCatalogOverrideDiff,
+    ReconcileDesiredOverridesAfterReload,
+} from '../../src/public-api.js';
 
 function item(key: string, overrides: Partial<SkipCatalogItemResolution> = {}): SkipCatalogItemResolution {
     return {
@@ -89,5 +94,24 @@ describe('Skip Admin Data Access page domain logic (#24)', () => {
         expect(reconciled.get('e-untouched')).toBe('exclude');
         expect(reconciled.get('e-new')).toBe('inherit');
         expect(reconciled.has('e-removed')).toBe(false);
+    });
+});
+
+describe('Skip Admin Data Access section tabs', () => {
+    it('shows schema and entity counts and adds the Fields tab once an entity is picked', () => {
+        const before = BuildDataAccessSectionTabs({ SchemaCount: 4, EntityCount: 510, SelectedEntityName: null, ActiveSection: 'schemas' });
+        expect(before).toEqual([
+            { key: 'schemas', label: 'Schemas', badge: 4 },
+            { key: 'entities', label: 'Entities', badge: 510 },
+        ]);
+
+        const picked = BuildDataAccessSectionTabs({ SchemaCount: 4, EntityCount: 510, SelectedEntityName: 'Members', ActiveSection: 'fields' });
+        expect(picked.map((tab) => tab.key)).toEqual(['schemas', 'entities', 'fields']);
+        expect(picked[2]?.label).toBe('Fields: Members');
+    });
+
+    it('keeps the Fields tab while it is active even if the picked entity is gone after a reload', () => {
+        const tabs = BuildDataAccessSectionTabs({ SchemaCount: 0, EntityCount: 0, SelectedEntityName: null, ActiveSection: 'fields' });
+        expect(tabs[2]).toEqual({ key: 'fields', label: 'Fields' });
     });
 });

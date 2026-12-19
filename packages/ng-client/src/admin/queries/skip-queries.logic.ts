@@ -19,9 +19,21 @@ import {
     type SkipQueryCategoryExposureSource,
     type SkipQueryCategoryOverrideState,
 } from '@askskip/core-entities';
+import type { TabConfig } from '@memberjunction/ng-ui-components';
 import { ReconcilePendingEdits, type PendingEditAccessors } from '../skip-admin.helpers.js';
 
 export const QUERIES_ENTITY_NAME = 'MJ: Queries';
+
+/** The page's sections, in tab order. */
+export const QUERIES_SECTIONS = ['categories', 'exposed', 'review'] as const;
+export type QueriesSection = (typeof QUERIES_SECTIONS)[number];
+
+/** What the Queries section tabs show. */
+export interface QueriesSectionTabsInput {
+    readonly CategoryCount: number;
+    readonly ExposedQueryCount: number;
+    readonly ReviewQueryCount: number;
+}
 
 export const SKIP_QUERY_DELETE_WARNING =
     'Deleting a query in Skip/* may break existing Skip components, which find their queries by name and category path.';
@@ -272,4 +284,13 @@ export function ReconcileCategoryOverridesAfterReload(
     nextResolutions: readonly SkipQueryCategoryExposureResolution[],
 ): Map<string, SkipQueryCategoryOverrideState> {
     return ReconcilePendingEdits(previousResolutions, previousDesired, nextResolutions, CATEGORY_OVERRIDE_ACCESSORS);
+}
+
+/** The Queries section tabs, each with its row count as the badge. */
+export function BuildQueriesSectionTabs(input: QueriesSectionTabsInput): TabConfig[] {
+    return [
+        { key: 'categories', label: 'Category Exposure', badge: input.CategoryCount },
+        { key: 'exposed', label: 'Exposed Queries', badge: input.ExposedQueryCount },
+        { key: 'review', label: 'Skip/* Review Queue', badge: input.ReviewQueryCount },
+    ];
 }

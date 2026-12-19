@@ -8,6 +8,7 @@
  * `skip_client.EntityFieldCatalogRule`. A row exists only where an admin chose include or exclude.
  */
 import type { SkipCatalogItemResolution, SkipCatalogOverrideState } from '@askskip/core-entities';
+import type { TabConfig } from '@memberjunction/ng-ui-components';
 import type { EntityPermissionCheck } from '../access/skip-access.logic.js';
 import {
     ApplyPendingEdits,
@@ -15,6 +16,19 @@ import {
     ReconcilePendingEdits,
     type PendingEditAccessors,
 } from '../skip-admin.helpers.js';
+
+/** The page's sections, in tab order. */
+export const DATA_ACCESS_SECTIONS = ['schemas', 'entities', 'fields'] as const;
+export type DataAccessSection = (typeof DATA_ACCESS_SECTIONS)[number];
+
+/** What the Data Access section tabs show. */
+export interface DataAccessSectionTabsInput {
+    readonly SchemaCount: number;
+    readonly EntityCount: number;
+    /** Name of the entity whose fields are loaded; `null` before the admin picks one. */
+    readonly SelectedEntityName: string | null;
+    readonly ActiveSection: DataAccessSection;
+}
 
 export const SCHEMA_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Schema Catalog Rules';
 export const ENTITY_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Catalog Rules';
@@ -130,3 +144,20 @@ const CATALOG_OVERRIDE_ACCESSORS: PendingEditAccessors<SkipCatalogItemResolution
     Key: (item) => item.TargetKey,
     ServerState: (item) => item.OverrideState,
 };
+
+/**
+ * The Data Access section tabs. The Fields tab appears once an entity is picked (from the Entities table) and names
+ * it; `<mj-tab-nav>` has no disabled tab, so before that the tab is left out rather than shown unusable. It also
+ * stays while it is the active section, so the active tab never disappears.
+ */
+export function BuildDataAccessSectionTabs(input: DataAccessSectionTabsInput): TabConfig[] {
+    const tabs: TabConfig[] = [
+        { key: 'schemas', label: 'Schemas', badge: input.SchemaCount },
+        { key: 'entities', label: 'Entities', badge: input.EntityCount },
+    ];
+    if (input.SelectedEntityName !== null || input.ActiveSection === 'fields') {
+        const label = input.SelectedEntityName !== null ? `Fields: ${input.SelectedEntityName}` : 'Fields';
+        tabs.push({ key: 'fields', label });
+    }
+    return tabs;
+}

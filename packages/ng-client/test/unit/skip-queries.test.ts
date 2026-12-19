@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+    BuildQueriesSectionTabs,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
     ComputeExposedCategoryOverrideDiff,
@@ -161,5 +162,15 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         expect(caps.CanEdit.Allowed).toBe(true);
         expect(caps.CanApprove.Allowed).toBe(false);
         expect(caps.CanDelete.Allowed).toBe(false);
+    });
+});
+
+describe('Skip Admin Queries section tabs', () => {
+    it('labels each section with its row count', () => {
+        expect(BuildQueriesSectionTabs({ CategoryCount: 3, ExposedQueryCount: 12, ReviewQueryCount: 0 })).toEqual([
+            { key: 'categories', label: 'Category Exposure', badge: 3 },
+            { key: 'exposed', label: 'Exposed Queries', badge: 12 },
+            { key: 'review', label: 'Skip/* Review Queue', badge: 0 },
+        ]);
     });
 });

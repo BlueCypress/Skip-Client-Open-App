@@ -4,12 +4,15 @@
  *   every row's outcome (applied / failed / not-attempted)
  * - `FormatEntityDiffFailure`: says exactly what was saved and what was not
  * - `ReconcilePendingEdits`: keeps unsaved edits across a reload
+ * - `ParseSectionKey` / `SectionTabsCache`: section tab keys and stable `<mj-tab-nav>` tab arrays
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
     ApplyEntityDiff,
     FormatEntityDiffFailure,
+    ParseSectionKey,
     ReconcilePendingEdits,
+    SectionTabsCache,
     type EntityDiffWriters,
     type LoadableEntity,
 } from '../../src/public-api.js';
@@ -162,5 +165,24 @@ describe('ReconcilePendingEdits', () => {
 
         const reconciled = ReconcilePendingEdits(previous, desired, next, accessors);
         expect(Object.fromEntries(reconciled)).toEqual({ saved: 'exclude', failed: 'include', untouched: 'include' });
+    });
+});
+
+describe('section tabs', () => {
+    it('parses only the known section keys', () => {
+        const sections = ['schemas', 'entities'] as const;
+        expect(ParseSectionKey(sections, 'entities')).toBe('entities');
+        expect(ParseSectionKey(sections, 'fields')).toBeNull();
+    });
+
+    it('returns the same tab array until the input changes', () => {
+        const build = vi.fn((count: number) => [{ key: 'a', label: 'A', badge: count }]);
+        const cache = new SectionTabsCache(build);
+        const first = cache.Get(1);
+        expect(cache.Get(1)).toBe(first);
+        expect(build).toHaveBeenCalledTimes(1);
+        const second = cache.Get(2);
+        expect(second).not.toBe(first);
+        expect(second[0]?.badge).toBe(2);
     });
 });

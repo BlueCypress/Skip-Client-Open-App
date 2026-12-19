@@ -16,7 +16,16 @@ import { Metadata } from '@memberjunction/core';
 import { ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
-import { ButtonsModule } from '@progress/kendo-angular-buttons';
+import { SharedGenericModule } from '@memberjunction/ng-shared-generic';
+import {
+    MJButtonDirective,
+    MJPageBodyComponent,
+    MJPageHeaderComponent,
+    MJPageLayoutComponent,
+    MJRefreshButtonComponent,
+    MJTabNavComponent,
+    type TabConfig,
+} from '@memberjunction/ng-ui-components';
 import {
     ApplyEntityDiff,
     DescribeError,
@@ -24,10 +33,14 @@ import {
     type EntityDiffResult,
     type EntityDiffWriters,
     type LoadableEntity,
+    ParseSectionKey,
+    SectionTabsCache,
 } from '../skip-admin.helpers.js';
 import {
     ApplyPendingCatalogOverrides,
+    BuildDataAccessSectionTabs,
     CheckDataAccessCapabilities,
+    DATA_ACCESS_SECTIONS,
     ComputeCatalogOverrideDiff,
     ENTITY_CATALOG_RULE_ENTITY_NAME,
     ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME,
@@ -36,12 +49,13 @@ import {
     SCHEMA_CATALOG_RULE_ENTITY_NAME,
     type CatalogOverrideDiff,
     type DataAccessPageCapabilities,
+    type DataAccessSection,
 } from './skip-data-access.logic.js';
+
+export type { DataAccessSection } from './skip-data-access.logic.js';
 
 export const SCHEMA_INCLUDE_WARNING =
     'Saving a schema Include rule overrides ScopeDefault for the entire schema (for example, including "__mj" sends all MemberJunction core entities to Skip).';
-
-export type DataAccessSection = 'schemas' | 'entities' | 'fields';
 
 export interface LoadDataAccessOptions {
     readonly PreserveEntityId?: string;
@@ -73,7 +87,17 @@ type CatalogRuleEntity = LoadableEntity & { IsIncluded: boolean };
 @Component({
     standalone: true,
     selector: 'askskip-admin-data-access-resource',
-    imports: [CommonModule, FormsModule, ButtonsModule],
+    imports: [
+        CommonModule,
+        FormsModule,
+        SharedGenericModule,
+        MJButtonDirective,
+        MJPageBodyComponent,
+        MJPageHeaderComponent,
+        MJPageLayoutComponent,
+        MJRefreshButtonComponent,
+        MJTabNavComponent,
+    ],
     templateUrl: './skip-admin-data-access-resource.component.html',
     styleUrls: ['./skip-admin-data-access-resource.component.css'],
 })
@@ -115,6 +139,26 @@ export class SkipAdminDataAccessResourceComponent extends BaseResourceComponent 
     private pendingFieldEditsByEntity = new Map<string, Map<string, SkipCatalogOverrideState>>();
     /** Bumped by every fields request; a response whose token is no longer current is dropped. */
     private fieldsRequestToken = 0;
+    private readonly sectionTabs = new SectionTabsCache(BuildDataAccessSectionTabs);
+
+    /** The section tabs: counts for Schemas and Entities, and the picked entity's name on Fields. */
+    public get SectionTabs(): TabConfig[] {
+        return this.sectionTabs.Get({
+            SchemaCount: this.Schemas.length,
+            EntityCount: this.Entities.length,
+            SelectedEntityName: this.SelectedEntity?.Name ?? null,
+            ActiveSection: this.ActiveSection,
+        });
+    }
+
+    /** The section tabs show once the catalog has loaded for an administrator who may read it. */
+    public get ShowSectionTabs(): boolean {
+        return !this.IsLoading && this.IsSkipAdministrator && this.Capabilities.CanLoad && !this.LoadError;
+    }
+
+    public OnSectionTabChange(key: string): void {
+        this.ActiveSection = ParseSectionKey(DATA_ACCESS_SECTIONS, key) ?? this.ActiveSection;
+    }
 
     override ngOnInit(): void {
         super.ngOnInit();

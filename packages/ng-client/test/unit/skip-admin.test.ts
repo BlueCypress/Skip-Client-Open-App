@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MJGlobal } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
@@ -76,6 +76,7 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
             scripts?: Record<string, string>;
             dependencies?: Record<string, string>;
             peerDependencies?: Record<string, string>;
+            devDependencies?: Record<string, string>;
         };
         expect(pkgJson.scripts?.['build']).toContain('ngc');
         for (const dep of Object.keys(pkgJson.dependencies ?? {})) {
@@ -84,7 +85,39 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
         }
         expect(pkgJson.peerDependencies?.['@angular/core']).toBeDefined();
         expect(pkgJson.peerDependencies?.['@memberjunction/ng-shared']).toBeDefined();
-        expect(pkgJson.peerDependencies?.['@progress/kendo-angular-buttons']).toBeDefined();
+        // MJ 6 hosts ship no Kendo; controls come from MJ's own component library
+        expect(pkgJson.peerDependencies?.['@memberjunction/ng-ui-components']).toBeDefined();
+        expect(pkgJson.peerDependencies?.['@memberjunction/ng-shared-generic']).toBeDefined();
+        const allDeps = { ...pkgJson.dependencies, ...pkgJson.peerDependencies, ...pkgJson.devDependencies };
+        expect(Object.keys(allDeps).filter((dep) => dep.startsWith('@progress/'))).toEqual([]);
+    });
+
+    it('uses no Kendo in any Skip Admin template or component', () => {
+        const adminDir = resolve(import.meta.dirname, '../../src/admin');
+        const sources = readdirSync(adminDir, { recursive: true, encoding: 'utf8' })
+            .filter((file) => file.endsWith('.ts') || file.endsWith('.html') || file.endsWith('.css'))
+            .map((file) => ({ File: file, Text: readFileSync(resolve(adminDir, file), 'utf8') }));
+        expect(sources.length).toBeGreaterThan(0);
+        expect(sources.filter((source) => /kendo/i.test(source.Text)).map((source) => source.File)).toEqual([]);
+    });
+
+    it('builds every Skip Admin page on MJ page chrome with token-only colors', () => {
+        const adminDir = resolve(import.meta.dirname, '../../src/admin');
+        const files = readdirSync(adminDir, { recursive: true, encoding: 'utf8' });
+        const templates = files.filter((file) => file.endsWith('-resource.component.html'));
+        expect(templates).toHaveLength(4);
+        for (const template of templates) {
+            const html = readFileSync(resolve(adminDir, template), 'utf8');
+            expect(html.trimStart().startsWith('<mj-page-layout>')).toBe(true);
+            expect(html).toContain('<mj-page-header');
+            expect(html).toContain('<mj-page-body>');
+            expect(html).toContain('<mj-loading');
+        }
+        const stylesheets = files.filter((file) => file.endsWith('.css'));
+        expect(stylesheets.length).toBeGreaterThan(0);
+        for (const stylesheet of stylesheets) {
+            expect(readFileSync(resolve(adminDir, stylesheet), 'utf8')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+        }
     });
 
     it('registers SkipAdminQueriesResource in MJGlobal ClassFactory and activates the Queries tab in SQL Server + PG migrations (#80)', () => {

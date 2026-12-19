@@ -1,4 +1,5 @@
 import type { BaseEntity } from '@memberjunction/core';
+import type { TabConfig } from '@memberjunction/ng-ui-components';
 import { SKIP_ADMIN_NAV_TABS, type SkipAdminNavTab } from '../shared/skip-client-ui.constants.js';
 
 /** Looks up a Skip Admin navigation tab by key or driver class name. */
@@ -233,4 +234,27 @@ export function ReconcilePendingEdits<TItem, TState>(
     accessors: PendingEditAccessors<TItem, TState>,
 ): Map<string, TState> {
     return ApplyPendingEdits(nextItems, ExtractPendingEdits(previousItems, previousDesired, accessors), accessors);
+}
+
+/** The section `key` names, when it is one of `sections`; `null` for any other key. */
+export function ParseSectionKey<TSection extends string>(sections: readonly TSection[], key: string): TSection | null {
+    return sections.find((section) => section === key) ?? null;
+}
+
+/**
+ * Holds the `<mj-tab-nav>` tabs for a page and rebuilds them only when their input changes, so the template
+ * binding keeps the same array between change-detection passes.
+ */
+export class SectionTabsCache<TInput> {
+    private cached: { Key: string; Tabs: TabConfig[] } | null = null;
+
+    constructor(private readonly build: (input: TInput) => TabConfig[]) {}
+
+    public Get(input: TInput): TabConfig[] {
+        const key = JSON.stringify(input);
+        if (this.cached?.Key !== key) {
+            this.cached = { Key: key, Tabs: this.build(input) };
+        }
+        return this.cached.Tabs;
+    }
 }

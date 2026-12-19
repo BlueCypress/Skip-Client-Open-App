@@ -19,7 +19,14 @@ import { CompositeKey, Metadata, RunView } from '@memberjunction/core';
 import { ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
-import { ButtonsModule } from '@progress/kendo-angular-buttons';
+import { SharedGenericModule } from '@memberjunction/ng-shared-generic';
+import {
+    MJButtonDirective,
+    MJPageBodyComponent,
+    MJPageHeaderComponent,
+    MJPageLayoutComponent,
+    MJRefreshButtonComponent,
+} from '@memberjunction/ng-ui-components';
 import {
     ApplyEntityDiff,
     DescribeError,
@@ -59,7 +66,16 @@ type SettingUpdate = SettingsSaveDiff['ToUpdate'][number];
 @Component({
     standalone: true,
     selector: 'askskip-admin-settings-resource',
-    imports: [CommonModule, FormsModule, ButtonsModule],
+    imports: [
+        CommonModule,
+        FormsModule,
+        SharedGenericModule,
+        MJButtonDirective,
+        MJPageBodyComponent,
+        MJPageHeaderComponent,
+        MJPageLayoutComponent,
+        MJRefreshButtonComponent,
+    ],
     templateUrl: './skip-admin-settings-resource.component.html',
     styleUrls: ['./skip-admin-settings-resource.component.css'],
 })

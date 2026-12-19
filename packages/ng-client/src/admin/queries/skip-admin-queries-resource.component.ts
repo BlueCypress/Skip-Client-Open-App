@@ -16,25 +16,39 @@ import { Metadata, RunView } from '@memberjunction/core';
 import { MJQueryEntity, ResourceData } from '@memberjunction/core-entities';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseResourceComponent } from '@memberjunction/ng-shared';
-import { ButtonsModule } from '@progress/kendo-angular-buttons';
+import { SharedGenericModule } from '@memberjunction/ng-shared-generic';
+import {
+    MJButtonDirective,
+    MJPageBodyComponent,
+    MJPageHeaderComponent,
+    MJPageLayoutComponent,
+    MJRefreshButtonComponent,
+    MJTabNavComponent,
+    type TabConfig,
+} from '@memberjunction/ng-ui-components';
 import {
     ApplyEntityDiff,
     DescribeError,
     FormatEntityDiffFailure,
     type EntityDiffWriters,
+    ParseSectionKey,
+    SectionTabsCache,
 } from '../skip-admin.helpers.js';
 import {
     APPROVED_EDIT_REVERTS_TO_PENDING_NOTICE,
+    BuildQueriesSectionTabs,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
     ComputeExposedCategoryOverrideDiff,
     GetPromoteTargetCategories,
     GetSkipQueryMutationGuard,
     QUERIES_ENTITY_NAME,
+    QUERIES_SECTIONS,
     ReconcileCategoryOverridesAfterReload,
     SKIP_QUERY_MOVE_BLOCKED_REASON,
     type ExposedCategoryOverrideDiff,
     type QueryPageCapabilities,
+    type QueriesSection,
     type QuerySummaryRecord,
     type SkipAdminQueryCatalogView,
     type SkipAdminQueryRow,
@@ -62,7 +76,17 @@ type CategoryUpdate = ExposedCategoryOverrideDiff['ToUpdate'][number];
 @Component({
     standalone: true,
     selector: 'askskip-admin-queries-resource',
-    imports: [CommonModule, FormsModule, ButtonsModule],
+    imports: [
+        CommonModule,
+        FormsModule,
+        SharedGenericModule,
+        MJButtonDirective,
+        MJPageBodyComponent,
+        MJPageHeaderComponent,
+        MJPageLayoutComponent,
+        MJRefreshButtonComponent,
+        MJTabNavComponent,
+    ],
     templateUrl: './skip-admin-queries-resource.component.html',
     styleUrls: ['./skip-admin-queries-resource.component.css'],
 })
@@ -78,7 +102,7 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
     public CategoryOverrideDisabledReason: string | null = null;
     public QueryCapabilities: QueryPageCapabilities = CheckQueryPageCapabilities(null, false);
 
-    public ActiveSection: 'categories' | 'exposed' | 'review' = 'categories';
+    public ActiveSection: QueriesSection = 'categories';
 
     public CategoryResolutions: SkipQueryCategoryExposureResolution[] = [];
     public UnmatchedConfiguredCategories: string[] = [];
@@ -113,6 +137,25 @@ export class SkipAdminQueriesResourceComponent extends BaseResourceComponent imp
     /** Desired 3-state overrides keyed by lowercase CategoryID. */
     private desiredOverrides = new Map<string, SkipQueryCategoryOverrideState>();
     private allQueries: QuerySummaryRecord[] = [];
+    private readonly sectionTabs = new SectionTabsCache(BuildQueriesSectionTabs);
+
+    /** The section tabs, each with its row count. */
+    public get SectionTabs(): TabConfig[] {
+        return this.sectionTabs.Get({
+            CategoryCount: this.CategoryResolutions.length,
+            ExposedQueryCount: this.CatalogView.ExposedQueries.length,
+            ReviewQueryCount: this.CatalogView.SkipReviewQueries.length,
+        });
+    }
+
+    /** The section tabs show once the catalog has loaded for an administrator. */
+    public get ShowSectionTabs(): boolean {
+        return !this.IsLoading && this.IsSkipAdministrator && !this.LoadError;
+    }
+
+    public OnSectionTabChange(key: string): void {
+        this.ActiveSection = ParseSectionKey(QUERIES_SECTIONS, key) ?? this.ActiveSection;
+    }
 
     override ngOnInit(): void {
         super.ngOnInit();
