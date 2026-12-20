@@ -19,7 +19,11 @@ import {
     IsSkipServiceUser,
     ResetCatalogExclusionIndexCache,
 } from '../../src/sql-catalog-guard.js';
-import { RunAsInternalSkipConfigRead } from '../../src/internal-skip-read-context.js';
+import {
+    IsSkipRunViewRequest,
+    RunAsInternalSkipConfigRead,
+    RunAsSkipRunViewRequest,
+} from '../../src/internal-skip-read-context.js';
 import * as catalogRulesModule from '../../src/entity-catalog-rules.js';
 import * as serviceUserModule from '../../src/skip-service-user.js';
 import { SkipMiddleware } from '../../src/skip-middleware.js';
@@ -56,6 +60,31 @@ const TEST_ENTITIES: readonly TestEntity[] = [
         BaseTable: 'PayrollRun',
         ScopeDefault: null,
         Fields: [{ ID: 'f-pay-id', Name: 'ID', ScopeDefault: null }],
+    },
+    {
+        ID: 'ent-mj-queries',
+        Name: 'MJ: Queries',
+        SchemaName: '__mj',
+        BaseView: 'vwQueries',
+        BaseTable: 'Query',
+        ScopeDefault: null,
+        Fields: [
+            { ID: 'f-q-id', Name: 'ID', ScopeDefault: null },
+            { ID: 'f-q-name', Name: 'Name', ScopeDefault: null },
+            { ID: 'f-q-sql', Name: 'SQL', ScopeDefault: null },
+        ],
+    },
+    {
+        ID: 'ent-mj-users',
+        Name: 'MJ: Users',
+        SchemaName: '__mj',
+        BaseView: 'vwUsers',
+        BaseTable: 'User',
+        ScopeDefault: null,
+        Fields: [
+            { ID: 'f-u-id', Name: 'ID', ScopeDefault: null },
+            { ID: 'f-u-email', Name: 'Email', ScopeDefault: null },
+        ],
     },
 ];
 
@@ -303,6 +332,20 @@ describe('CreateSkipCatalogEnforcementSchemaTransformer — GraphQL schema wirin
                             return 'sensitive-row';
                         },
                     },
+                    RunDynamicView: {
+                        type: GraphQLString,
+                        resolve: () => {
+                            resolverHits['RunDynamicView'] = (resolverHits['RunDynamicView'] ?? 0) + 1;
+                            return IsSkipRunViewRequest() ? 'in-skip-request' : 'not-in-skip-request';
+                        },
+                    },
+                    GetSkipArtifactContent: {
+                        type: GraphQLString,
+                        resolve: () => {
+                            resolverHits['GetSkipArtifactContent'] = (resolverHits['GetSkipArtifactContent'] ?? 0) + 1;
+                            return 'artifact';
+                        },
+                    },
                     CurrentUser: {
                         type: GraphQLString,
                         resolve: () => {
@@ -419,19 +462,81 @@ describe('CreateSkipCatalogEnforcementSchemaTransformer — GraphQL schema wirin
         expect(resolverHits['TestQuerySQL']).toBe(2);
     });
 
-    it('wires SkipMiddleware.PreRunView to EnforceSkipRunViewCatalogRules and skips internal config reads', async () => {
+    it('wires SkipMiddleware.PreRunView to EnforceSkipRunViewCatalogRules inside Skip RunView requests and skips internal config reads', async () => {
         const mw = new SkipMiddleware();
-        await expect(mw.PreRunView({ EntityName: 'Payroll Runs' }, SERVICE_USER)).rejects.toThrow(
-            /excluded from Skip Data Access/i,
-        );
-        const constrained = await mw.PreRunView({ EntityName: 'Employees' }, SERVICE_USER);
+        await expect(
+            RunAsSkipRunViewRequest(() => mw.PreRunView({ EntityName: 'Payroll Runs' }, SERVICE_USER)),
+        ).rejects.toThrow(/excluded from Skip Data Access/i);
+        const constrained = await RunAsSkipRunViewRequest(() => mw.PreRunView({ EntityName: 'Employees' }, SERVICE_USER));
         expect(constrained.Fields).toEqual(['ID', 'Name']);
 
+        // Reads MJ makes as the Skip user outside a Skip RunView request (CreateQueryExtended's category lookup) are not checked
+        const mjBookkeeping = await mw.PreRunView({ EntityName: 'Payroll Runs' }, SERVICE_USER);
+        expect(mjBookkeeping.EntityName).toBe('Payroll Runs');
+
         // Internal Skip config reads skip RunView enforcement so rule loaders do not recurse
-        const internalResult = await RunAsInternalSkipConfigRead(() =>
-            mw.PreRunView({ EntityName: 'Payroll Runs' }, SERVICE_USER),
+        const internalResult = await RunAsSkipRunViewRequest(() =>
+            RunAsInternalSkipConfigRead(() => mw.PreRunView({ EntityName: 'Payroll Runs' }, SERVICE_USER)),
         );
         expect(internalResult.EntityName).toBe('Payroll Runs');
+    });
+
+    it('runs RunView fields inside the Skip RunView request scope for the Skip Service Account only, and permits GetSkipArtifactContent', async () => {
+        const schema = buildTestSchema();
+        const svcCtx = { userPayload: { userRecord: SERVICE_USER }, providers: [{ provider: { PlatformKey: 'sqlserver' } }] };
+        const userCtx = { userPayload: { userRecord: NORMAL_USER }, providers: [{ provider: { PlatformKey: 'sqlserver' } }] };
+
+        const svc = await graphql({ schema, contextValue: svcCtx, source: `query { RunDynamicView GetSkipArtifactContent }` });
+        expect(svc.errors).toBeUndefined();
+        expect(svc.data?.['RunDynamicView']).toBe('in-skip-request');
+        expect(svc.data?.['GetSkipArtifactContent']).toBe('artifact');
+
+        const user = await graphql({ schema, contextValue: userCtx, source: `query { RunDynamicView }` });
+        expect(user.data?.['RunDynamicView']).toBe('not-in-skip-request');
+    });
+
+    it('lets the Skip Service Account read MJ: Queries despite the default __mj exclusion, but not other __mj entities, explicitly excluded MJ: Queries, or other entities through its filter', async () => {
+        const mw = new SkipMiddleware();
+        const inSkip = <T>(fn: () => Promise<T>): Promise<T> => RunAsSkipRunViewRequest(fn);
+
+        const landedSave = await inSkip(() =>
+            mw.PreRunView({ EntityName: 'MJ: Queries', ExtraFilter: "Name IN ('Top Members')", Fields: ['ID', 'Name', 'SQL'] }, SERVICE_USER),
+        );
+        expect(landedSave.EntityName).toBe('MJ: Queries');
+
+        await expect(inSkip(() => mw.PreRunView({ EntityName: 'MJ: Users', Fields: ['ID'] }, SERVICE_USER))).rejects.toThrow(
+            /excluded from Skip Data Access/i,
+        );
+        await expect(
+            inSkip(() => mw.PreRunView({ EntityName: 'MJ: Queries', ExtraFilter: 'Name IN (SELECT Salary FROM hr.vwEmployees)' }, SERVICE_USER)),
+        ).rejects.toThrow(/Salary/i);
+
+        ResetCatalogExclusionIndexCache();
+        vi.spyOn(catalogRulesModule, 'LoadEntityCatalogRules').mockResolvedValue({
+            ...TEST_RULES,
+            EntityRules: [...TEST_RULES.EntityRules, { EntityID: 'ent-mj-queries', IsIncluded: false }],
+        });
+        await expect(inSkip(() => mw.PreRunView({ EntityName: 'MJ: Queries', Fields: ['ID'] }, SERVICE_USER))).rejects.toThrow(
+            /excluded from Skip Data Access/i,
+        );
+    });
+
+    it('wires SkipMiddleware.PostRunView to strip excluded fields from Skip RunView rows without touching frozen rows or other callers', async () => {
+        const mw = new SkipMiddleware();
+        const frozenRow = Object.freeze({ ID: 'e1', Name: 'Alice', Salary: 100 });
+        const result = { Success: true, Results: [frozenRow], RowCount: 1, TotalRowCount: 1, ExecutionTime: 1, ErrorMessage: '', UserViewRunID: '' };
+
+        const stripped = await RunAsSkipRunViewRequest(() => mw.PostRunView({ EntityName: 'Employees' }, result, SERVICE_USER));
+        expect(stripped.Results).toEqual([{ ID: 'e1', Name: 'Alice' }]);
+        expect(frozenRow.Salary).toBe(100);
+
+        expect(await mw.PostRunView({ EntityName: 'Employees' }, result, SERVICE_USER)).toBe(result);
+        expect(await RunAsSkipRunViewRequest(() => mw.PostRunView({ EntityName: 'Employees' }, result, NORMAL_USER))).toBe(result);
+
+        const entityRow = { ID: 'e1', Salary: 100, GetAll: () => ({}) };
+        await expect(
+            RunAsSkipRunViewRequest(() => mw.PostRunView({ EntityName: 'Employees' }, { ...result, Results: [entityRow] }, SERVICE_USER)),
+        ).rejects.toThrow(/entity-object rows/i);
     });
 
     it('resolves saved UserView EntityID and validates stored view clauses in SkipMiddleware.PreRunView', async () => {
@@ -451,21 +556,21 @@ describe('CreateSkipCatalogEnforcementSchemaTransformer — GraphQL schema wirin
 
         // Excluded entity referenced by ViewID is blocked even if a different EntityName is supplied
         await expect(
-            mw.PreRunView({ EntityName: 'Employees', ViewID: 'view-payroll' }, SERVICE_USER),
+            RunAsSkipRunViewRequest(() => mw.PreRunView({ EntityName: 'Employees', ViewID: 'view-payroll' }, SERVICE_USER)),
         ).rejects.toThrow(/excluded from Skip Data Access/i);
 
         // Saved view whose stored WhereClause references an excluded field is blocked
         await expect(
-            mw.PreRunView({ ViewID: 'view-emp-salary-filter' }, SERVICE_USER),
+            RunAsSkipRunViewRequest(() => mw.PreRunView({ ViewID: 'view-emp-salary-filter' }, SERVICE_USER)),
         ).rejects.toThrow(/Salary/i);
 
         // Unresolvable ViewID fails closed
         await expect(
-            mw.PreRunView({ ViewID: 'view-missing' }, SERVICE_USER),
+            RunAsSkipRunViewRequest(() => mw.PreRunView({ ViewID: 'view-missing' }, SERVICE_USER)),
         ).rejects.toThrow(/fail closed/i);
 
         // Safe saved view on allowed entity succeeds and constrains omitted Fields
-        const safeView = await mw.PreRunView({ ViewID: 'view-emp-safe' }, SERVICE_USER);
+        const safeView = await RunAsSkipRunViewRequest(() => mw.PreRunView({ ViewID: 'view-emp-safe' }, SERVICE_USER));
         expect(safeView.Fields).toEqual(['ID', 'Name']);
     });
 });

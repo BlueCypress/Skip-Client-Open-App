@@ -10,7 +10,7 @@ import {
     ValidateSQLAgainstCatalogRules,
 } from '../../src/sql-catalog-guard.js';
 import { EMPTY_ENTITY_CATALOG_RULES, type EntityCatalogRuleSet } from '../../src/entity-catalog-rules.js';
-import { RunAsInternalSkipConfigRead } from '../../src/internal-skip-read-context.js';
+import { RunAsInternalSkipConfigRead, RunAsSkipRunViewRequest } from '../../src/internal-skip-read-context.js';
 import { QueryEngine } from '@memberjunction/core-entities';
 import * as catalogRulesModule from '../../src/entity-catalog-rules.js';
 import * as serviceUserModule from '../../src/skip-service-user.js';
@@ -202,6 +202,55 @@ describe('ValidateSQLAgainstCatalogRules — allow-list AST enforcement (#81)', 
         const openIndex = BuildCatalogExclusionIndex(TEST_ENTITIES, EMPTY_ENTITY_CATALOG_RULES, { excludeSchemas: [] });
         expect(openIndex.HasAnyExclusions).toBe(false);
         expect(ValidateSQLAgainstCatalogRules('SELECT * FROM hr.vwPayrollRuns', TSQL, openIndex).Allowed).toBe(true);
+    });
+});
+
+describe('ValidateSQLAgainstCatalogRules — SqlDocument regressions from the #86 review', () => {
+    const index = BuildCatalogExclusionIndex(TEST_ENTITIES, TEST_RULES, { excludeSchemas: [] });
+    const allowed = (sql: string, dialect = TSQL): boolean => ValidateSQLAgainstCatalogRules(sql, dialect, index).Allowed;
+
+    it('blocks excluded columns written in brackets where the old parser renamed them (OPTION hints, bracketed CTE names)', () => {
+        for (const sql of [
+            'SELECT e.[Salary] FROM hr.vwEmployees e OPTION (RECOMPILE)',
+            "SELECT e.ID FROM hr.vwEmployees e WHERE e.[SSN] LIKE '1%' OPTION (RECOMPILE)",
+            'WITH [Pay Data] AS (SELECT e.[Salary] FROM hr.vwEmployees e) SELECT p.* FROM [Pay Data] p',
+        ]) {
+            expect(allowed(sql), `Expected blocked: ${sql}`).toBe(false);
+        }
+    });
+
+    it('allows MJ composition output (a bracketed __cte_ name over included columns) and blocks it over excluded ones', () => {
+        const composed = (column: string): string =>
+            `WITH [__cte_Employee_Directory_abc123] AS (\nSELECT [e].[ID], [e].[${column}] FROM [hr].[vwEmployees] [e] WHERE 1=1\n)\n` +
+            `SELECT x.ID, COUNT(*) AS N FROM [__cte_Employee_Directory_abc123] x GROUP BY x.ID`;
+        expect(allowed(composed('Name'))).toBe(true);
+        expect(allowed(composed('Salary'))).toBe(false);
+    });
+
+    it('reads T-SQL the old parser refused: STRING_AGG WITHIN GROUP, TRY_CAST, AT TIME ZONE, TOP WITH TIES, recursive CTEs, ORDER BY output aliases', () => {
+        for (const sql of [
+            "SELECT e.Department, STRING_AGG(e.Name, ', ') WITHIN GROUP (ORDER BY e.Name) AS Names FROM hr.vwEmployees e GROUP BY e.Department",
+            'SELECT TRY_CAST(e.ID AS INT) AS N FROM hr.vwEmployees e',
+            "SELECT GETDATE() AT TIME ZONE 'UTC' AS T, e.Name FROM hr.vwEmployees e",
+            'SELECT TOP 5 WITH TIES e.Name FROM hr.vwEmployees e ORDER BY e.Name',
+            'WITH Years AS (SELECT 2020 AS Y UNION ALL SELECT Y + 1 FROM Years WHERE Y < 2025) SELECT y.Y, COUNT(e.ID) AS N FROM Years y LEFT JOIN hr.vwEmployees e ON 1 = 1 GROUP BY y.Y',
+            'SELECT e.Name AS Salary FROM hr.vwEmployees e ORDER BY Salary',
+        ]) {
+            expect(allowed(sql), `Expected allowed: ${sql}`).toBe(true);
+        }
+        expect(allowed("SELECT STRING_AGG(e.Name, ', ') WITHIN GROUP (ORDER BY e.Salary) FROM hr.vwEmployees e")).toBe(false);
+        expect(allowed('SELECT TRY_CAST(e.SSN AS INT) FROM hr.vwEmployees e')).toBe(false);
+    });
+
+    it('blocks an unqualified column that resolves to the outer query, and CHECKSUM(*) whole-row reads', () => {
+        expect(allowed('SELECT (SELECT TOP 1 Salary FROM hr.vwDepartments d) AS S FROM hr.vwEmployees e')).toBe(false);
+        expect(allowed('SELECT (SELECT TOP 1 Name FROM hr.vwDepartments d) AS S FROM hr.vwEmployees e')).toBe(true);
+        expect(allowed('SELECT CHECKSUM(*) FROM hr.vwEmployees')).toBe(false);
+    });
+
+    it('reads PostgreSQL ordered aggregates', () => {
+        expect(allowed('SELECT json_agg(e."Name" ORDER BY e."Name") FROM hr."vwEmployees" e', PG)).toBe(true);
+        expect(allowed('SELECT json_agg(e."Name" ORDER BY e."Salary") FROM hr."vwEmployees" e', PG)).toBe(false);
     });
 });
 
@@ -418,24 +467,32 @@ describe('ValidateRunViewAgainstCatalogRules & EnforceSkipRunViewCatalogRules (#
         expect(notesSearch.Allowed).toBe(true);
     });
 
-    it('EnforceSkipRunViewCatalogRules enforces for Skip Service Account, skips normal users and internal config reads', async () => {
+    it('EnforceSkipRunViewCatalogRules enforces for Skip Service Account RunView requests only, skipping normal users, internal config reads, and MJ reads outside a Skip RunView request', async () => {
+        const inSkipRequest = <T>(fn: () => Promise<T>): Promise<T> => RunAsSkipRunViewRequest(fn);
+
         // Normal user passes untouched even for excluded entity
         const normalParams = { EntityName: 'Payroll Runs' };
-        expect(await EnforceSkipRunViewCatalogRules(normalParams, NORMAL_USER)).toBe(normalParams);
+        expect(await inSkipRequest(() => EnforceSkipRunViewCatalogRules(normalParams, NORMAL_USER))).toBe(normalParams);
+
+        // A read MJ makes as the Skip user outside a Skip RunView request (a query save's category lookup) passes untouched
+        const mjInternal = { EntityName: 'Payroll Runs' };
+        expect(await EnforceSkipRunViewCatalogRules(mjInternal, SERVICE_USER)).toBe(mjInternal);
 
         // Internal server config read passes untouched (prevents recursion)
-        const internalResult = await RunAsInternalSkipConfigRead(() =>
-            EnforceSkipRunViewCatalogRules({ EntityName: 'Payroll Runs' }, SERVICE_USER),
+        const internalResult = await inSkipRequest(() =>
+            RunAsInternalSkipConfigRead(() => EnforceSkipRunViewCatalogRules({ EntityName: 'Payroll Runs' }, SERVICE_USER)),
         );
         expect(internalResult.EntityName).toBe('Payroll Runs');
 
-        // External Skip Service Account call is blocked on excluded entity
-        await expect(EnforceSkipRunViewCatalogRules({ EntityName: 'Payroll Runs' }, SERVICE_USER)).rejects.toThrow(
-            /excluded from Skip Data Access/i,
-        );
+        // Skip Service Account RunView request is blocked on excluded entity
+        await expect(
+            inSkipRequest(() => EnforceSkipRunViewCatalogRules({ EntityName: 'Payroll Runs' }, SERVICE_USER)),
+        ).rejects.toThrow(/excluded from Skip Data Access/i);
 
-        // Omitted Fields on Employees are constrained
-        const constrained = await EnforceSkipRunViewCatalogRules({ EntityName: 'Employees' }, SERVICE_USER);
-        expect(constrained.Fields).toEqual(['ID', 'Name', 'Department']);
+        // Omitted Fields on Employees are constrained on the params object MJ runs the query with
+        const params: { EntityName: string; Fields?: string[] } = { EntityName: 'Employees' };
+        const constrained = await inSkipRequest(() => EnforceSkipRunViewCatalogRules(params, SERVICE_USER));
+        expect(constrained).toBe(params);
+        expect(params.Fields).toEqual(['ID', 'Name', 'Department']);
     });
 });

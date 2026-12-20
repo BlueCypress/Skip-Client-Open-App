@@ -9,22 +9,28 @@
  *   - Allow-listed SQL fields: `TestQuerySQL`, `ExecuteAdhocQuery`
  *   - Allow-listed saved-query fields: `GetQueryData`, `GetQueryDataByName`, `RunQueries`, `RunQueriesWithCacheCheck`
  *   - Allow-listed RunView fields: `RunViewByName`, `RunViewByID`, `RunDynamicView`, `RunViews`, `RunViewsWithCacheCheck`
- *     (enforced at the provider boundary by `SkipMiddleware.PreRunView`)
+ *     (run inside `RunAsSkipRunViewRequest`; enforced at the provider boundary by `SkipMiddleware.PreRunView`
+ *     and `SkipMiddleware.PostRunView`)
  *   - Allow-listed Skip/MJ callback utility fields: `TestAndProfileQuerySQL`, `TestQuerySQLBatch`,
- *     `ProfileEntityFields`, `GetSkipCatalogItems`, `GetSkipQueryCategoryTree`,
+ *     `ProfileEntityFields`, `GetSkipCatalogItems`, `GetSkipQueryCategoryTree`, `GetSkipArtifactContent`,
  *     `CheckEntityPermissionsSystemUser`, `CurrentUser`
  *   - All other Query fields on the schema are refused for the Skip Service Account while
  *     exclusions are active.
- * - `SkipMiddleware.PreRunView`: enforces catalog rules on every `RunView` executed as the
- *   Skip Service Account (except internal config loaders wrapped in `RunAsInternalSkipConfigRead`).
+ * - `SkipMiddleware.PreRunView` / `PostRunView`: enforce catalog rules on the RunView requests the Skip
+ *   Service Account sends through those fields, and only there. Reads MJ makes as the Skip user inside
+ *   other resolvers (a query save's category lookup, an attachment's conversation check) are MJ's own
+ *   bookkeeping and are left alone. `MJ: Queries` is readable despite the default `__mj` exclusion, for
+ *   Skip-Brain's save recovery (`SKIP_QUERY_METADATA_ENTITIES`).
  *
  * Normal MJ Explorer users running saved queries or views under their own MJ permissions
  * are unaffected.
  *
  * ## Fail-closed semantics
  * - If `LoadEntityCatalogRules()` throws, the query/view is rejected.
- * - SQL is rendered through MJ's `RenderPipeline` (composition + Nunjucks templates) first,
- *   then parsed into an AST and checked against an allow-list of included MJ entities and fields.
+ * - SQL is rendered through MJ's `RenderPipeline` (composition + Nunjucks templates) first, then
+ *   read with MJ's structural `SqlDocument` parser and checked against an allow-list of included MJ
+ *   entities and fields: every table it reads, every column reference (bound to its source), and every
+ *   whole-row read (`*`, `alias.*`, row functions).
  * - Any table, view, synonym, table-valued function, cross-database reference, unresolved
  *   composition ref, unfound saved query, or unparseable SQL is rejected while exclusions exist.
  */
@@ -36,6 +42,7 @@ import {
     type EntityInfo,
     type QueryDependencySpec,
     type RunViewParams,
+    type RunViewResult,
     type UserInfo,
 } from '@memberjunction/core';
 import {
@@ -45,16 +52,33 @@ import {
     type MJUserViewEntityExtended,
 } from '@memberjunction/core-entities';
 import { RenderPipeline } from '@memberjunction/generic-database-provider';
-import { GetDialect } from '@memberjunction/sql-dialect';
-import { SQLParser, type SQLAst, type SQLParserDialect } from '@memberjunction/sql-parser';
+import { GetDialect, type SQLDialect } from '@memberjunction/sql-dialect';
+import {
+    SqlDocument,
+    type ColumnReference,
+    type IdentifierNode,
+    type QueryScope,
+    type ReadOnlyCheck,
+    type ScopeSource,
+    type Span,
+    type TableReference,
+    type WholeRowConstruct,
+    type WholeRowKind,
+} from '@memberjunction/sql-parser';
 import { getSkipConfig, type SkipEntitiesToSendConfig } from '@askskip/core';
 import {
     EvaluateEntityInclusion,
     EvaluateFieldInclusion,
     LoadEntityCatalogRules,
+    type CatalogInclusionSource,
     type EntityCatalogRuleSet,
 } from './entity-catalog-rules.js';
-import { IsInternalSkipConfigRead, RunAsInternalSkipConfigRead } from './internal-skip-read-context.js';
+import {
+    IsInternalSkipConfigRead,
+    IsSkipRunViewRequest,
+    RunAsInternalSkipConfigRead,
+    RunAsSkipRunViewRequest,
+} from './internal-skip-read-context.js';
 import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
 
 export interface EntityCatalogAccessInfo {
@@ -64,6 +88,8 @@ export interface EntityCatalogAccessInfo {
     readonly BaseView: string;
     readonly BaseTable: string;
     readonly Included: boolean;
+    /** Why the entity is included or excluded (an entity or schema rule, `entitiesToSend`, a default). */
+    readonly InclusionSource: CatalogInclusionSource;
     /** Lowercased excluded field names -> canonical display name. */
     readonly ExcludedFields: ReadonlyMap<string, string>;
     /** Excluded fields that can participate in `UserSearchString` (IncludeInUserSearchAPI !== false). */
@@ -80,6 +106,14 @@ export interface CatalogExclusionIndex {
     readonly BySchemaObject: ReadonlyMap<string, EntityCatalogAccessInfo>;
     /** Keyed by unqualified `object` (lowercased) when unambiguous. */
     readonly ByUnqualifiedObject: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>;
+}
+
+export interface SQLCatalogValidationOptions {
+    /**
+     * Lowercased entity IDs read as included even though the catalog excludes them: the query
+     * metadata entities Skip reads back after its own saves (see {@link SKIP_QUERY_METADATA_ENTITIES}).
+     */
+    readonly AllowedEntityIDs?: ReadonlySet<string>;
 }
 
 export interface SQLCatalogValidationResult {
@@ -177,6 +211,7 @@ const SKIP_ALLOWED_OTHER_QUERY_FIELDS = new Set([
     'ProfileEntityFields',
     'GetSkipCatalogItems',
     'GetSkipQueryCategoryTree',
+    'GetSkipArtifactContent',
     'CheckEntityPermissionsSystemUser',
     'CurrentUser',
 ]);
@@ -201,7 +236,7 @@ export function ResetCatalogExclusionIndexCache(): void {
 }
 
 /** Maps MJ's DatabasePlatform to `@memberjunction/sql-parser`'s dialect object. */
-export function PlatformToParserDialect(platform: DatabasePlatform | string | undefined): SQLParserDialect {
+export function PlatformToParserDialect(platform: DatabasePlatform | string | undefined): SQLDialect {
     return GetDialect(normalizePlatform(platform));
 }
 
@@ -265,6 +300,7 @@ export function BuildCatalogExclusionIndex(
             BaseView: entity.BaseView ?? '',
             BaseTable: entity.BaseTable ?? '',
             Included: entityDecision.Included,
+            InclusionSource: entityDecision.Source,
             ExcludedFields: excludedFields,
             SearchableExcludedFields: searchableExcludedFields,
             IncludedFields: includedFields,
@@ -325,218 +361,257 @@ async function loadExclusionIndex(): Promise<CatalogExclusionIndex> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// Allow-List SQL AST Validation
+// Allow-List SQL Validation (MJ SqlDocument)
 // ════════════════════════════════════════════════════════════════════════════
 
+const ALLOWED_RESULT: SQLCatalogValidationResult = { Allowed: true, Violations: [] };
+
+const UNPARSEABLE_MESSAGE =
+    'SQL blocked by Skip Data Access policy: query could not be parsed to verify excluded entities and fields.';
+
+/** The reads `SqlDocument` found in one SQL text, present only when every analysis read the text completely. */
+interface DocumentReads {
+    readonly Tables: readonly TableReference[];
+    readonly Columns: readonly ColumnReference[];
+    readonly WholeRows: readonly WholeRowConstruct[];
+    readonly ReadOnly: ReadOnlyCheck;
+    readonly Scopes: readonly QueryScope[];
+}
+
 /**
- * Parses rendered `sql` with `@memberjunction/sql-parser` and enforces an allow-list
- * over every table/view source, wildcard, whole-row reference, and column reference
- * across CTEs, derived tables, `CROSS APPLY`/`LATERAL`, `VALUES`, `PIVOT`, `DISTINCT ON`,
- * `OVER`/`FILTER` clauses, `JOIN ON`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, and `UNION`.
+ * Parses rendered `sql` with MJ's structural `SqlDocument` parser and enforces an allow-list over
+ * every table or view it reads, every column reference (in every clause, bound to its source), and
+ * every whole-row construct (`*`, `alias.*`, row functions, NATURAL JOIN). Bracketed, quoted and
+ * composed (`[__cte_…]`) names are read as written, so there is no renamed-identifier fallback to
+ * slip past. Fails closed when any part of the SQL cannot be read completely.
  */
 export function ValidateSQLAgainstCatalogRules(
     sql: string,
-    dialect: SQLParserDialect,
+    dialect: SQLDialect,
     index: CatalogExclusionIndex,
+    options: SQLCatalogValidationOptions = {},
 ): SQLCatalogValidationResult {
     if (!index.HasAnyExclusions) {
-        return { Allowed: true, Violations: [] };
+        return ALLOWED_RESULT;
     }
-
     const trimmed = (sql ?? '').trim();
     if (!trimmed) {
-        return { Allowed: true, Violations: [] };
+        return ALLOWED_RESULT;
     }
 
-    const parser = new SQLParser(trimmed, dialect);
-    const ast: SQLAst | SQLAst[] | null = parser.AST;
-    if (!ast) {
-        const msg =
-            'SQL blocked by Skip Data Access policy: query could not be parsed to verify excluded entities and fields.';
-        return { Allowed: false, Violations: [msg], ErrorMessage: msg };
+    const reads = readDocument(SqlDocument.Parse(trimmed, dialect));
+    if (!reads) {
+        return { Allowed: false, Violations: [UNPARSEABLE_MESSAGE], ErrorMessage: UNPARSEABLE_MESSAGE };
     }
 
     const violations = new Set<string>();
-    const statements: readonly SQLAst[] = Array.isArray(ast) ? ast : [ast];
-    const isTSQL = dialect.ParserDialect.toLowerCase() === 'transactsql';
-
-    for (const stmt of statements) {
-        if (stmt.type !== 'select') {
-            violations.add(`Only SELECT statements are allowed under Skip Data Access policy (found "${stmt.type}").`);
-            continue;
-        }
-        walkStatementNode(asNodeRecord(stmt), index, isTSQL, new Set(), new Map(), violations);
-    }
-
-    if (violations.size > 0) {
-        const list = [...violations];
-        return {
-            Allowed: false,
-            Violations: list,
-            ErrorMessage: `Query blocked by Skip Data Access exclusion rules: ${list.join(' ')}`,
-        };
-    }
-
-    return { Allowed: true, Violations: [] };
+    checkReadOnly(reads.ReadOnly, violations);
+    checkTableReferences(reads.Tables, index, options, violations);
+    checkColumnReferences(reads, index, violations);
+    checkWholeRowConstructs(reads, index, violations);
+    return toValidationResult(violations);
 }
 
-/**
- * Validates and constrains a `RunView` callback request against `index`:
- * - Fails closed when `EntityName` is missing or not found in `index`.
- * - Rejects excluded entities.
- * - Rejects explicit `Fields` containing excluded fields.
- * - Validates `ExtraFilter`, `OrderBy`, `OverrideExcludeFilter`, and `Aggregates` using the
- *   allow-list SQL AST walker (even when the target entity itself has zero excluded fields,
- *   catching subqueries against excluded entities or fields).
- * - Blocks `UserSearchString` when the target entity has searchable excluded fields.
- * - When `Fields` is omitted on an entity with excluded fields, returns `ConstrainedFields`
- *   containing only the included fields.
- */
-export function ValidateRunViewAgainstCatalogRules(
-    input: RunViewGuardInput,
+function readDocument(doc: SqlDocument): DocumentReads | null {
+    const tables = doc.TableReferences();
+    const columns = doc.ColumnReferences();
+    const wholeRows = doc.WholeRowConstructs();
+    const readOnly = doc.IsReadOnly();
+    if (!tables.Complete || !columns.Complete || !wholeRows.Complete || !readOnly.Complete) {
+        return null;
+    }
+    return {
+        Tables: tables.Value,
+        Columns: columns.Value,
+        WholeRows: wholeRows.Value,
+        ReadOnly: readOnly.Value,
+        Scopes: doc.Scope().Scopes,
+    };
+}
+
+function toValidationResult(violations: ReadonlySet<string>): SQLCatalogValidationResult {
+    if (violations.size === 0) {
+        return ALLOWED_RESULT;
+    }
+    const list = [...violations];
+    return {
+        Allowed: false,
+        Violations: list,
+        ErrorMessage: `Query blocked by Skip Data Access exclusion rules: ${list.join(' ')}`,
+    };
+}
+
+function checkReadOnly(readOnly: ReadOnlyCheck, violations: Set<string>): void {
+    if (!readOnly.IsReadOnly) {
+        const reason = readOnly.Reason ? ` (${readOnly.Reason})` : '';
+        violations.add(`Only read-only SELECT statements are allowed under Skip Data Access policy${reason}.`);
+    }
+}
+
+function isEntityAllowed(entity: EntityCatalogAccessInfo, options: SQLCatalogValidationOptions): boolean {
+    return entity.Included || (options.AllowedEntityIDs?.has(entity.EntityID.toLowerCase()) ?? false);
+}
+
+/** Every table, view, CTE and table function the SQL reads: CTEs pass, functions and unknown sources are refused. */
+function checkTableReferences(
+    tables: readonly TableReference[],
     index: CatalogExclusionIndex,
-    dialect: SQLParserDialect = PlatformToParserDialect('sqlserver'),
-): RunViewGuardResult {
-    if (!index.HasAnyExclusions) {
-        return { Allowed: true };
-    }
-
-    const entityName = (input.EntityName ?? '').trim();
-    if (!entityName) {
-        return {
-            Allowed: false,
-            ErrorMessage: 'RunView blocked by Skip Data Access policy: target entity could not be resolved.',
-        };
-    }
-
-    const entity = index.ByEntityName.get(entityName.toLowerCase());
-    if (!entity) {
-        return {
-            Allowed: false,
-            ErrorMessage: `Entity "${entityName}" is not in the allowed Skip Data Access catalog.`,
-        };
-    }
-
-    if (!entity.Included) {
-        return {
-            Allowed: false,
-            ErrorMessage: `Entity "${entity.EntityName}" is excluded from Skip Data Access.`,
-        };
-    }
-
-    // 1. Check explicit Fields list
-    if (Array.isArray(input.Fields) && input.Fields.length > 0 && entity.ExcludedFields.size > 0) {
-        const blocked = input.Fields
-            .map((f) => entity.ExcludedFields.get(f.trim().toLowerCase()))
-            .filter((name): name is string => Boolean(name));
-        if (blocked.length > 0) {
-            return {
-                Allowed: false,
-                ErrorMessage: `Field(s) ${blocked.map((f) => `"${entity.EntityName}.${f}"`).join(', ')} are excluded from Skip Data Access.`,
-            };
+    options: SQLCatalogValidationOptions,
+    violations: Set<string>,
+): void {
+    for (const ref of tables) {
+        const display = ref.Name.Parts.map((p) => p.Value).join('.');
+        if (ref.Kind === 'CTE') continue;
+        if (ref.Kind === 'Function') {
+            violations.add(`Table-valued function "${display}" in FROM is not permitted under Skip Data Access policy.`);
+            continue;
         }
-    }
-
-    // 2. Check UserSearchString when excluded fields can be matched by search
-    if (input.UserSearchString && input.UserSearchString.trim() && entity.SearchableExcludedFields.length > 0) {
-        return {
-            Allowed: false,
-            ErrorMessage: `UserSearchString is not permitted on "${entity.EntityName}" while searchable fields are excluded from Skip Data Access.`,
-        };
-    }
-
-    // 3. Validate ExtraFilter, OverrideExcludeFilter, OrderBy, and Aggregates via the SQL AST walker
-    const fromTarget = formatEntityFromReference(entity, dialect);
-    if (!fromTarget) {
-        return {
-            Allowed: false,
-            ErrorMessage: `Entity "${entity.EntityName}" has no resolvable view or table for Skip Data Access clause verification.`,
-        };
-    }
-
-    for (const [clauseName, clauseText] of [
-        ['ExtraFilter', input.ExtraFilter],
-        ['OverrideExcludeFilter', input.OverrideExcludeFilter],
-    ] as const) {
-        if (!clauseText || !clauseText.trim()) continue;
-        const wrapped = `SELECT 1 FROM ${fromTarget} WHERE (${clauseText})`;
-        const check = ValidateSQLAgainstCatalogRules(wrapped, dialect, index);
-        if (!check.Allowed) {
-            return {
-                Allowed: false,
-                ErrorMessage: `${clauseName} blocked by Skip Data Access policy: ${check.Violations.join(' ')}`,
-            };
+        if (ref.Name.Parts.length > 2) {
+            violations.add(`Cross-database reference "${display}" is not permitted under Skip Data Access policy.`);
+            continue;
         }
-    }
-
-    if (input.OrderBy && input.OrderBy.trim()) {
-        const wrapped = `SELECT 1 FROM ${fromTarget} ORDER BY ${input.OrderBy}`;
-        const check = ValidateSQLAgainstCatalogRules(wrapped, dialect, index);
-        if (!check.Allowed) {
-            return {
-                Allowed: false,
-                ErrorMessage: `OrderBy blocked by Skip Data Access policy: ${check.Violations.join(' ')}`,
-            };
+        const matched = entitiesForObjectName(ref.Name.Parts, index);
+        if (matched.length === 0) {
+            violations.add(`Source "${display}" is not in the allowed Skip Data Access catalog.`);
+            continue;
         }
-    }
-
-    if (Array.isArray(input.Aggregates) && input.Aggregates.length > 0) {
-        for (const agg of input.Aggregates) {
-            const expr = (agg?.expression ?? '').trim();
-            if (!expr) continue;
-            const wrapped = `SELECT (${expr}) AS __skip_agg FROM ${fromTarget}`;
-            const check = ValidateSQLAgainstCatalogRules(wrapped, dialect, index);
-            if (!check.Allowed) {
-                return {
-                    Allowed: false,
-                    ErrorMessage: `Aggregate "${expr}" blocked by Skip Data Access policy: ${check.Violations.join(' ')}`,
-                };
+        for (const entity of matched) {
+            if (!isEntityAllowed(entity, options)) {
+                violations.add(`Entity "${entity.EntityName}" (${display}) is excluded from Skip Data Access.`);
             }
         }
     }
+}
 
-    // 4. Caller sent no field list on an entity with excluded fields: constrain to included fields only
-    if (entity.ExcludedFields.size > 0 && (!Array.isArray(input.Fields) || input.Fields.length === 0)) {
-        return {
-            Allowed: true,
-            ConstrainedFields: [...entity.IncludedFields],
-        };
+/** Every column reference, checked against the entity it reads (or, when that cannot be told, every entity it could read). */
+function checkColumnReferences(reads: DocumentReads, index: CatalogExclusionIndex, violations: Set<string>): void {
+    for (const ref of reads.Columns) {
+        if (ref.RefersToOutputAlias) continue;
+        const columnLower = ref.Column.Value.trim().toLowerCase();
+        for (const entity of entitiesForColumn(ref, columnLower, reads, index)) {
+            const canonical = entity.ExcludedFields.get(columnLower);
+            if (canonical) {
+                violations.add(`Field "${entity.EntityName}.${canonical}" is excluded from Skip Data Access.`);
+            }
+        }
     }
-
-    return { Allowed: true };
 }
 
-function formatEntityFromReference(entity: EntityCatalogAccessInfo, dialect: SQLParserDialect): string | null {
-    const obj = (entity.BaseView || entity.BaseTable).trim();
-    if (!obj) return null;
-    const schema = entity.SchemaName.trim();
-    return schema ? `${dialect.QuoteIdentifier(schema)}.${dialect.QuoteIdentifier(obj)}` : dialect.QuoteIdentifier(obj);
-}
-
-// ════════════════════════════════════════════════════════════════════════════
-// AST Walker (Allow-List)
-// ════════════════════════════════════════════════════════════════════════════
-
-type AstRecord = Record<string, unknown>;
-
-function isRecord(val: unknown): val is AstRecord {
-    return typeof val === 'object' && val !== null && !Array.isArray(val);
-}
-
-function asNodeRecord(ast: SQLAst): AstRecord {
-    return Object.fromEntries(Object.entries(ast));
-}
-
-function normalizeIdent(raw: unknown): string {
-    if (typeof raw === 'string') {
-        return raw.replace(/^[\["`]|[\]"`]$/g, '').trim();
+/**
+ * The entities a column reference may read:
+ * - bound through its qualifier: that source only;
+ * - bound because its block has one source: that source, plus every enclosing block's tables when the
+ *   source is not a known entity with that column (an unqualified name in a correlated subquery
+ *   resolves to the outer query's table when the inner one has no such column);
+ * - unbound: every table its block and the enclosing blocks read (all tables when the block is unknown).
+ */
+function entitiesForColumn(
+    ref: ColumnReference,
+    columnLower: string,
+    reads: DocumentReads,
+    index: CatalogExclusionIndex,
+): readonly EntityCatalogAccessInfo[] {
+    const binding = ref.Binding;
+    if (binding?.Via === 'Qualifier') {
+        return entitiesForScopeSource(binding.Source, index);
     }
-    if (isRecord(raw)) {
-        if (typeof raw['value'] === 'string') return normalizeIdent(raw['value']);
-        if (raw['expr'] !== undefined) return normalizeIdent(raw['expr']);
-        if (raw['column'] !== undefined) return normalizeIdent(raw['column']);
+    if (binding?.Via === 'OnlySource') {
+        const bound = entitiesForScopeSource(binding.Source, index);
+        if (bound.length > 0 && bound.every((e) => entityHasField(e, columnLower))) {
+            return bound;
+        }
+        return [...bound, ...entitiesInScopeChain(binding.Scope.Parent, index)];
     }
-    return '';
+    // Unbound (several sources, an unknown qualifier, or an expression outside any block such as a VALUES row)
+    const candidates = ref.Scope ? entitiesInScopeChain(ref.Scope, index) : entitiesForAllTables(reads.Tables, index);
+    return ref.Qualifier.length > 0 ? [...entitiesForObjectName(ref.Qualifier, index), ...candidates] : candidates;
+}
+
+/** Whole-row reads: `*`, `alias.*`, row functions and row references, and NATURAL JOIN's implicit column matching. */
+function checkWholeRowConstructs(reads: DocumentReads, index: CatalogExclusionIndex, violations: Set<string>): void {
+    for (const construct of reads.WholeRows) {
+        if (!WHOLE_ROW_KINDS_THAT_READ_COLUMNS.has(construct.Kind)) continue;
+        const entities = construct.Binding
+            ? entitiesForScopeSource(construct.Binding.Source, index)
+            : entitiesInInnermostScope(construct.Span, reads, index);
+        for (const entity of entities) {
+            if (entity.ExcludedFields.size > 0) {
+                const names = [...entity.ExcludedFields.values()].sort().join(', ');
+                violations.add(`${describeWholeRow(construct)} on "${entity.EntityName}" would read excluded field(s): ${names}.`);
+            }
+        }
+    }
+}
+
+/** `ForDocument`, `SetOperation` and `OrdinalOrderBy` act on a block's output columns, which are checked as column references. */
+const WHOLE_ROW_KINDS_THAT_READ_COLUMNS: ReadonlySet<WholeRowKind> = new Set<WholeRowKind>([
+    'Star',
+    'QualifiedStar',
+    'RowFunction',
+    'RowReference',
+    'NaturalJoin',
+]);
+
+function describeWholeRow(construct: WholeRowConstruct): string {
+    if (construct.Kind === 'Star' || construct.Kind === 'QualifiedStar') {
+        return `SELECT ${construct.Detail || '*'}`;
+    }
+    if (construct.Kind === 'NaturalJoin') {
+        return 'NATURAL JOIN';
+    }
+    return `Whole-row reference "${construct.Detail}"`;
+}
+
+function entityHasField(entity: EntityCatalogAccessInfo, columnLower: string): boolean {
+    return entity.ExcludedFields.has(columnLower) || entity.IncludedFields.some((f) => f.toLowerCase() === columnLower);
+}
+
+/** The entities a FROM item resolves to: only plain table or view sources map to entities. */
+function entitiesForScopeSource(source: ScopeSource, index: CatalogExclusionIndex): readonly EntityCatalogAccessInfo[] {
+    if (source.Kind !== 'Table' || source.Source.Kind !== 'Table') {
+        return [];
+    }
+    return entitiesForObjectName(source.Source.Name.Parts, index);
+}
+
+function entitiesForObjectName(parts: readonly IdentifierNode[], index: CatalogExclusionIndex): readonly EntityCatalogAccessInfo[] {
+    if (parts.length === 0 || parts.length > 2) {
+        return [];
+    }
+    const table = parts[parts.length - 1].Value.trim();
+    const schema = parts.length === 2 ? parts[0].Value.trim() : '';
+    return resolveTableToEntities(schema, table, index);
+}
+
+function entitiesInScopeChain(scope: QueryScope | null, index: CatalogExclusionIndex): EntityCatalogAccessInfo[] {
+    const result: EntityCatalogAccessInfo[] = [];
+    for (let current = scope; current; current = current.Parent) {
+        for (const source of current.Sources) {
+            result.push(...entitiesForScopeSource(source, index));
+        }
+    }
+    return result;
+}
+
+function entitiesForAllTables(tables: readonly TableReference[], index: CatalogExclusionIndex): EntityCatalogAccessInfo[] {
+    return tables.filter((t) => t.Kind === 'Table').flatMap((t) => [...entitiesForObjectName(t.Name.Parts, index)]);
+}
+
+/** An unqualified `*` reads every source of the innermost block around it (every table when no block contains it). */
+function entitiesInInnermostScope(span: Span, reads: DocumentReads, index: CatalogExclusionIndex): EntityCatalogAccessInfo[] {
+    let innermost: QueryScope | null = null;
+    for (const scope of reads.Scopes) {
+        const core = scope.Core.Span;
+        if (core.Start <= span.Start && span.End <= core.End) {
+            if (!innermost || core.End - core.Start < innermost.Core.Span.End - innermost.Core.Span.Start) {
+                innermost = scope;
+            }
+        }
+    }
+    if (!innermost) {
+        return entitiesForAllTables(reads.Tables, index);
+    }
+    return innermost.Sources.flatMap((source) => [...entitiesForScopeSource(source, index)]);
 }
 
 function resolveTableToEntities(
@@ -556,341 +631,137 @@ function resolveTableToEntities(
     return index.ByUnqualifiedObject.get(tLower) ?? [];
 }
 
-function addEntitiesToScope(
-    scope: Map<string, readonly EntityCatalogAccessInfo[]>,
-    key: string,
-    entities: readonly EntityCatalogAccessInfo[],
-): void {
-    const existing = scope.get(key);
-    if (!existing) {
-        scope.set(key, entities);
-        return;
-    }
-    const merged = [...existing];
-    for (const e of entities) {
-        if (!merged.some((m) => m.EntityID === e.EntityID)) {
-            merged.push(e);
-        }
-    }
-    scope.set(key, merged);
-}
-
-function walkStatementNode(
-    node: AstRecord | null | undefined,
+/**
+ * Validates and constrains a `RunView` callback request against `index`:
+ * - Fails closed when `EntityName` is missing or not found in `index`.
+ * - Rejects excluded entities (unless `options.AllowedEntityIDs` names it).
+ * - Rejects explicit `Fields` containing excluded fields.
+ * - Validates `ExtraFilter`, `OrderBy`, `OverrideExcludeFilter`, and `Aggregates` with the SQL
+ *   allow-list (even when the target entity has no excluded fields, catching subqueries against
+ *   excluded entities or fields).
+ * - Blocks `UserSearchString` when the target entity has searchable excluded fields.
+ * - When `Fields` is omitted on an entity with excluded fields, returns `ConstrainedFields`
+ *   containing only the included fields.
+ */
+export function ValidateRunViewAgainstCatalogRules(
+    input: RunViewGuardInput,
     index: CatalogExclusionIndex,
-    isTSQL: boolean,
-    outerCtes: ReadonlySet<string>,
-    outerScope: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-    violations: Set<string>,
-): void {
-    if (!node || !isRecord(node)) return;
-
-    if (typeof node['type'] === 'string' && node['type'] !== 'select') {
-        violations.add(`Only SELECT statements are allowed under Skip Data Access policy (found "${node['type']}").`);
-        return;
+    dialect: SQLDialect = PlatformToParserDialect('sqlserver'),
+    options: SQLCatalogValidationOptions = {},
+): RunViewGuardResult {
+    if (!index.HasAnyExclusions) {
+        return { Allowed: true };
     }
 
-    // 1. Collect CTEs defined on this statement and walk each CTE body
-    const ctes = new Set(outerCtes);
-    if (Array.isArray(node['with'])) {
-        for (const cte of node['with']) {
-            if (!isRecord(cte)) continue;
-            const cteName = normalizeIdent(cte['name']).toLowerCase();
-            const rawStmt = cte['stmt'];
-            const cteStmt = isRecord(rawStmt) && isRecord(rawStmt['ast']) ? rawStmt['ast'] : rawStmt;
-            if (isRecord(cteStmt)) {
-                walkStatementNode(cteStmt, index, isTSQL, ctes, outerScope, violations);
-            }
-            if (cteName) ctes.add(cteName);
-        }
+    const resolved = resolveRunViewEntity(input.EntityName, index, options);
+    if ('ErrorMessage' in resolved) {
+        return { Allowed: false, ErrorMessage: resolved.ErrorMessage };
+    }
+    const entity = resolved.Entity;
+
+    const refusal =
+        checkRunViewFields(input, entity) ??
+        checkRunViewUserSearch(input, entity) ??
+        checkRunViewClauses(input, entity, index, dialect, options);
+    if (refusal) {
+        return { Allowed: false, ErrorMessage: refusal };
     }
 
-    // 2. Build local FROM / JOIN scope using allow-list rules
-    const localScope = new Map<string, readonly EntityCatalogAccessInfo[]>();
-    const fromEntries = Array.isArray(node['from']) ? node['from'] : [];
-
-    for (const entry of fromEntries) {
-        if (!isRecord(entry)) continue;
-
-        // Derived table, VALUES source, or table-valued function in FROM / CROSS APPLY / LATERAL
-        if (isRecord(entry['expr'])) {
-            const exprObj = entry['expr'];
-            const exprType = typeof exprObj['type'] === 'string' ? exprObj['type'] : '';
-            const mergedSoFar = mergeScopes(outerScope, localScope);
-
-            if (isRecord(exprObj['ast'])) {
-                walkStatementNode(exprObj['ast'], index, isTSQL, ctes, mergedSoFar, violations);
-            } else if (exprType === 'select') {
-                walkStatementNode(exprObj, index, isTSQL, ctes, mergedSoFar, violations);
-            } else if (exprType === 'values') {
-                walkExpressionNode(exprObj, index, isTSQL, ctes, mergedSoFar, violations);
-            } else if (exprType === 'function' || exprType === 'tablefunc') {
-                const fnName = extractFunctionName(exprObj) || 'table-valued function';
-                violations.add(`Table-valued function "${fnName}" in FROM is not permitted under Skip Data Access policy.`);
-                walkExpressionNode(exprObj, index, isTSQL, ctes, mergedSoFar, violations);
-            } else {
-                violations.add('Unrecognized FROM expression is not permitted under Skip Data Access policy.');
-                walkExpressionNode(exprObj, index, isTSQL, ctes, mergedSoFar, violations);
-            }
-            continue;
-        }
-
-        const tableName = normalizeIdent(entry['table']);
-        const dbPart = normalizeIdent(entry['db']);
-        const schemaPart = normalizeIdent(entry['schema']);
-        const explicitAlias = normalizeIdent(entry['as']);
-
-        if (!tableName) {
-            violations.add('Unrecognized FROM source is not permitted under Skip Data Access policy.');
-            continue;
-        }
-
-        // Three-part names (database.schema.object) are always disallowed
-        if (dbPart && schemaPart) {
-            violations.add(`Cross-database reference "${dbPart}.${schemaPart}.${tableName}" is not permitted under Skip Data Access policy.`);
-            continue;
-        }
-
-        const schemaName = schemaPart || dbPart;
-
-        // Unqualified CTE reference
-        if (!schemaName && ctes.has(tableName.toLowerCase())) {
-            continue;
-        }
-
-        const matched = resolveTableToEntities(schemaName, tableName, index);
-        if (matched.length === 0) {
-            const display = schemaName ? `${schemaName}.${tableName}` : tableName;
-            violations.add(`Source "${display}" is not in the allowed Skip Data Access catalog.`);
-            continue;
-        }
-
-        // Bind ONLY the active scope name: the explicit alias when aliased, or bare table name when unaliased.
-        // Merging instead of overwriting prevents a later JOIN from shadowing an earlier alias binding.
-        const scopeKey = (explicitAlias || tableName).toLowerCase();
-        addEntitiesToScope(localScope, scopeKey, matched);
-
-        for (const entity of matched) {
-            if (!entity.Included) {
-                violations.add(
-                    `Entity "${entity.EntityName}" (${entity.SchemaName ? `${entity.SchemaName}.` : ''}${tableName}) is excluded from Skip Data Access.`,
-                );
-            }
-        }
+    // Caller sent no field list on an entity with excluded fields: constrain to included fields only
+    if (entity.ExcludedFields.size > 0 && (!Array.isArray(input.Fields) || input.Fields.length === 0)) {
+        return { Allowed: true, ConstrainedFields: [...entity.IncludedFields] };
     }
-
-    const effectiveScope = mergeScopes(outerScope, localScope);
-
-    // 3. Walk PIVOT / UNPIVOT operators and JOIN ON conditions on FROM entries
-    for (const entry of fromEntries) {
-        if (!isRecord(entry)) continue;
-        if (entry['operator']) {
-            walkExpressionNode(entry['operator'], index, isTSQL, ctes, effectiveScope, violations);
-        }
-        if (entry['on']) {
-            walkExpressionNode(entry['on'], index, isTSQL, ctes, effectiveScope, violations);
-        }
-    }
-
-    // 4. Walk DISTINCT / DISTINCT ON expressions
-    if (node['distinct']) {
-        walkExpressionNode(node['distinct'], index, isTSQL, ctes, effectiveScope, violations);
-    }
-
-    // 5. Check SELECT columns (including SELECT * and SELECT alias.*)
-    if (node['columns'] === '*') {
-        checkWildcard(null, localScope, effectiveScope, violations);
-    } else if (Array.isArray(node['columns'])) {
-        for (const col of node['columns']) {
-            if (!isRecord(col)) continue;
-            const expr = col['expr'];
-            if (isRecord(expr) && expr['type'] === 'column_ref' && normalizeIdent(expr['column']) === '*') {
-                const qualifier = normalizeIdent(expr['table']) || null;
-                checkWildcard(qualifier, localScope, effectiveScope, violations);
-            } else {
-                walkExpressionNode(expr, index, isTSQL, ctes, effectiveScope, violations);
-            }
-        }
-    }
-
-    // 6. Walk WHERE, GROUP BY, HAVING, ORDER BY
-    walkExpressionNode(node['where'], index, isTSQL, ctes, effectiveScope, violations);
-    walkExpressionNode(node['groupby'], index, isTSQL, ctes, effectiveScope, violations);
-    walkExpressionNode(node['having'], index, isTSQL, ctes, effectiveScope, violations);
-    walkExpressionNode(node['orderby'], index, isTSQL, ctes, effectiveScope, violations);
-
-    // 7. Walk UNION / INTERSECT / EXCEPT chains (`_next`)
-    if (isRecord(node['_next'])) {
-        walkStatementNode(node['_next'], index, isTSQL, ctes, outerScope, violations);
-    }
+    return { Allowed: true };
 }
 
-function extractFunctionName(fnNode: AstRecord): string {
-    const rawName = fnNode['name'];
-    if (typeof rawName === 'string') return rawName;
-    if (isRecord(rawName) && Array.isArray(rawName['name'])) {
-        return rawName['name'].map((p) => normalizeIdent(p)).filter(Boolean).join('.');
-    }
-    return normalizeIdent(rawName);
-}
-
-function checkWildcard(
-    qualifier: string | null,
-    localScope: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-    effectiveScope: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-    violations: Set<string>,
-): void {
-    const targets: EntityCatalogAccessInfo[] = [];
-    if (qualifier) {
-        const list = effectiveScope.get(qualifier.toLowerCase()) ?? [];
-        targets.push(...list);
-    } else {
-        const seen = new Set<string>();
-        for (const list of localScope.values()) {
-            for (const entity of list) {
-                if (!seen.has(entity.EntityID)) {
-                    seen.add(entity.EntityID);
-                    targets.push(entity);
-                }
-            }
-        }
-    }
-
-    for (const entity of targets) {
-        if (entity.ExcludedFields.size > 0) {
-            const names = [...entity.ExcludedFields.values()].sort().join(', ');
-            const star = qualifier ? `${qualifier}.*` : '*';
-            violations.add(
-                `SELECT ${star} on "${entity.EntityName}" would read excluded field(s): ${names}.`,
-            );
-        }
-    }
-}
-
-function checkIdentifierInScope(
-    identLower: string,
-    qualifier: string,
-    scope: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-    violations: Set<string>,
-): void {
-    if (qualifier) {
-        const entities = scope.get(qualifier.toLowerCase()) ?? [];
-        for (const entity of entities) {
-            const canonical = entity.ExcludedFields.get(identLower);
-            if (canonical) {
-                violations.add(`Field "${entity.EntityName}.${canonical}" is excluded from Skip Data Access.`);
-            }
-        }
-        return;
-    }
-
-    // Whole-row reference (e.g. PG `SELECT e`, `row_to_json(e)`, `e::text`, `SELECT "vwEmployees"`)
-    const wholeRowEntities = scope.get(identLower);
-    if (wholeRowEntities) {
-        for (const entity of wholeRowEntities) {
-            if (entity.ExcludedFields.size > 0) {
-                const names = [...entity.ExcludedFields.values()].sort().join(', ');
-                violations.add(
-                    `Whole-row reference "${identLower}" on "${entity.EntityName}" would expose excluded field(s): ${names}.`,
-                );
-            }
-        }
-    }
-
-    // Unqualified column reference against all entities in scope
-    const seen = new Set<string>();
-    for (const list of scope.values()) {
-        for (const entity of list) {
-            if (seen.has(entity.EntityID)) continue;
-            seen.add(entity.EntityID);
-            const canonical = entity.ExcludedFields.get(identLower);
-            if (canonical) {
-                violations.add(`Field "${entity.EntityName}.${canonical}" is excluded from Skip Data Access.`);
-            }
-        }
-    }
-}
-
-function walkExpressionNode(
-    node: unknown,
+function resolveRunViewEntity(
+    entityName: string | null | undefined,
     index: CatalogExclusionIndex,
-    isTSQL: boolean,
-    ctes: ReadonlySet<string>,
-    scope: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-    violations: Set<string>,
-): void {
-    if (!node || typeof node !== 'object') return;
-
-    if (Array.isArray(node)) {
-        for (const item of node) {
-            walkExpressionNode(item, index, isTSQL, ctes, scope, violations);
-        }
-        return;
+    options: SQLCatalogValidationOptions,
+): { Entity: EntityCatalogAccessInfo } | { ErrorMessage: string } {
+    const name = (entityName ?? '').trim();
+    if (!name) {
+        return { ErrorMessage: 'RunView blocked by Skip Data Access policy: target entity could not be resolved.' };
     }
-
-    const obj = node as AstRecord;
-
-    // Nested SELECT subquery (in WHERE IN (...), EXISTS (...), scalar SELECT (...), ARRAY(...), etc.)
-    if (obj['type'] === 'select') {
-        walkStatementNode(obj, index, isTSQL, ctes, scope, violations);
-        return;
+    const entity = index.ByEntityName.get(name.toLowerCase());
+    if (!entity) {
+        return { ErrorMessage: `Entity "${name}" is not in the allowed Skip Data Access catalog.` };
     }
-    if (isRecord(obj['ast'])) {
-        walkStatementNode(obj['ast'], index, isTSQL, ctes, scope, violations);
-        return;
+    if (!isEntityAllowed(entity, options)) {
+        return { ErrorMessage: `Entity "${entity.EntityName}" is excluded from Skip Data Access.` };
     }
-
-    // COUNT(*) does not read column values from its argument, but OVER (...) and FILTER (...) still must be walked
-    if (obj['type'] === 'aggr_func') {
-        const fnName = normalizeIdent(obj['name']).toLowerCase();
-        const args = isRecord(obj['args']) ? obj['args'] : undefined;
-        const innerExpr = args && isRecord(args['expr']) ? args['expr'] : undefined;
-        if (fnName === 'count' && (innerExpr?.['type'] === 'star' || innerExpr?.['value'] === '*')) {
-            walkExpressionNode(obj['over'], index, isTSQL, ctes, scope, violations);
-            walkExpressionNode(obj['filter'], index, isTSQL, ctes, scope, violations);
-            return;
-        }
-    }
-
-    // On SQL Server (QUOTED_IDENTIFIER ON by default in tedious), double-quoted strings are identifiers
-    if (isTSQL && obj['type'] === 'double_quote_string' && typeof obj['value'] === 'string') {
-        const identLower = obj['value'].trim().toLowerCase();
-        if (identLower) {
-            checkIdentifierInScope(identLower, '', scope, violations);
-        }
-        return;
-    }
-
-    // Column reference (including wildcard inside expression & whole-row alias references)
-    if (obj['type'] === 'column_ref') {
-        const colName = normalizeIdent(obj['column']);
-        if (!colName) return;
-        const qualifier = normalizeIdent(obj['table']);
-        if (colName === '*') {
-            checkWildcard(qualifier || null, scope, scope, violations);
-            return;
-        }
-        checkIdentifierInScope(colName.toLowerCase(), qualifier, scope, violations);
-        return;
-    }
-
-    // Recurse into all child properties
-    for (const value of Object.values(obj)) {
-        if (value && typeof value === 'object') {
-            walkExpressionNode(value, index, isTSQL, ctes, scope, violations);
-        }
-    }
+    return { Entity: entity };
 }
 
-function mergeScopes(
-    outer: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-    inner: ReadonlyMap<string, readonly EntityCatalogAccessInfo[]>,
-): Map<string, readonly EntityCatalogAccessInfo[]> {
-    const merged = new Map(outer);
-    for (const [k, v] of inner) {
-        merged.set(k, v);
+function checkRunViewFields(input: RunViewGuardInput, entity: EntityCatalogAccessInfo): string | null {
+    if (!Array.isArray(input.Fields) || input.Fields.length === 0 || entity.ExcludedFields.size === 0) {
+        return null;
     }
-    return merged;
+    const blocked = input.Fields
+        .map((f) => entity.ExcludedFields.get(f.trim().toLowerCase()))
+        .filter((name): name is string => Boolean(name));
+    if (blocked.length === 0) {
+        return null;
+    }
+    return `Field(s) ${blocked.map((f) => `"${entity.EntityName}.${f}"`).join(', ')} are excluded from Skip Data Access.`;
+}
+
+function checkRunViewUserSearch(input: RunViewGuardInput, entity: EntityCatalogAccessInfo): string | null {
+    if (!input.UserSearchString?.trim() || entity.SearchableExcludedFields.length === 0) {
+        return null;
+    }
+    return `UserSearchString is not permitted on "${entity.EntityName}" while searchable fields are excluded from Skip Data Access.`;
+}
+
+/** Wraps each caller-supplied clause in a statement over the target entity and validates it with the SQL allow-list. */
+function checkRunViewClauses(
+    input: RunViewGuardInput,
+    entity: EntityCatalogAccessInfo,
+    index: CatalogExclusionIndex,
+    dialect: SQLDialect,
+    options: SQLCatalogValidationOptions,
+): string | null {
+    const fromTarget = formatEntityFromReference(entity, dialect);
+    if (!fromTarget) {
+        return `Entity "${entity.EntityName}" has no resolvable view or table for Skip Data Access clause verification.`;
+    }
+    for (const clause of buildRunViewClauseChecks(input, fromTarget)) {
+        const check = ValidateSQLAgainstCatalogRules(clause.SQL, dialect, index, options);
+        if (!check.Allowed) {
+            return `${clause.Label} blocked by Skip Data Access policy: ${check.Violations.join(' ')}`;
+        }
+    }
+    return null;
+}
+
+interface RunViewClauseCheck {
+    readonly Label: string;
+    readonly SQL: string;
+}
+
+function buildRunViewClauseChecks(input: RunViewGuardInput, fromTarget: string): RunViewClauseCheck[] {
+    const checks: RunViewClauseCheck[] = [];
+    for (const [label, text] of [
+        ['ExtraFilter', input.ExtraFilter],
+        ['OverrideExcludeFilter', input.OverrideExcludeFilter],
+    ] as const) {
+        if (text?.trim()) checks.push({ Label: label, SQL: `SELECT 1 FROM ${fromTarget} WHERE (${text})` });
+    }
+    if (input.OrderBy?.trim()) {
+        checks.push({ Label: 'OrderBy', SQL: `SELECT 1 FROM ${fromTarget} ORDER BY ${input.OrderBy}` });
+    }
+    for (const agg of input.Aggregates ?? []) {
+        const expr = (agg?.expression ?? '').trim();
+        if (expr) checks.push({ Label: `Aggregate "${expr}"`, SQL: `SELECT (${expr}) AS __skip_agg FROM ${fromTarget}` });
+    }
+    return checks;
+}
+
+function formatEntityFromReference(entity: EntityCatalogAccessInfo, dialect: SQLDialect): string | null {
+    const obj = (entity.BaseView || entity.BaseTable).trim();
+    if (!obj) return null;
+    const schema = entity.SchemaName.trim();
+    return schema ? `${dialect.QuoteIdentifier(schema)}.${dialect.QuoteIdentifier(obj)}` : dialect.QuoteIdentifier(obj);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1055,94 +926,185 @@ export async function CheckSavedQueryAgainstSkipCatalogRules(
 }
 
 /**
- * Provider-level `PreRunView` enforcement invoked by `SkipMiddleware.PreRunView`.
- * Covers every RunView path (`RunViewByID`, `RunViewByName`, `RunDynamicView`, `RunViews`,
- * `RunViewsWithCacheCheck`, and typed per-entity `Run<Entity>View*` resolvers) after MJ
- * resolves the target `EntityName`.
+ * `__mj` query metadata the Skip Service Account reads back through RunView after its own query
+ * saves: Skip-Brain's save recovery reads `MJ: Queries` by name to find a save that landed. These
+ * are exempt from the default `excludeSchemas: ['__mj']` setting only; an explicit entity or schema
+ * rule still excludes them, and their filter clauses are still checked for other entities.
+ */
+export const SKIP_QUERY_METADATA_ENTITIES: ReadonlySet<string> = new Set(['mj: queries']);
+
+function queryMetadataExemption(
+    entityName: string | null | undefined,
+    index: CatalogExclusionIndex,
+): SQLCatalogValidationOptions {
+    const entity = entityName ? index.ByEntityName.get(entityName.trim().toLowerCase()) : undefined;
+    if (
+        !entity ||
+        entity.Included ||
+        entity.InclusionSource !== 'config' ||
+        !SKIP_QUERY_METADATA_ENTITIES.has(entity.EntityName.toLowerCase())
+    ) {
+        return {};
+    }
+    return { AllowedEntityIDs: new Set([entity.EntityID.toLowerCase()]) };
+}
+
+/**
+ * Whether `PreRunView`/`PostRunView` enforce for this read: the Skip Service Account, inside one of
+ * its GraphQL RunView requests ({@link RunAsSkipRunViewRequest}), and not an internal config read.
+ */
+function isEnforcedSkipRunView(contextUser: UserInfo | undefined): contextUser is UserInfo {
+    return Boolean(contextUser) && IsSkipServiceUser(contextUser) && IsSkipRunViewRequest() && !IsInternalSkipConfigRead();
+}
+
+async function loadExclusionIndexForRunView(): Promise<CatalogExclusionIndex> {
+    try {
+        return await loadExclusionIndex();
+    } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new Error(`RunView blocked: unable to load Skip Data Access exclusion rules (fail closed): ${detail}`);
+    }
+}
+
+/**
+ * Provider-level `PreRunView` enforcement invoked by `SkipMiddleware.PreRunView`, for the RunView
+ * requests the Skip Service Account sends through MJ's GraphQL RunView fields (the schema
+ * transformer marks them). Reads MJ makes as the Skip user inside other resolvers are not checked:
+ * they are MJ's own bookkeeping, not data Skip asked for.
  */
 export async function EnforceSkipRunViewCatalogRules(
     params: RunViewParams,
     contextUser: UserInfo | undefined,
     platform?: DatabasePlatform | string,
 ): Promise<RunViewParams> {
-    if (!contextUser || !IsSkipServiceUser(contextUser) || IsInternalSkipConfigRead()) {
+    if (!isEnforcedSkipRunView(contextUser)) {
         return params;
     }
-
-    let index: CatalogExclusionIndex;
-    try {
-        index = await loadExclusionIndex();
-    } catch (err: unknown) {
-        const detail = err instanceof Error ? err.message : String(err);
-        throw new Error(`RunView blocked: unable to load Skip Data Access exclusion rules (fail closed): ${detail}`);
-    }
-
+    const index = await loadExclusionIndexForRunView();
     if (!index.HasAnyExclusions) {
         return params;
     }
 
-    const resolvedPlatform = platform ?? getProviderPlatform();
-    const dialect = PlatformToParserDialect(resolvedPlatform);
-
-    let effectiveEntityName = params.EntityName;
-    const hasSavedViewRef = Boolean(params.ViewEntity || params.ViewID?.trim() || params.ViewName?.trim());
-    if (hasSavedViewRef) {
-        let viewEntity: MJUserViewEntityExtended | null = null;
-        try {
-            viewEntity = await resolveSavedViewEntity(params, contextUser);
-        } catch (err: unknown) {
-            const detail = err instanceof Error ? err.message : String(err);
-            throw new Error(`RunView blocked: unable to resolve saved view for Skip Data Access verification (fail closed): ${detail}`);
-        }
-        if (!viewEntity || !viewEntity.EntityID) {
-            throw new Error('RunView blocked by Skip Data Access policy: saved view could not be resolved.');
-        }
-        const resolvedEntity = index.ByEntityID.get(viewEntity.EntityID.trim().toLowerCase());
-        if (!resolvedEntity) {
-            throw new Error(`RunView blocked: saved view entity "${viewEntity.EntityID}" is not in the allowed Skip Data Access catalog.`);
-        }
-        effectiveEntityName = resolvedEntity.EntityName;
-
-        // Validate the saved view's stored WHERE / SmartFilter / ORDER BY clauses against the authoritative entity
-        const viewClauseCheck = ValidateRunViewAgainstCatalogRules(
-            {
-                EntityName: resolvedEntity.EntityName,
-                ExtraFilter: viewEntity.WhereClause,
-                OverrideExcludeFilter: viewEntity.SmartFilterWhereClause,
-                OrderBy: typeof viewEntity.OrderByClause === 'string' ? viewEntity.OrderByClause : undefined,
-            },
-            index,
-            dialect,
-        );
-        if (!viewClauseCheck.Allowed) {
-            throw new Error(viewClauseCheck.ErrorMessage || 'Saved view blocked by Skip Data Access exclusion rules.');
-        }
-    }
-
+    const dialect = PlatformToParserDialect(platform ?? getProviderPlatform());
+    const entityName = await resolveRunViewTargetEntity(params, contextUser, index, dialect);
     const res = ValidateRunViewAgainstCatalogRules(
+        toRunViewGuardInput(params, entityName),
+        index,
+        dialect,
+        queryMetadataExemption(entityName, index),
+    );
+    if (!res.Allowed) {
+        throw new Error(res.ErrorMessage || 'RunView blocked by Skip Data Access exclusion rules.');
+    }
+    if (res.ConstrainedFields) {
+        // In place: MJ runs the query with the params object it handed to the hooks, not one a hook returns.
+        params.Fields = res.ConstrainedFields;
+    }
+    return params;
+}
+
+function toRunViewGuardInput(params: RunViewParams, entityName: string | undefined): RunViewGuardInput {
+    return {
+        EntityName: entityName,
+        ViewName: params.ViewName,
+        ViewID: params.ViewID,
+        ExtraFilter: typeof params.ExtraFilter === 'string' ? params.ExtraFilter : undefined,
+        OrderBy: typeof params.OrderBy === 'string' ? params.OrderBy : undefined,
+        OverrideExcludeFilter: params.OverrideExcludeFilter,
+        UserSearchString: params.UserSearchString,
+        Fields: params.Fields,
+        Aggregates: params.Aggregates,
+    };
+}
+
+/** The entity a RunView reads: `EntityName`, or a saved view's entity after checking the view's stored clauses. */
+async function resolveRunViewTargetEntity(
+    params: RunViewParams,
+    contextUser: UserInfo,
+    index: CatalogExclusionIndex,
+    dialect: SQLDialect,
+): Promise<string | undefined> {
+    if (!(params.ViewEntity || params.ViewID?.trim() || params.ViewName?.trim())) {
+        return params.EntityName;
+    }
+    const viewEntity = await loadSavedViewEntity(params, contextUser);
+    const resolvedEntity = index.ByEntityID.get(viewEntity.EntityID.trim().toLowerCase());
+    if (!resolvedEntity) {
+        throw new Error(`RunView blocked: saved view entity "${viewEntity.EntityID}" is not in the allowed Skip Data Access catalog.`);
+    }
+    const viewClauseCheck = ValidateRunViewAgainstCatalogRules(
         {
-            EntityName: effectiveEntityName,
-            ViewName: params.ViewName,
-            ViewID: params.ViewID,
-            ExtraFilter: typeof params.ExtraFilter === 'string' ? params.ExtraFilter : undefined,
-            OrderBy: typeof params.OrderBy === 'string' ? params.OrderBy : undefined,
-            OverrideExcludeFilter: params.OverrideExcludeFilter,
-            UserSearchString: params.UserSearchString,
-            Fields: params.Fields,
-            Aggregates: params.Aggregates,
+            EntityName: resolvedEntity.EntityName,
+            ExtraFilter: viewEntity.WhereClause,
+            OverrideExcludeFilter: viewEntity.SmartFilterWhereClause,
+            OrderBy: typeof viewEntity.OrderByClause === 'string' ? viewEntity.OrderByClause : undefined,
         },
         index,
         dialect,
     );
-
-    if (!res.Allowed) {
-        throw new Error(res.ErrorMessage || 'RunView blocked by Skip Data Access exclusion rules.');
+    if (!viewClauseCheck.Allowed) {
+        throw new Error(viewClauseCheck.ErrorMessage || 'Saved view blocked by Skip Data Access exclusion rules.');
     }
+    return resolvedEntity.EntityName;
+}
 
-    if (res.ConstrainedFields) {
-        return { ...params, Fields: res.ConstrainedFields };
+async function loadSavedViewEntity(params: RunViewParams, contextUser: UserInfo): Promise<MJUserViewEntityExtended> {
+    let viewEntity: MJUserViewEntityExtended | null = null;
+    try {
+        viewEntity = await resolveSavedViewEntity(params, contextUser);
+    } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new Error(`RunView blocked: unable to resolve saved view for Skip Data Access verification (fail closed): ${detail}`);
     }
-    return params;
+    if (!viewEntity || !viewEntity.EntityID) {
+        throw new Error('RunView blocked by Skip Data Access policy: saved view could not be resolved.');
+    }
+    return viewEntity;
+}
+
+/**
+ * Provider-level `PostRunView` enforcement invoked by `SkipMiddleware.PostRunView`: removes every
+ * excluded field from the rows a Skip RunView request returns. It backs up `PreRunView`'s field
+ * constraint on every path, cache hits included, and copies rows rather than changing them (cached
+ * rows are frozen and shared).
+ */
+export async function EnforceSkipRunViewResultCatalogRules(
+    params: RunViewParams,
+    result: RunViewResult,
+    contextUser: UserInfo | undefined,
+): Promise<RunViewResult> {
+    if (!isEnforcedSkipRunView(contextUser) || !result.Success || !Array.isArray(result.Results)) {
+        return result;
+    }
+    const index = await loadExclusionIndexForRunView();
+    if (!index.HasAnyExclusions) {
+        return result;
+    }
+    const entity = resolveResultEntity(params, index);
+    if (entity.ExcludedFields.size === 0) {
+        return result;
+    }
+    return { ...result, Results: result.Results.map((row: unknown) => stripExcludedFields(row, entity)) };
+}
+
+function resolveResultEntity(params: RunViewParams, index: CatalogExclusionIndex): EntityCatalogAccessInfo {
+    const byName = params.EntityName ? index.ByEntityName.get(params.EntityName.trim().toLowerCase()) : undefined;
+    const viewEntityID = params.ViewEntity?.Get('EntityID');
+    const entity = byName ?? (typeof viewEntityID === 'string' ? index.ByEntityID.get(viewEntityID.toLowerCase()) : undefined);
+    if (!entity) {
+        throw new Error('RunView result blocked by Skip Data Access policy: the entity it read could not be resolved.');
+    }
+    return entity;
+}
+
+function stripExcludedFields(row: unknown, entity: EntityCatalogAccessInfo): unknown {
+    if (!isRecord(row)) {
+        return row;
+    }
+    if (typeof row['GetAll'] === 'function') {
+        throw new Error('RunView result blocked by Skip Data Access policy: entity-object rows cannot be field-filtered.');
+    }
+    return Object.fromEntries(Object.entries(row).filter(([key]) => !entity.ExcludedFields.has(key.toLowerCase())));
 }
 
 async function resolveSavedViewEntity(
@@ -1172,6 +1134,13 @@ function getProviderPlatform(): DatabasePlatform {
 // GraphQL Schema Transformer (deny-by-default for Skip Service Account)
 // ════════════════════════════════════════════════════════════════════════════
 
+/** A plain object from GraphQL args or context (never an array). */
+type ArgsRecord = Record<string, unknown>;
+
+function isRecord(val: unknown): val is ArgsRecord {
+    return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
 function buildBlockedRunQueryResult(
     errorMessage: string | undefined,
     queryID = '',
@@ -1189,25 +1158,56 @@ function buildBlockedRunQueryResult(
     };
 }
 
-function extractSavedQueryLookup(raw: AstRecord): SavedQueryCatalogLookup {
-    const rawParams = raw['Parameters'];
-    const parameters = isRecord(rawParams) ? (rawParams as Record<string, string>) : undefined;
+/** GraphQL args parameters as RenderPipeline takes them: primitive values as strings, anything else ignored. */
+function toParameterRecord(val: unknown): Record<string, string> | undefined {
+    if (!isRecord(val)) return undefined;
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(val)) {
+        if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+            out[key] = String(value);
+        }
+    }
+    return out;
+}
+
+/** Inline dependencies from GraphQL args; an item without a string `Name` and `SQL` fails the whole list closed. */
+function toInlineDependencies(val: unknown): InlineSQLDependency[] | undefined {
+    if (!Array.isArray(val)) return undefined;
+    return val.map((item: unknown): InlineSQLDependency => {
+        if (!isRecord(item) || typeof item['Name'] !== 'string' || typeof item['SQL'] !== 'string') {
+            throw new Error('Query blocked by Skip Data Access policy: an inline dependency has no Name or SQL.');
+        }
+        return {
+            Name: item['Name'],
+            SQL: item['SQL'],
+            CategoryPath: typeof item['CategoryPath'] === 'string' ? item['CategoryPath'] : undefined,
+            UsesTemplate: typeof item['UsesTemplate'] === 'boolean' ? item['UsesTemplate'] : undefined,
+            Parameters: toParameterRecord(item['Parameters']),
+            Dependencies: toInlineDependencies(item['Dependencies']),
+        };
+    });
+}
+
+function extractSavedQueryLookup(raw: ArgsRecord): SavedQueryCatalogLookup {
     return {
         QueryID: typeof raw['QueryID'] === 'string' ? raw['QueryID'] : undefined,
         QueryName: typeof raw['QueryName'] === 'string' ? raw['QueryName'] : undefined,
         CategoryID: typeof raw['CategoryID'] === 'string' ? raw['CategoryID'] : undefined,
         CategoryPath: typeof raw['CategoryPath'] === 'string' ? raw['CategoryPath'] : undefined,
-        Parameters: parameters,
+        Parameters: toParameterRecord(raw['Parameters']),
     };
 }
+
+type QueryFieldResolver = GraphQLFieldResolver<unknown, Record<string, unknown>>;
 
 /**
  * Returns a GraphQL schema transformer (registered via `SkipMiddleware.GetSchemaTransformers()`)
  * that enforces Skip Data Access exclusions ONLY when the caller is the Skip Service Account:
  * - Guards `TestQuerySQL`, `ExecuteAdhocQuery`, `GetQueryData`, `GetQueryDataByName`,
  *   `RunQueries`, and `RunQueriesWithCacheCheck` (unwrapping `{ params }` items).
- * - Permits allow-listed RunView fields (enforced by `SkipMiddleware.PreRunView`) and
- *   Skip callback utility fields.
+ * - Runs the allow-listed RunView fields inside {@link RunAsSkipRunViewRequest}, the scope in which
+ *   `SkipMiddleware.PreRunView`/`PostRunView` enforce the catalog.
+ * - Permits the Skip callback utility fields, which enforce rules internally or read metadata only.
  * - Denies all other Query fields (including generated per-entity `<Entity>(ID)` / `All<Entity>`
  *   and typed per-entity `Run<Entity>View*` resolvers) while exclusions are active.
  */
@@ -1216,120 +1216,120 @@ export function CreateSkipCatalogEnforcementSchemaTransformer(): (schema: GraphQ
         const queryType = schema.getQueryType();
         if (!queryType) return schema;
 
-        const fields = queryType.getFields();
-        for (const [fieldName, fieldDef] of Object.entries(fields)) {
-            const origResolve = fieldDef.resolve as GraphQLFieldResolver<unknown, Record<string, unknown>> | undefined;
-            if (!origResolve) continue;
+        for (const [fieldName, fieldDef] of Object.entries(queryType.getFields())) {
+            const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
+            if (!origResolve || SKIP_ALLOWED_OTHER_QUERY_FIELDS.has(fieldName)) continue;
+            fieldDef.resolve = wrapQueryField(fieldName, origResolve);
+        }
+        return schema;
+    };
+}
 
-            if (SKIP_GUARDED_SQL_FIELDS.has(fieldName)) {
-                fieldDef.resolve = async (source, args, context, info) => {
-                    const user = getContextUser(context);
-                    if (user && IsSkipServiceUser(user)) {
-                        const rawInput = isRecord(args) && isRecord(args['input']) ? args['input'] : undefined;
-                        const sql = typeof rawInput?.['SQL'] === 'string' ? rawInput['SQL'] : '';
-                        if (sql) {
-                            const check = await CheckSQLAgainstSkipCatalogRules(
-                                {
-                                    SQL: sql,
-                                    Parameters: isRecord(rawInput?.['Parameters'])
-                                        ? (rawInput['Parameters'] as Record<string, string>)
-                                        : undefined,
-                                    UsesTemplate: typeof rawInput?.['UsesTemplate'] === 'boolean' ? rawInput['UsesTemplate'] : undefined,
-                                    Dependencies: Array.isArray(rawInput?.['Dependencies'])
-                                        ? (rawInput['Dependencies'] as InlineSQLDependency[])
-                                        : undefined,
-                                    RequireReadStatement: true,
-                                },
-                                getContextPlatform(context),
-                                user,
-                            );
-                            if (!check.Allowed) {
-                                return fieldName === 'ExecuteAdhocQuery'
-                                    ? buildBlockedRunQueryResult(check.ErrorMessage)
-                                    : {
-                                          Success: false,
-                                          RowCount: 0,
-                                          ExecutionTime: 0,
-                                          ErrorMessage: check.ErrorMessage,
-                                      };
-                            }
-                        }
-                    }
-                    return origResolve(source, args, context, info);
-                };
-            } else if (SKIP_GUARDED_SAVED_QUERY_FIELDS.has(fieldName)) {
-                fieldDef.resolve = async (source, args, context, info) => {
-                    const user = getContextUser(context);
-                    if (user && IsSkipServiceUser(user)) {
-                        const platform = getContextPlatform(context);
-                        const a = isRecord(args) ? args : {};
-                        if (fieldName === 'GetQueryData' || fieldName === 'GetQueryDataByName') {
-                            const lookup = extractSavedQueryLookup(a);
-                            const check = await CheckSavedQueryAgainstSkipCatalogRules(lookup, platform, user);
-                            if (!check.Allowed) {
-                                return buildBlockedRunQueryResult(
-                                    check.ErrorMessage,
-                                    lookup.QueryID ?? '',
-                                    lookup.QueryName ?? '',
-                                );
-                            }
-                        } else if (Array.isArray(a['input'])) {
-                            for (const rawItem of a['input']) {
-                                if (!isRecord(rawItem)) {
-                                    throw new Error('Saved query batch item blocked by Skip Data Access policy: invalid input shape.');
-                                }
-                                const itemPayload =
-                                    fieldName === 'RunQueriesWithCacheCheck'
-                                        ? isRecord(rawItem['params'])
-                                            ? rawItem['params']
-                                            : null
-                                        : rawItem;
-                                if (!itemPayload) {
-                                    throw new Error('RunQueriesWithCacheCheck item blocked by Skip Data Access policy: missing params.');
-                                }
-                                const check = await CheckSavedQueryAgainstSkipCatalogRules(
-                                    extractSavedQueryLookup(itemPayload),
-                                    platform,
-                                    user,
-                                );
-                                if (!check.Allowed) {
-                                    throw new Error(check.ErrorMessage);
-                                }
-                            }
-                        }
-                    }
-                    return origResolve(source, args, context, info);
-                };
-            } else if (SKIP_GUARDED_RUN_VIEW_FIELDS.has(fieldName) || SKIP_ALLOWED_OTHER_QUERY_FIELDS.has(fieldName)) {
-                // Allow-listed: RunView fields are enforced at the provider seam by SkipMiddleware.PreRunView;
-                // Skip utility fields enforce rules internally or read metadata only.
-                continue;
-            } else {
-                // Deny-by-default for any other Query field (generated per-entity `<Entity>(ID)`, `All<Entity>`, etc.)
-                fieldDef.resolve = async (source, args, context, info) => {
-                    const user = getContextUser(context);
-                    if (user && IsSkipServiceUser(user)) {
-                        let index: CatalogExclusionIndex;
-                        try {
-                            index = await loadExclusionIndex();
-                        } catch (err: unknown) {
-                            const detail = err instanceof Error ? err.message : String(err);
-                            throw new Error(
-                                `Query "${fieldName}" blocked: unable to load Skip Data Access exclusion rules (fail closed): ${detail}`,
-                            );
-                        }
-                        if (index.HasAnyExclusions) {
-                            throw new Error(
-                                `Query field "${fieldName}" is not permitted for the Skip Service Account while Skip Data Access exclusions are active.`,
-                            );
-                        }
-                    }
-                    return origResolve(source, args, context, info);
-                };
+function wrapQueryField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
+    if (SKIP_GUARDED_SQL_FIELDS.has(fieldName)) return wrapGuardedSQLField(fieldName, origResolve);
+    if (SKIP_GUARDED_SAVED_QUERY_FIELDS.has(fieldName)) return wrapSavedQueryField(fieldName, origResolve);
+    if (SKIP_GUARDED_RUN_VIEW_FIELDS.has(fieldName)) return wrapRunViewField(origResolve);
+    return wrapDeniedField(fieldName, origResolve);
+}
+
+function wrapGuardedSQLField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
+    return async (source, args, context, info) => {
+        const user = getContextUser(context);
+        const rawInput = isRecord(args) && isRecord(args['input']) ? args['input'] : undefined;
+        const sql = typeof rawInput?.['SQL'] === 'string' ? rawInput['SQL'] : '';
+        if (user && IsSkipServiceUser(user) && rawInput && sql) {
+            const check = await CheckSQLAgainstSkipCatalogRules(
+                {
+                    SQL: sql,
+                    Parameters: toParameterRecord(rawInput['Parameters']),
+                    UsesTemplate: typeof rawInput['UsesTemplate'] === 'boolean' ? rawInput['UsesTemplate'] : undefined,
+                    Dependencies: toInlineDependencies(rawInput['Dependencies']),
+                    RequireReadStatement: true,
+                },
+                getContextPlatform(context),
+                user,
+            );
+            if (!check.Allowed) {
+                return fieldName === 'ExecuteAdhocQuery'
+                    ? buildBlockedRunQueryResult(check.ErrorMessage)
+                    : { Success: false, RowCount: 0, ExecutionTime: 0, ErrorMessage: check.ErrorMessage };
             }
         }
+        return origResolve(source, args, context, info);
+    };
+}
 
-        return schema;
+function wrapSavedQueryField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
+    return async (source, args, context, info) => {
+        const user = getContextUser(context);
+        if (user && IsSkipServiceUser(user)) {
+            const platform = getContextPlatform(context);
+            const a = isRecord(args) ? args : {};
+            if (fieldName === 'GetQueryData' || fieldName === 'GetQueryDataByName') {
+                const lookup = extractSavedQueryLookup(a);
+                const check = await CheckSavedQueryAgainstSkipCatalogRules(lookup, platform, user);
+                if (!check.Allowed) {
+                    return buildBlockedRunQueryResult(check.ErrorMessage, lookup.QueryID ?? '', lookup.QueryName ?? '');
+                }
+            } else if (Array.isArray(a['input'])) {
+                await checkSavedQueryBatch(fieldName, a['input'], platform, user);
+            }
+        }
+        return origResolve(source, args, context, info);
+    };
+}
+
+async function checkSavedQueryBatch(
+    fieldName: string,
+    items: readonly unknown[],
+    platform: DatabasePlatform | undefined,
+    user: UserInfo,
+): Promise<void> {
+    for (const rawItem of items) {
+        if (!isRecord(rawItem)) {
+            throw new Error('Saved query batch item blocked by Skip Data Access policy: invalid input shape.');
+        }
+        const payload = fieldName === 'RunQueriesWithCacheCheck' ? rawItem['params'] : rawItem;
+        if (!isRecord(payload)) {
+            throw new Error('RunQueriesWithCacheCheck item blocked by Skip Data Access policy: missing params.');
+        }
+        const check = await CheckSavedQueryAgainstSkipCatalogRules(extractSavedQueryLookup(payload), platform, user);
+        if (!check.Allowed) {
+            throw new Error(check.ErrorMessage);
+        }
+    }
+}
+
+/** RunView fields run as usual; for the Skip Service Account, inside the scope the RunView hooks enforce in. */
+function wrapRunViewField(origResolve: QueryFieldResolver): QueryFieldResolver {
+    return async (source, args, context, info) => {
+        const user = getContextUser(context);
+        if (user && IsSkipServiceUser(user)) {
+            return RunAsSkipRunViewRequest(async () => origResolve(source, args, context, info));
+        }
+        return origResolve(source, args, context, info);
+    };
+}
+
+/** Any other Query field (generated per-entity `<Entity>(ID)`, `All<Entity>`, etc.) is refused for the Skip Service Account. */
+function wrapDeniedField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
+    return async (source, args, context, info) => {
+        const user = getContextUser(context);
+        if (user && IsSkipServiceUser(user)) {
+            let index: CatalogExclusionIndex;
+            try {
+                index = await loadExclusionIndex();
+            } catch (err: unknown) {
+                const detail = err instanceof Error ? err.message : String(err);
+                throw new Error(`Query "${fieldName}" blocked: unable to load Skip Data Access exclusion rules (fail closed): ${detail}`);
+            }
+            if (index.HasAnyExclusions) {
+                throw new Error(
+                    `Query field "${fieldName}" is not permitted for the Skip Service Account while Skip Data Access exclusions are active.`,
+                );
+            }
+        }
+        return origResolve(source, args, context, info);
     };
 }
 
