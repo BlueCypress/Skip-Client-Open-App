@@ -6,22 +6,22 @@
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE SCHEMA IF NOT EXISTS skip_client;
-SET search_path TO skip_client, public;
+CREATE SCHEMA IF NOT EXISTS ${flyway:defaultSchema};
+SET search_path TO ${flyway:defaultSchema}, public;
 SET standard_conforming_strings = on;
 
 /* ============================================================================ */
-/* Skip Client Open App — Org-wide typed settings table (skip_client.Setting) */
+/* Skip Client Open App — Org-wide typed settings table (${flyway:defaultSchema}.Setting) */
 /* Part of Skip-Client-Open-App#63 (#69 typed skip_client settings). */
 /* Ordered after #64 (V202612061200), which creates the Skip Administrator role. */
 /* Note: __mj_CreatedAt / __mj_UpdatedAt, Entity/EntityField metadata, base view, */
 /* spCreate/spUpdate/spDelete, and EntityPermission grants are appended via */
 /* `mj codegen` (see MJ/migrations/CLAUDE.md). */
 /* Placeholders (substituted by the Open App migration runner): */
-/*   __mj             -> MJ core schema (default '__mj') */
-/*   skip_client -> this app's schema ('skip_client') */
+/*   __mj             -> MJ core schema (default '${mjSchema}') */
+/*   skip_client -> this app's schema ('${flyway:defaultSchema}') */
 /* ============================================================================ */
-CREATE TABLE skip_client."Setting" (
+CREATE TABLE ${flyway:defaultSchema}."Setting" (
   "ID" UUID NOT NULL DEFAULT GEN_RANDOM_UUID(),
   "Key" VARCHAR(100) NOT NULL,
   "Value" TEXT NULL,
@@ -40,7 +40,7 @@ CREATE TABLE skip_client."Setting" (
 /* EntityPermission grants for Skip Administrator + Skip Service) */
 /* ============================================================================ */
 /* SQL generated to create new entity Skip Client: Settings */
-INSERT INTO "__mj"."Entity" (
+INSERT INTO "${mjSchema}"."Entity" (
   "ID",
   "Name",
   "DisplayName",
@@ -72,7 +72,7 @@ VALUES
     NULL,
     'Setting',
     'vwSettings',
-    'skip_client',
+    '${flyway:defaultSchema}',
     TRUE,
     TRUE,
     FALSE,
@@ -88,7 +88,7 @@ VALUES
     NOW()
   );
 /* SQL generated to add new entity Skip Client: Settings to application ID: 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20' */
-INSERT INTO "__mj"."ApplicationEntity" (
+INSERT INTO "${mjSchema}"."ApplicationEntity" (
   "ApplicationID",
   "EntityID",
   "Sequence",
@@ -102,7 +102,7 @@ VALUES
     (
       SELECT
         COALESCE(MAX("Sequence"), 0) + 1
-      FROM "__mj"."ApplicationEntity"
+      FROM "${mjSchema}"."ApplicationEntity"
       WHERE
         "ApplicationID" = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
     ),
@@ -110,7 +110,7 @@ VALUES
     NOW()
   );
 /* SQL generated to add new permission for entity Skip Client: Settings for role Skip Administrator */
-INSERT INTO "__mj"."EntityPermission" (
+INSERT INTO "${mjSchema}"."EntityPermission" (
   "EntityID",
   "RoleID",
   "CanRead",
@@ -132,7 +132,7 @@ VALUES
     NOW()
   );
 /* SQL generated to add new permission for entity Skip Client: Settings for role Skip Service */
-INSERT INTO "__mj"."EntityPermission" (
+INSERT INTO "${mjSchema}"."EntityPermission" (
   "EntityID",
   "RoleID",
   "CanRead",
@@ -153,11 +153,11 @@ VALUES
     NOW(),
     NOW()
   );
-ALTER TABLE skip_client."Setting"
-ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity skip_client.Setting */;
+ALTER TABLE ${flyway:defaultSchema}."Setting"
+ADD COLUMN "__mj_CreatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_CreatedAt to entity ${flyway:defaultSchema}.Setting */;
 
-/* SQL text to add special date field __mj_CreatedAt to entity skip_client.Setting */
-UPDATE skip_client."Setting" SET "__mj_CreatedAt" = NOW()
+/* SQL text to add special date field __mj_CreatedAt to entity ${flyway:defaultSchema}.Setting */
+UPDATE ${flyway:defaultSchema}."Setting" SET "__mj_CreatedAt" = NOW()
 WHERE
   "__mj_CreatedAt" IS NULL;
 
@@ -177,15 +177,15 @@ BEGIN
     EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
   END LOOP;
 END $$;
-ALTER TABLE skip_client."Setting" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
+ALTER TABLE ${flyway:defaultSchema}."Setting" ALTER COLUMN "__mj_CreatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_CreatedAt" SET NOT NULL;
 
-ALTER TABLE skip_client."Setting" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
+ALTER TABLE ${flyway:defaultSchema}."Setting" ALTER COLUMN "__mj_CreatedAt" SET DEFAULT NOW();
 
-ALTER TABLE skip_client."Setting"
-ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity skip_client.Setting */;
+ALTER TABLE ${flyway:defaultSchema}."Setting"
+ADD COLUMN "__mj_UpdatedAt" TIMESTAMPTZ NULL /* SQL text to add special date field __mj_UpdatedAt to entity ${flyway:defaultSchema}.Setting */;
 
-/* SQL text to add special date field __mj_UpdatedAt to entity skip_client.Setting */
-UPDATE skip_client."Setting" SET "__mj_UpdatedAt" = NOW()
+/* SQL text to add special date field __mj_UpdatedAt to entity ${flyway:defaultSchema}.Setting */
+UPDATE ${flyway:defaultSchema}."Setting" SET "__mj_UpdatedAt" = NOW()
 WHERE
   "__mj_UpdatedAt" IS NULL;
 
@@ -205,49 +205,49 @@ BEGIN
     EXECUTE format('DROP VIEW IF EXISTS %I.%I CASCADE', r.sch, r.vw);
   END LOOP;
 END $$;
-ALTER TABLE skip_client."Setting" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
+ALTER TABLE ${flyway:defaultSchema}."Setting" ALTER COLUMN "__mj_UpdatedAt" TYPE TIMESTAMPTZ, ALTER COLUMN "__mj_UpdatedAt" SET NOT NULL;
 
-ALTER TABLE skip_client."Setting" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
+ALTER TABLE ${flyway:defaultSchema}."Setting" ALTER COLUMN "__mj_UpdatedAt" SET DEFAULT NOW();
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '34c311ac-bf19-4881-89a1-489093ab0b01' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'ID')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('34c311ac-bf19-4881-89a1-489093ab0b01', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, FALSE, 'newsequentialid()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, TRUE, FALSE, FALSE, TRUE, TRUE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '34c311ac-bf19-4881-89a1-489093ab0b01' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'ID')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('34c311ac-bf19-4881-89a1-489093ab0b01', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100001, 'ID', 'ID', NULL, 'uniqueidentifier', 16, 0, 0, FALSE, 'newsequentialid()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, TRUE, FALSE, FALSE, TRUE, TRUE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'ef7feb0a-69eb-4814-826b-bc35de93a39b' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'Key')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('ef7feb0a-69eb-4814-826b-bc35de93a39b', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100002, 'Key', 'Key', NULL, 'nvarchar', 200, 0, 0, FALSE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = 'ef7feb0a-69eb-4814-826b-bc35de93a39b' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'Key')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('ef7feb0a-69eb-4814-826b-bc35de93a39b', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100002, 'Key', 'Key', NULL, 'nvarchar', 200, 0, 0, FALSE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '2bad779e-3421-4dc5-8559-682545238771' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'Value')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('2bad779e-3421-4dc5-8559-682545238771', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100003, 'Value', 'Value', NULL, 'nvarchar', -1, 0, 0, TRUE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '2bad779e-3421-4dc5-8559-682545238771' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'Value')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('2bad779e-3421-4dc5-8559-682545238771', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100003, 'Value', 'Value', NULL, 'nvarchar', -1, 0, 0, TRUE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = 'faa8f7bd-a3a1-41f0-8655-0dc40c728cf3' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'Description')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('faa8f7bd-a3a1-41f0-8655-0dc40c728cf3', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100004, 'Description', 'Description', NULL, 'nvarchar', 1000, 0, 0, TRUE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = 'faa8f7bd-a3a1-41f0-8655-0dc40c728cf3' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = 'Description')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('faa8f7bd-a3a1-41f0-8655-0dc40c728cf3', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100004, 'Description', 'Description', NULL, 'nvarchar', 1000, 0, 0, TRUE, NULL, FALSE, TRUE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '8777f3f7-2fb7-4be0-924a-fc39d9a2492b' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = '__mj_CreatedAt')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('8777f3f7-2fb7-4be0-924a-fc39d9a2492b', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '8777f3f7-2fb7-4be0-924a-fc39d9a2492b' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = '__mj_CreatedAt')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('8777f3f7-2fb7-4be0-924a-fc39d9a2492b', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100005, '__mj_CreatedAt', 'Created At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "__mj"."EntityField" WHERE "ID" = '3b85ebbc-ed88-45b6-a062-399884de1b04' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = '__mj_UpdatedAt')) THEN
-    INSERT INTO "__mj"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('3b85ebbc-ed88-45b6-a062-399884de1b04', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
+  IF NOT EXISTS (SELECT 1 FROM "${mjSchema}"."EntityField" WHERE "ID" = '3b85ebbc-ed88-45b6-a062-399884de1b04' OR ("EntityID" = '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' AND "Name" = '__mj_UpdatedAt')) THEN
+    INSERT INTO "${mjSchema}"."EntityField" ("ID", "EntityID", "Sequence", "Name", "DisplayName", "Description", "Type", "Length", "Precision", "Scale", "AllowsNull", "DefaultValue", "AutoIncrement", "AllowUpdateAPI", "IsVirtual", "IsComputed", "RelatedEntityID", "RelatedEntityFieldName", "IsNameField", "IncludeInUserSearchAPI", "IncludeRelatedEntityNameFieldInBaseView", "DefaultInView", "IsPrimaryKey", "IsUnique", "RelatedEntityDisplayType", "__mj_CreatedAt", "__mj_UpdatedAt") VALUES ('3b85ebbc-ed88-45b6-a062-399884de1b04', '29CAA8AE-62C5-4490-A0C8-4A16A305A65D' /* Entity: Skip Client: Settings */, 100006, '__mj_UpdatedAt', 'Updated At', NULL, 'datetimeoffset', 10, 34, 7, FALSE, 'getutcdate()', FALSE, FALSE, FALSE, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'Search', NOW(), NOW());
   END IF;
 END $$;
 
@@ -272,12 +272,12 @@ END $$;
 ------------------------------------------------------------
 DO $vw_regen$
 DECLARE
-  vsql CONSTANT TEXT := $vsql$CREATE OR REPLACE VIEW "skip_client"."vwSettings"
+  vsql CONSTANT TEXT := $vsql$CREATE OR REPLACE VIEW ${flyway:defaultSchema}."vwSettings"
 AS
 SELECT
     s.*
 FROM
-    "skip_client"."Setting" AS s
+    ${flyway:defaultSchema}."Setting" AS s
 $vsql$;
   rec RECORD;
 BEGIN
@@ -361,7 +361,7 @@ EXCEPTION WHEN invalid_table_definition THEN
   JOIN pg_namespace dn ON dn.oid = dc.relnamespace
   JOIN pg_class tc ON tc.oid = d.refobjid
   JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-  WHERE tn.nspname = 'skip_client'
+  WHERE tn.nspname = '${flyway:defaultSchema}'
     AND tc.relname = 'vwSettings'
     AND tc.relkind IN ('v', 'm')
     AND dc.oid <> tc.oid;
@@ -387,7 +387,7 @@ EXCEPTION WHEN invalid_table_definition THEN
   JOIN pg_namespace pn ON pn.oid = pp.pronamespace
   JOIN pg_class tc ON tc.oid = d.refobjid
   JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-  WHERE tn.nspname = 'skip_client'
+  WHERE tn.nspname = '${flyway:defaultSchema}'
     AND tc.relname = 'vwSettings'
     AND tc.relkind IN ('v', 'm')
   UNION
@@ -404,12 +404,12 @@ EXCEPTION WHEN invalid_table_definition THEN
       SELECT 1 FROM pg_class tc
       JOIN pg_namespace tn ON tn.oid = tc.relnamespace
       WHERE tc.reltype = pt.oid
-        AND tn.nspname = 'skip_client'
+        AND tn.nspname = '${flyway:defaultSchema}'
         AND tc.relname = 'vwSettings'
         AND tc.relkind IN ('v', 'm')
   );
 
-  DROP VIEW IF EXISTS "skip_client"."vwSettings" CASCADE;
+  DROP VIEW IF EXISTS ${flyway:defaultSchema}."vwSettings" CASCADE;
   EXECUTE vsql;
 
   -- Replay captured dependents. Best-effort: log + continue on failure.
@@ -472,26 +472,26 @@ BEGIN
     FOR r IN SELECT oid::regprocedure AS sig
              FROM pg_proc
              WHERE proname = 'spCreateSetting'
-               AND pronamespace = 'skip_client'::regnamespace
+               AND pronamespace = '${flyway:defaultSchema}'::regnamespace
     LOOP
         EXECUTE 'DROP FUNCTION ' || r.sig::text;
     END LOOP;
 END
 $do$;
 
-CREATE OR REPLACE FUNCTION "skip_client"."spCreateSetting"(
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."spCreateSetting"(
     p_id UUID DEFAULT NULL,
     p_key varchar(100) DEFAULT NULL,
     p_value_clear boolean DEFAULT false,
     p_value TEXT DEFAULT NULL,
     p_description_clear boolean DEFAULT false,
     p_description varchar(500) DEFAULT NULL
-) RETURNS SETOF "skip_client"."vwSettings" AS $$
+) RETURNS SETOF ${flyway:defaultSchema}."vwSettings" AS $$
 DECLARE
     v_new_id UUID;
 BEGIN
     v_new_id := COALESCE(p_id, gen_random_uuid());
-    INSERT INTO "skip_client"."Setting"
+    INSERT INTO ${flyway:defaultSchema}."Setting"
         (
             "ID",
             "Key",
@@ -508,7 +508,7 @@ BEGIN
     ;
 
     RETURN QUERY
-    SELECT * FROM "skip_client"."vwSettings"
+    SELECT * FROM ${flyway:defaultSchema}."vwSettings"
     WHERE "ID" = v_new_id;
 END;
 $$ LANGUAGE plpgsql;
@@ -529,25 +529,25 @@ BEGIN
     FOR r IN SELECT oid::regprocedure AS sig
              FROM pg_proc
              WHERE proname = 'spUpdateSetting'
-               AND pronamespace = 'skip_client'::regnamespace
+               AND pronamespace = '${flyway:defaultSchema}'::regnamespace
     LOOP
         EXECUTE 'DROP FUNCTION ' || r.sig::text;
     END LOOP;
 END
 $do$;
 
-CREATE OR REPLACE FUNCTION "skip_client"."spUpdateSetting"(
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."spUpdateSetting"(
     p_id UUID,
     p_key varchar(100) DEFAULT NULL,
     p_value_clear boolean DEFAULT false,
     p_value TEXT DEFAULT NULL,
     p_description_clear boolean DEFAULT false,
     p_description varchar(500) DEFAULT NULL
-) RETURNS SETOF "skip_client"."vwSettings" AS $$
+) RETURNS SETOF ${flyway:defaultSchema}."vwSettings" AS $$
 DECLARE
     v_updated_count INTEGER;
 BEGIN
-    UPDATE "skip_client"."Setting"
+    UPDATE ${flyway:defaultSchema}."Setting"
     SET
         "Key" = COALESCE(p_key, "Key"),
         "Value" = CASE WHEN p_value_clear = true THEN NULL ELSE COALESCE(p_value, "Value") END,
@@ -564,7 +564,7 @@ BEGIN
 
     -- Return the updated record from the base view
     RETURN QUERY
-    SELECT * FROM "skip_client"."vwSettings"
+    SELECT * FROM ${flyway:defaultSchema}."vwSettings"
     WHERE "ID" = p_id;
 END;
 $$ LANGUAGE plpgsql;
@@ -574,7 +574,7 @@ $$ LANGUAGE plpgsql;
 ------------------------------------------------------------
 ----- TRIGGER FOR __mj_UpdatedAt field for the Setting table
 ------------------------------------------------------------
-CREATE OR REPLACE FUNCTION "skip_client"."fn_trg_update_setting"()
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."fn_trg_update_setting"()
 RETURNS TRIGGER AS $$
 BEGIN
     NEW."__mj_UpdatedAt" := NOW() AT TIME ZONE 'UTC';
@@ -582,12 +582,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS "trg_update_setting" ON "skip_client"."Setting";
+DROP TRIGGER IF EXISTS "trg_update_setting" ON ${flyway:defaultSchema}."Setting";
 
 CREATE TRIGGER "trg_update_setting"
-BEFORE UPDATE ON "skip_client"."Setting"
+BEFORE UPDATE ON ${flyway:defaultSchema}."Setting"
 FOR EACH ROW
-EXECUTE FUNCTION "skip_client"."fn_trg_update_setting"();
+EXECUTE FUNCTION ${flyway:defaultSchema}."fn_trg_update_setting"();
 
 
 
@@ -605,14 +605,14 @@ BEGIN
     FOR r IN SELECT oid::regprocedure AS sig
              FROM pg_proc
              WHERE proname = 'spDeleteSetting'
-               AND pronamespace = 'skip_client'::regnamespace
+               AND pronamespace = '${flyway:defaultSchema}'::regnamespace
     LOOP
         EXECUTE 'DROP FUNCTION ' || r.sig::text;
     END LOOP;
 END
 $do$;
 
-CREATE OR REPLACE FUNCTION "skip_client"."spDeleteSetting"(
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}."spDeleteSetting"(
     p_id UUID
 ) RETURNS TABLE("ID" UUID) AS $$
 #variable_conflict use_column
@@ -620,7 +620,7 @@ DECLARE
     v_affected_count INTEGER;
 BEGIN
 
-    DELETE FROM "skip_client"."Setting"
+    DELETE FROM ${flyway:defaultSchema}."Setting"
     WHERE "ID" = p_id;
 
     GET DIAGNOSTICS v_affected_count = ROW_COUNT;

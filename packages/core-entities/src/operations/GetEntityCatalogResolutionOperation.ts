@@ -27,9 +27,17 @@ export type SkipCatalogOverrideState = 'inherit' | 'include' | 'exclude';
 
 /**
  * What decided whether Skip sees an item: its own rule row (`entity-row`, `field-row`, or `schema-row` for a schema),
- * the schema's rule row, `entitiesToSend` in `skip.config.cjs`, MJ's `ScopeDefault`, or nothing (sent by default).
+ * the schema's rule row, Skip Client's own `skip_client` app schema (`app-schema`, excluded by default),
+ * `entitiesToSend` in `skip.config.cjs`, MJ's `ScopeDefault`, or nothing (sent by default).
  */
-export type SkipCatalogInclusionSource = 'entity-row' | 'field-row' | 'schema-row' | 'config' | 'scope-default' | 'default';
+export type SkipCatalogInclusionSource =
+    | 'entity-row'
+    | 'field-row'
+    | 'schema-row'
+    | 'app-schema'
+    | 'config'
+    | 'scope-default'
+    | 'default';
 
 /** One schema's, entity's or field's place in Skip's catalog. */
 export interface SkipCatalogItemResolution {

@@ -2,7 +2,7 @@
  * Instance-level entity & field catalog rules stored in `skip_client` (#24).
  *
  * Precedence (highest to lowest):
- *   Entity: EntityCatalogRule row -> SchemaCatalogRule row -> skip.config.cjs entitiesToSend -> ScopeDefault -> default (included)
+ *   Entity: EntityCatalogRule row -> SchemaCatalogRule row -> skip_client app schema (excluded) -> skip.config.cjs entitiesToSend -> ScopeDefault -> default (included)
  *   Field:  EntityFieldCatalogRule row -> Field ScopeDefault -> default (included)
  *
  * Read as the Skip Service account (`GetSkipServiceUser()`) with in-flight dedupe and
@@ -21,6 +21,17 @@ import { RunAsInternalSkipConfigRead } from './internal-skip-read-context.js';
 export const SCHEMA_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Schema Catalog Rules';
 export const ENTITY_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Catalog Rules';
 export const ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Field Catalog Rules';
+
+/**
+ * Skip Client's own Open App schema, excluded from Skip's entity catalog by default even when an
+ * existing `skip.config.cjs` only lists `excludeSchemas: ['__mj']`. Admins can still include it
+ * explicitly with a `SchemaCatalogRule` or `EntityCatalogRule` row.
+ */
+export const SKIP_CLIENT_APP_SCHEMA = 'skip_client';
+
+export function IsSkipClientAppSchema(schemaName: string | null | undefined): boolean {
+    return (schemaName ?? '').trim().toLowerCase() === SKIP_CLIENT_APP_SCHEMA;
+}
 
 export const ENTITY_CATALOG_RULE_ENTITY_NAMES: ReadonlySet<string> = new Set([
     SCHEMA_CATALOG_RULE_ENTITY_NAME.toLowerCase(),
@@ -62,9 +73,16 @@ export type CatalogInclusionSource =
     | 'entity-row'
     | 'field-row'
     | 'schema-row'
+    | 'app-schema'
     | 'config'
     | 'scope-default'
     | 'default';
+
+export interface SchemaInclusionDecision {
+    readonly Included: boolean;
+    readonly InheritedIncluded: boolean;
+    readonly Source: CatalogInclusionSource;
+}
 
 export interface EntityInclusionDecision {
     readonly Included: boolean;
@@ -119,12 +137,63 @@ export function ScopeDefaultAllowsAI(scopeDefault: string | null | undefined): b
 }
 
 /**
+ * Evaluates whether a schema is included in Skip's instance catalog:
+ * 1. `SchemaCatalogRule` row
+ * 2. Built-in `skip_client` app schema exclusion (`'app-schema'`)
+ * 3. `skip.config.cjs` `entitiesToSend.excludeSchemas` (`'config'`)
+ * 4. Default (included)
+ *
+ * Shared by `GetEntityCatalogResolutionOperationServer` so the Data Access page and
+ * `EvaluateEntityInclusion` can never disagree.
+ */
+export function EvaluateSchemaInclusion(
+    schemaName: string,
+    rules: EntityCatalogRuleSet,
+    entitiesToSend?: SkipEntitiesToSendConfig,
+): SchemaInclusionDecision {
+    const schemaLower = schemaName.trim().toLowerCase();
+    const schemaRow = rules.SchemaRules.find((r) => r.SchemaName.trim().toLowerCase() === schemaLower);
+
+    let inheritedIncluded: boolean;
+    let inheritedSource: CatalogInclusionSource;
+
+    if (IsSkipClientAppSchema(schemaLower)) {
+        inheritedIncluded = false;
+        inheritedSource = 'app-schema';
+    } else {
+        const excludedSchemas = new Set((entitiesToSend?.excludeSchemas ?? []).map((s) => s.trim().toLowerCase()));
+        if (excludedSchemas.has(schemaLower)) {
+            inheritedIncluded = false;
+            inheritedSource = 'config';
+        } else {
+            inheritedIncluded = true;
+            inheritedSource = 'default';
+        }
+    }
+
+    if (schemaRow !== undefined) {
+        return {
+            Included: schemaRow.IsIncluded,
+            InheritedIncluded: inheritedIncluded,
+            Source: 'schema-row',
+        };
+    }
+
+    return {
+        Included: inheritedIncluded,
+        InheritedIncluded: inheritedIncluded,
+        Source: inheritedSource,
+    };
+}
+
+/**
  * Evaluates whether a single entity is included in Skip's instance catalog under `#24` precedence:
  * 1. `EntityCatalogRule` row
  * 2. `SchemaCatalogRule` row
- * 3. `skip.config.cjs` `entitiesToSend` (`excludeSchemas` / `includeEntitiesFromExcludedSchemas`)
- * 4. `Entity.ScopeDefault` (AI visibility)
- * 5. Default (included)
+ * 3. Built-in `skip_client` app schema exclusion (`'app-schema'`)
+ * 4. `skip.config.cjs` `entitiesToSend` (`excludeSchemas` / `includeEntitiesFromExcludedSchemas`)
+ * 5. `Entity.ScopeDefault` (AI visibility)
+ * 6. Default (included)
  */
 export function EvaluateEntityInclusion(
     entity: Pick<EntityInfo, 'ID' | 'Name' | 'SchemaName' | 'ScopeDefault'>,
@@ -147,6 +216,9 @@ export function EvaluateEntityInclusion(
     if (schemaRow !== undefined) {
         inheritedIncluded = schemaRow.IsIncluded;
         inheritedSource = 'schema-row';
+    } else if (IsSkipClientAppSchema(schemaLower)) {
+        inheritedIncluded = false;
+        inheritedSource = 'app-schema';
     } else {
         const excludedSchemas = new Set((entitiesToSend?.excludeSchemas ?? []).map((s) => s.trim().toLowerCase()));
         const explicitConfigIncludes = new Set(

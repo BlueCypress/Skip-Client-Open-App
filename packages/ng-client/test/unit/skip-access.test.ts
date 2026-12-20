@@ -47,6 +47,7 @@ describe('Skip Admin Access page — AI Agent Permissions hierarchy & full-row s
         const diff = ComputeRoleAccessDiff(matrix[0], ['r-exec']);
         expect(diff.TransitionsFromOpenToRestricted).toBe(true);
         expect(diff.TransitionsFromRestrictedToOpen).toBe(false);
+        expect(diff.RolesLosingAccess).toEqual(['Developer', 'UI']);
         expect(diff.ToCreate).toEqual([{ AgentID: SKIP_AGENT_ID, RoleID: 'r-exec', CanRun: true }]);
     });
 

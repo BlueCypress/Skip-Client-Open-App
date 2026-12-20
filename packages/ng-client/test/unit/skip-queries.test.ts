@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
-    BuildPromotedQueryPayload,
+    BuildQueriesSectionTabs,
     BuildSkipAdminQueryCatalogView,
     CheckQueryPageCapabilities,
     ComputeExposedCategoryOverrideDiff,
+    GetPromoteTargetCategories,
     GetSkipQueryMutationGuard,
+    ReconcileCategoryOverridesAfterReload,
     SKIP_QUERY_MOVE_BLOCKED_REASON,
     SKIP_QUERY_RENAME_WARNING,
     type QuerySummaryRecord,
@@ -113,49 +115,34 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         expect(view.UnmatchedConfiguredCategories).toEqual(['Missing/Category']);
     });
 
-    it('promotes by copying all entity fields + permissions + QuerySQLs + parameter samples, defaulting to Pending', () => {
-        const source: QuerySummaryRecord = {
-            ID: 'q-src',
-            Name: 'Active Members',
-            CategoryID: 'cat-skip-gen',
-            SQL: 'SELECT * FROM vwMembers',
-            SQLDialectID: 'dialect-tsql',
-            Status: 'Approved',
-            Reusable: false,
-            Fields: {
-                ID: 'q-src',
-                Name: 'Active Members',
-                Description: 'Desc',
-                TechnicalDescription: 'Tech',
-                UsesTemplate: true,
-                ApprovedByUserID: 'u-approver',
-                Category: 'Skip/Membership',
-                __mj_CreatedAt: '2026-01-01',
-            },
-            Permissions: [{ RoleID: 'r-exec' }],
-            QuerySQLs: [{ SQLDialectID: 'dialect-pg', SQL: 'SELECT * FROM "vwMembers"' }],
-            Parameters: [{ Name: 'StartDate', SampleValue: '2026-01-01' }],
-        };
+    it('offers promote targets outside Skip/* and never the source query\'s own category', () => {
+        const withSkipRoot: SkipQueryCategoryExposureResolution[] = [
+            ...RESOLUTIONS,
+            { ...RESOLUTIONS[0], CategoryID: 'cat-skip-root', CategoryPath: 'Skip' },
+            { ...RESOLUTIONS[0], CategoryID: 'cat-skipper', CategoryPath: 'Skipper/Reports' },
+        ];
 
-        // Without CanApprove, Status must be Pending even if Approved is requested
-        const pendingCopy = BuildPromotedQueryPayload(source, 'cat-golden', { Status: 'Approved', CanApprove: false });
-        expect(pendingCopy.Fields.Status).toBe('Pending');
-        expect(pendingCopy.Fields.Reusable).toBe(false);
-        expect(pendingCopy.Fields.SQLDialectID).toBe('dialect-tsql');
-        expect(pendingCopy.Fields.ID).toBeUndefined();
-        expect(pendingCopy.Fields.ApprovedByUserID).toBeUndefined();
-        expect(pendingCopy.Fields.Category).toBeUndefined();
-        expect(pendingCopy.Fields.Description).toBe('Desc');
-        expect(pendingCopy.Permissions).toEqual([{ RoleID: 'r-exec' }]);
-        expect(pendingCopy.QuerySQLs).toEqual([{ SQLDialectID: 'dialect-pg', SQL: 'SELECT * FROM "vwMembers"' }]);
-        expect(pendingCopy.Parameters).toEqual([{ Name: 'StartDate', SampleValue: '2026-01-01' }]);
+        const fromSkip = GetPromoteTargetCategories(withSkipRoot, 'cat-skip-gen').map((c) => c.CategoryID);
+        expect(fromSkip).toEqual(['cat-golden', 'cat-reports-fin', 'cat-reports-hr', 'cat-skipper']);
 
-        // Rejects missing SQL, empty name, and target category name collision
-        expect(() => BuildPromotedQueryPayload({ ...source, SQL: '   ' }, 'cat-golden')).toThrow(/SQL is missing/);
-        expect(() => BuildPromotedQueryPayload(source, 'cat-golden', { Name: '   ' })).toThrow(/non-empty/);
-        expect(() =>
-            BuildPromotedQueryPayload(source, 'cat-golden', { ExistingNamesInTargetCategory: ['active members'] }),
-        ).toThrow(/already exists/);
+        // A query already in a curated category can't be "promoted" into that same category.
+        const fromGolden = GetPromoteTargetCategories(withSkipRoot, 'CAT-GOLDEN').map((c) => c.CategoryID);
+        expect(fromGolden).not.toContain('cat-golden');
+    });
+
+    it('keeps unsaved category override edits across a reload and takes server state elsewhere', () => {
+        const desired = new Map([
+            ['cat-reports-fin', 'expose' as const],
+            ['cat-reports-hr', 'expose' as const],
+        ]);
+        const reloaded = RESOLUTIONS.map((r) =>
+            r.CategoryID === 'cat-reports-hr' ? { ...r, OverrideState: 'hide' as const, EffectiveExposed: false } : r,
+        );
+
+        const next = ReconcileCategoryOverridesAfterReload(RESOLUTIONS, desired, reloaded);
+        expect(next.get('cat-reports-fin')).toBe('expose'); // unsaved edit kept
+        expect(next.get('cat-reports-hr')).toBe('hide'); // untouched: takes the fresh server state
+        expect(next.get('cat-golden')).toBe('inherit');
     });
 
     it('warns on delete/edit-sql/rename and blocks move for Skip/* queries', () => {
@@ -175,5 +162,15 @@ describe('Skip Admin Queries page domain logic (#68)', () => {
         expect(caps.CanEdit.Allowed).toBe(true);
         expect(caps.CanApprove.Allowed).toBe(false);
         expect(caps.CanDelete.Allowed).toBe(false);
+    });
+});
+
+describe('Skip Admin Queries section tabs', () => {
+    it('labels each section with its row count', () => {
+        expect(BuildQueriesSectionTabs({ CategoryCount: 3, ExposedQueryCount: 12, ReviewQueryCount: 0 })).toEqual([
+            { key: 'categories', label: 'Category Exposure', badge: 3 },
+            { key: 'exposed', label: 'Exposed Queries', badge: 12 },
+            { key: 'review', label: 'Skip/* Review Queue', badge: 0 },
+        ]);
     });
 });

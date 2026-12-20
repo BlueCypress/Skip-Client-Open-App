@@ -3,7 +3,7 @@
  * config, the rule rows and the same resolution the catalog uses.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { IMetadataProvider, UserInfo } from '@memberjunction/core';
+import type { IMetadataProvider } from '@memberjunction/core';
 import type { SkipEntitiesToSendConfig } from '@askskip/core';
 
 const mocks = vi.hoisted(() => ({
@@ -32,12 +32,17 @@ vi.mock('../../src/entity-catalog-rules.js', async (importOriginal) => ({
     LoadEntityCatalogRules: mocks.loadRules,
 }));
 
-import { BaseRemotableOperation } from '@memberjunction/core';
+import { BaseRemotableOperation, UserInfo } from '@memberjunction/core';
 import { MJGlobal } from '@memberjunction/global';
-import { GET_ENTITY_CATALOG_RESOLUTION_OPERATION_KEY, type GetEntityCatalogResolutionInput } from '@askskip/core-entities';
+import { GET_ENTITY_CATALOG_RESOLUTION_OPERATION_KEY, SKIP_ADMINISTRATOR_ROLE_ID, type GetEntityCatalogResolutionInput } from '@askskip/core-entities';
 import { GetEntityCatalogResolutionOperationServer } from '../../src/operations/GetEntityCatalogResolutionOperationServer.js';
 
-const ADMIN = { ID: 'u-admin', Email: 'admin@example.org' } as UserInfo;
+const ADMIN = new UserInfo(undefined, {
+    ID: 'u-admin',
+    Email: 'admin@example.org',
+    UserRoles: [{ RoleID: SKIP_ADMINISTRATOR_ROLE_ID, Role: 'Skip Administrator' }],
+});
+const NON_ADMIN = new UserInfo(undefined, { ID: 'u-dev', Email: 'dev@example.org', UserRoles: [{ RoleID: 'r-dev', Role: 'Developer' }] });
 const PROVIDER = {
     Entities: [
         { ID: 'E-MEMBERS', Name: 'Members', SchemaName: 'dbo', ScopeDefault: null, Fields: [
@@ -46,6 +51,7 @@ const PROVIDER = {
             { ID: 'F-INTERNAL', Name: 'Internal', ScopeDefault: 'Users' },
         ] },
         { ID: 'E-SALARIES', Name: 'Salaries', SchemaName: 'hr', ScopeDefault: null, Fields: [] },
+        { ID: 'E-SETTINGS', Name: 'Skip Client: Settings', SchemaName: 'skip_client', ScopeDefault: null, Fields: [] },
         { ID: 'E-TAGS', Name: 'MJ: Tags', SchemaName: '__mj', ScopeDefault: null, Fields: [] },
         { ID: 'E-USERS', Name: 'MJ: Users', SchemaName: '__mj', ScopeDefault: null, Fields: [] },
     ],
@@ -84,21 +90,57 @@ describe('SkipAdmin.GetEntityCatalogResolution (server)', () => {
         expect(mocks.loadRules).not.toHaveBeenCalled();
     });
 
-    it('resolves schemas and entities from the config when no rows exist', async () => {
+    it('refuses a caller without the Skip Administrator role, without loading anything', async () => {
+        const denied = await execute({}, NON_ADMIN);
+        expect(denied.Success).toBe(false);
+        expect(denied.Output).toBeUndefined();
+        expect(mocks.loadRules).not.toHaveBeenCalled();
+    });
+
+    it('resolves schemas and entities from the config and excludes skip_client with app-schema when no rows exist', async () => {
         const result = await execute();
         expect(result.Success).toBe(true);
         expect(result.Output?.Schemas.map((s) => [s.Name, s.EffectiveIncluded, s.Source, s.OverrideState])).toEqual([
             ['__mj', false, 'config', 'inherit'],
             ['dbo', true, 'default', 'inherit'],
             ['hr', true, 'default', 'inherit'],
+            ['skip_client', false, 'app-schema', 'inherit'],
         ]);
         expect(result.Output?.Entities.map((e) => [e.Name, e.EffectiveIncluded, e.Source])).toEqual([
             ['MJ: Tags', true, 'config'],
             ['MJ: Users', false, 'config'],
             ['Members', true, 'default'],
             ['Salaries', true, 'default'],
+            ['Skip Client: Settings', false, 'app-schema'],
         ]);
         expect(result.Output?.Fields).toEqual([]);
+    });
+
+    it('includes skip_client schema and entities consistently when an explicit skip_client schema Include row exists', async () => {
+        mocks.loadRules.mockResolvedValue({
+            SchemaRules: [{ ID: 'sr-skip', SchemaName: 'skip_client', IsIncluded: true }],
+            EntityRules: [],
+            FieldRules: [],
+        });
+
+        const result = await execute();
+        expect(result.Success).toBe(true);
+        const skipSchema = result.Output?.Schemas.find((s) => s.Name === 'skip_client');
+        expect(skipSchema).toMatchObject({
+            EffectiveIncluded: true,
+            InheritedIncluded: false,
+            Source: 'schema-row',
+            OverrideState: 'include',
+            OverrideRowID: 'sr-skip',
+        });
+        const settingsEntity = result.Output?.Entities.find((e) => e.Name === 'Skip Client: Settings');
+        expect(settingsEntity).toMatchObject({
+            EffectiveIncluded: true,
+            InheritedIncluded: true,
+            Source: 'schema-row',
+            OverrideState: 'inherit',
+            OverrideRowID: null,
+        });
     });
 
     it('applies rule rows on top and reports each row', async () => {

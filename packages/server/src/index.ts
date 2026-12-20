@@ -14,10 +14,16 @@
  *   - hooks.postInstallModule -> "@askskip/core/setup"
  *   - hooks.preRemoveModule   -> "@askskip/core/teardown"
  */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { LogStatus } from '@memberjunction/core';
 import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
 import { SkipMiddleware } from './skip-middleware.js';
+import { GetEntityCatalogResolutionOperationServer } from './operations/GetEntityCatalogResolutionOperationServer.js';
+import { GetExposedQueryCategoryResolutionOperationServer } from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
+import { GetSkipLocalModelSummariesOperationServer } from './operations/GetSkipLocalModelSummariesOperationServer.js';
+import { PromoteSkipQueryOperationServer } from './operations/PromoteSkipQueryOperationServer.js';
 
 export * from '@askskip/core';
 export * from '@askskip/core-entities';
@@ -28,12 +34,22 @@ export * from './skip-middleware.js';
 export * from './query-catalog.js';
 export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
+export * from './operations/GetSkipLocalModelSummariesOperationServer.js';
+export * from './operations/PromoteSkipQueryOperationServer.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
 export * from './entity-catalog-rules.js';
 export * from './sql-catalog-guard.js';
+export * from './attachment-serializer.js';
 export * from './generated/generated.js';
+
+/**
+ * The `skip_client` entities' generated CRUD resolvers, which MJAPI globs into its schema for an Open App
+ * server package. Hosts exclude the app's schema from their own CodeGen, so without this the Skip Admin
+ * pages' saves fail with `Unknown type "Createskipclient…Input"`.
+ */
+export const RESOLVER_PATHS = [path.join(path.dirname(fileURLToPath(import.meta.url)), 'generated', 'generated.{js,ts}')];
 
 /**
  * Open App server bootstrap entry point — referenced by the manifest as
@@ -46,5 +62,9 @@ export function registerSkip(): void {
     // Reference the decorated classes so bundlers cannot drop the registration side effects.
     void SkipProxyAgent;
     void SkipMiddleware;
+    void GetEntityCatalogResolutionOperationServer;
+    void GetExposedQueryCategoryResolutionOperationServer;
+    void GetSkipLocalModelSummariesOperationServer;
+    void PromoteSkipQueryOperationServer;
     LogStatus('[skip-client] Skip Client Open App server package registered (SkipProxyAgent + middleware).');
 }

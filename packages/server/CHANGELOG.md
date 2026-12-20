@@ -1,5 +1,19 @@
 # @askskip/server
 
+## 0.3.12
+
+### Patch Changes
+
+- f2d3437: Describe Skip's artifacts by their component when Skip sends no description.
+
+  - `@askskip/server`: `mapArtifactRequestToDirective` fills in whatever Skip's `artifactRequest` leaves out from the component: the name from its title (else its name), the description from its description, else from its requirements' opening paragraph (a draft awaiting review has no description yet). When Skip sends no `artifactRequest` at all, the step carries a `version-source` directive without a target, which only names and describes the artifact: MJ still versions the run's `sourceArtifactId`, or follows its usual chain. MJ no longer describes these artifacts as "Payload returned by Skip".
+
+- 9a3e991: Build against MemberJunction 6.3.
+
+  - `@askskip/server`: `metadataHints` now imports the `ExtractedField` type from `@memberjunction/core-entities-server/dist/custom/query-extraction/index.js`, the same path as `EnrichFieldTypesFromEntityMetadata`, instead of from `.../query-extraction/types.js`. From 6.3 the package's `exports` map lists only that one `query-extraction` path, so TypeScript could not resolve the `types.js` import. MJ 6.1 and 6.2 have no `exports` map and resolve both paths as before.
+  - @askskip/core@0.3.12
+  - @askskip/types@0.3.12
+
 ## 0.3.11
 
 ### Patch Changes

@@ -15,6 +15,7 @@ import { getSkipConfig } from '@askskip/core';
 import {
     GET_EXPOSED_QUERY_CATEGORY_RESOLUTION_OPERATION_KEY,
     GetExposedQueryCategoryResolutionOperation,
+    HasSkipAdministratorRole,
     type GetExposedQueryCategoryResolutionInput,
     type GetExposedQueryCategoryResolutionOutput,
 } from '@askskip/core-entities';
@@ -40,6 +41,7 @@ function baseSourceOf(baseRoots: readonly string[]): ExposedQueryCategoryBaseSou
 @RegisterClass(BaseRemotableOperation, GET_EXPOSED_QUERY_CATEGORY_RESOLUTION_OPERATION_KEY)
 export class GetExposedQueryCategoryResolutionOperationServer extends GetExposedQueryCategoryResolutionOperation {
     protected override async Authorize(_input: GetExposedQueryCategoryResolutionInput, user: UserInfo): Promise<boolean> {
+        if (!HasSkipAdministratorRole(user)) return false;
         const entity = new Metadata().EntityByName(SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME);
         return entity?.GetUserPermisions(user)?.CanRead === true;
     }
