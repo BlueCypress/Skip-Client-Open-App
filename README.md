@@ -201,6 +201,7 @@ mj-app.json                         # Open App manifest
 migrations/                         # Skyway migration: Skip identity -> __mj (SQL Server)
 migrations-pg/                      # PostgreSQL counterpart (see PostgreSQL support above)
 packages/types/                     # @askskip/types — Skip request/response types
+packages/settings/                  # @askskip/settings — Skip Client setting definitions shared by the server and Skip Admin
 packages/core/                      # @askskip/core — config, record helpers, install hooks
 packages/server/                    # @askskip/server — server runtime package
 CONFIGURATION.md                    # Full configuration reference

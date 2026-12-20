@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { RegisterClass } from '@memberjunction/global';
 import { BaseServerMiddleware } from '@memberjunction/server';
 import { LogStatus, LogError, Metadata } from '@memberjunction/core';
-import type { UserInfo } from '@memberjunction/core';
+import type { RunViewParams, RunViewResult, UserInfo } from '@memberjunction/core';
 import type { Application, Request, Response, RequestHandler } from 'express';
 import { Router, json as jsonBodyParser } from 'express';
 import { GetAPIKeyEngine } from '@memberjunction/api-keys';
@@ -35,11 +35,15 @@ import {
 import { SkipSDK } from './skip-sdk.js';
 import { APP_OWNED_SCOPE_PATHS, REQUIRED_SCOPE_PATHS } from './skip-callback-key-provisioner.js';
 import { markRegistryReconciled } from './registry-reconciler.js';
+import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
+import {
+    CreateSkipCatalogEnforcementSchemaTransformer,
+    EnforceSkipRunViewCatalogRules,
+    EnforceSkipRunViewResultCatalogRules,
+} from './sql-catalog-guard.js';
 
 // Side-effect import: ensure SkipProxyAgent's @RegisterClass(BaseAgent, 'SkipProxyAgent') runs.
 import './skip-agent.js';
-
-const SKIP_SERVICE_EMAIL = 'skip-service@skip.internal';
 
 /** This package is ESM, so `__dirname` does not exist — derive it from the module URL. */
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -90,9 +94,7 @@ export class SkipMiddleware extends BaseServerMiddleware {
                 ? REQUIRED_SCOPE_PATHS.filter((p) => !scopes.some((s) => s.FullPath === p))
                 : [];
 
-            const serviceAccount = UserCache.Instance.Users.find(
-                (u) => u.Email?.toLowerCase() === SKIP_SERVICE_EMAIL,
-            );
+            const serviceAccount = FindSkipServiceUser();
 
             if (!serviceAccount) {
                 LogError(
@@ -252,6 +254,33 @@ export class SkipMiddleware extends BaseServerMiddleware {
      */
     GetResolverPaths(): string[] {
         return [path.join(MODULE_DIR, 'resolvers', '*Resolver.{js,ts}')];
+    }
+
+    /**
+     * Wraps MJ's GraphQL Query schema to enforce Skip Data Access exclusions on SQL and
+     * saved-query callbacks (and deny non-allow-listed Query fields) whenever the caller is
+     * the Skip Service Account (#81).
+     */
+    override GetSchemaTransformers() {
+        return [CreateSkipCatalogEnforcementSchemaTransformer()];
+    }
+
+    /**
+     * Enforces Skip Data Access entity & field exclusions on the RunView requests the Skip Service
+     * Account sends through MJ's GraphQL RunView fields (`RunDynamicView`, `RunViews`, `RunViewByID`,
+     * `RunViewByName`, `RunViewsWithCacheCheck`), which the schema transformer marks (#81).
+     */
+    override async PreRunView(params: RunViewParams, contextUser: UserInfo | undefined): Promise<RunViewParams> {
+        return EnforceSkipRunViewCatalogRules(params, contextUser);
+    }
+
+    /** Removes excluded fields from the rows those same Skip RunView requests return (#81). */
+    override async PostRunView(
+        params: RunViewParams,
+        results: RunViewResult,
+        contextUser: UserInfo | undefined,
+    ): Promise<RunViewResult> {
+        return EnforceSkipRunViewResultCatalogRules(params, results, contextUser);
     }
 
     /**

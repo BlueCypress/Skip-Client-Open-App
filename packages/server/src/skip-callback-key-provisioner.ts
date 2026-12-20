@@ -20,9 +20,7 @@ import { APIKeysEngineBase, GetAPIKeyEngine } from '@memberjunction/api-keys';
 import { MJAPIKeyEntity } from '@memberjunction/core-entities';
 import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import { getSkipConfig } from '@askskip/core';
-
-/** The email used for the Skip service account (deployed via MJ metadata). */
-const SKIP_SERVICE_EMAIL = 'skip-service@skip.internal';
+import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
 
 /**
  * Scope requirements for the Skip callback API key.
@@ -50,7 +48,7 @@ interface RequiredScope {
  * degrade rather than abort. Kept here beside {@link REQUIRED_SCOPES} so the two
  * lists cannot drift; `skip-middleware.ts` imports it for its startup diagnostic.
  */
-export const APP_OWNED_SCOPE_PATHS: readonly string[] = ['query:profile'];
+export const APP_OWNED_SCOPE_PATHS: readonly string[] = ['query:profile', 'agent:artifact_read'];
 
 const REQUIRED_SCOPES: RequiredScope[] = [
     { path: 'view:run' },
@@ -67,6 +65,8 @@ const REQUIRED_SCOPES: RequiredScope[] = [
     { path: 'search:execute' },
     { path: 'prompt:execute' },
     { path: 'agent:execute' },
+    // Seeded by this app — guards GetSkipArtifactContent for large (> 5 MB) conversation attachments.
+    { path: 'agent:artifact_read' },
     { path: 'embedding:generate' },
     // Narrowly scoped entity CRUD — only for query-family entities that
     // the CreateClientQuery/UpdateClientQuery/DeleteClientQuery actions need.
@@ -205,9 +205,7 @@ async function deleteExistingCallbackKey(reason: string): Promise<void> {
             return;
         }
 
-        const serviceAccount = UserCache.Instance.Users.find(
-            u => u.Email.toLowerCase() === SKIP_SERVICE_EMAIL
-        );
+        const serviceAccount = FindSkipServiceUser();
         if (!serviceAccount) {
             return;
         }
@@ -288,9 +286,7 @@ async function provisionInner(): Promise<string | null> {
             return null;
         }
 
-        const serviceAccount = UserCache.Instance.Users.find(
-            u => u.Email.toLowerCase() === SKIP_SERVICE_EMAIL
-        );
+        const serviceAccount = FindSkipServiceUser();
         if (!serviceAccount) {
             LogError(`[SkipCallbackKeyProvisioner] Skip service account (${SKIP_SERVICE_EMAIL}) not found in UserCache. ` +
                 'Run MJ metadata sync to deploy the Skip Service Account user.');

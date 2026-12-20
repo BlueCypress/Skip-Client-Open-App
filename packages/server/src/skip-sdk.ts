@@ -24,11 +24,20 @@ import {
     SkipErrorType,
     SkipRetryAction,
     SkipErrorDetail,
+    SkipAPIAttachment,
     SkipClientCapability,
+    SkipDataSharingLevel,
     SKIP_EXPOSED_QUERY_CATEGORIES,
 } from '@askskip/types';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import {
+    SerializeAttachmentsForRequest,
+    UserUploadVersionIDsFromLinks,
+    WithholdDataSnapshotContent,
+    type ConversationArtifactLink,
+    type HydratedInputArtifact,
+} from './attachment-serializer.js';
 import { isValidUUID, requireValidUUID } from './uuid-guard.js';
 import { noteBrainContact } from './registry-reconciler.js';
 import { DataContext } from '@memberjunction/data-context';
@@ -41,7 +50,26 @@ import { buildSkipCallbackURL, getSkipConfig, getDbType, resolveSkipApiKey, DEFA
 import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
-import { BuildExposedQueries } from './query-catalog.js';
+import {
+    InvalidateExposedQueryCategoriesCache,
+    ResolveExposedQueries,
+    SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
+} from './query-catalog.js';
+import {
+    InvalidateSkipClientSettingsCache,
+    LoadSkipClientSettings,
+    SKIP_CLIENT_SETTING_ENTITY_NAME,
+} from './skip-settings.js';
+import { FindSkipServiceUser } from './skip-service-user.js';
+import {
+    EMPTY_ENTITY_CATALOG_RULES,
+    ENTITY_CATALOG_RULE_ENTITY_NAMES,
+    EvaluateEntityInclusion,
+    EvaluateFieldInclusion,
+    InvalidateEntityCatalogRulesCache,
+    LoadEntityCatalogRules,
+    type EntityCatalogRuleSet,
+} from './entity-catalog-rules.js';
 import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
@@ -65,8 +93,16 @@ type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 /** This package's version, sent to Skip as `skipSDKVersion`. */
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
-/** Features this SDK acts on, sent to Skip as `clientCapabilities`. */
-const CLIENT_CAPABILITIES: string[] = [SkipClientCapability.ArtifactDirective];
+/**
+ * Features this SDK acts on, sent to Skip as `clientCapabilities`. `ConversationAttachments` says the
+ * request may carry `attachments`; on-demand fetches are offered per attachment (`fetchByReference`),
+ * which the serializer sets only when MJ supplied a real `versionId` (MJ 6.2+), so a 6.1.x host never
+ * advertises a fetch that `GetSkipArtifactContent` cannot serve.
+ */
+const CLIENT_CAPABILITIES: string[] = [
+    SkipClientCapability.ArtifactDirective,
+    SkipClientCapability.ConversationAttachments,
+];
 
 /**
  * Configuration options for Skip SDK
@@ -175,6 +211,12 @@ export interface SkipCallOptions {
      * correlation and debugging.
      */
     externalReferenceID?: string;
+
+    /**
+     * Optional hydrated conversation artifacts provided by MJ's `AgentRunner` (uploaded files,
+     * other agents' artifacts). Non-component/non-snapshot entries are serialized onto `SkipAPIRequest.attachments`.
+     */
+    inputArtifacts?: HydratedInputArtifact[];
 
     /**
      * Internal flag to prevent infinite retry loops during callback key re-provisioning.
@@ -307,6 +349,8 @@ export class SkipSDK {
      * metadata. There is NO wall-clock expiry — see {@link buildEntities} for what retires it.
      */
     private static __entityCache: EntityInfo[] | null = null;
+    /** The catalog rule set `__entityCache` was filtered with. */
+    private static __entityCacheRules: EntityCatalogRuleSet | null = null;
 
     /**
      * When the payload was last built. Read only to report the gap between builds in the build
@@ -612,7 +656,8 @@ export class SkipSDK {
             forceEntityRefresh = false,
             includeCallbackAuth = true,
             payload,
-            externalReferenceID
+            externalReferenceID,
+            inputArtifacts
         } = options;
 
         // Build base request with metadata
@@ -624,12 +669,22 @@ export class SkipSDK {
             includeNotes,
             includeRequests,
             forceEntityRefresh,
-            includeCallbackAuth,
-            { conversationId, requestPhase }
+            includeCallbackAuth
         );
 
-        // Build artifacts for this conversation
-        const artifacts = await this.buildArtifacts(contextUser, dataSource, conversationId);
+        // Below full data sharing, the client never sends row data: missing settings fail closed.
+        const dataSharingLevel = baseRequest.dataSharingLevel ?? SkipDataSharingLevel.Schema;
+
+        // Build artifacts for this conversation; Data Snapshot rows go only at full data sharing.
+        const artifacts = WithholdDataSnapshotContent(
+            await this.buildArtifacts(contextUser, dataSource, conversationId),
+            dataSharingLevel,
+        );
+
+        // Serialize non-component attachments (uploaded files, other agents' artifacts) separately from `artifacts`.
+        const attachments = await this.buildAttachments(inputArtifacts, artifacts, {
+            DataSharingLevel: dataSharingLevel,
+        }, contextUser);
 
         // Process messages: filter delegation messages and enrich with metadata
         const processedMessages = this.processMessages(messages);
@@ -641,6 +696,8 @@ export class SkipSDK {
             dataContext: dataContext ? CopyScalarsAndArrays(dataContext) as DataContext : undefined,
             requestPhase,
             artifacts,
+            attachments: attachments.length > 0 ? attachments : undefined,
+            allowUploadedFileReads: baseRequest.allowUploadedFileReads,
             payload, // Pass through payload for incremental artifact building (e.g., PRD in progress)
             entities: baseRequest.entities || [],
             queries: baseRequest.queries || [],
@@ -652,10 +709,53 @@ export class SkipSDK {
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
-            skipSDKVersion: SKIP_SDK_VERSION
+            skipSDKVersion: SKIP_SDK_VERSION,
+            dataSharingLevel: baseRequest.dataSharingLevel
         };
 
         return request;
+    }
+
+    /**
+     * Serializes MJ's hydrated input artifacts onto `SkipAPIRequest.attachments` under the organization's
+     * data-sharing level. Artifacts already on `artifacts` are skipped.
+     */
+    private async buildAttachments(
+        inputArtifacts: HydratedInputArtifact[] | undefined,
+        artifacts: SkipAPIArtifact[],
+        settings: { DataSharingLevel: SkipDataSharingLevel },
+        contextUser: UserInfo,
+    ): Promise<SkipAPIAttachment[]> {
+        if (!inputArtifacts || inputArtifacts.length === 0) return [];
+        return SerializeAttachmentsForRequest(inputArtifacts, {
+            ExcludeArtifactIDs: new Set(artifacts.map((a) => a.id.toLowerCase())),
+            Policy: {
+                ...settings,
+                UserUploadVersionIDs: await this.loadUserUploadVersionIDs(inputArtifacts, contextUser),
+            },
+        });
+    }
+
+    /**
+     * The input artifacts' version IDs (lower-cased) that are a user's uploads, from their
+     * `MJ: Conversation Detail Artifacts` links ({@link UserUploadVersionIDsFromLinks}). A failed lookup returns
+     * none, so every version is then treated as agent output and gated by the data-sharing level (fail closed).
+     */
+    private async loadUserUploadVersionIDs(inputArtifacts: HydratedInputArtifact[], contextUser: UserInfo): Promise<Set<string>> {
+        const versionIds = [...new Set(inputArtifacts.map((a) => a.versionId?.trim().toLowerCase()))].filter(isValidUUID);
+        if (versionIds.length === 0) return new Set<string>();
+
+        const result = await new RunView().RunView<ConversationArtifactLink>({
+            EntityName: 'MJ: Conversation Detail Artifacts',
+            ExtraFilter: `ArtifactVersionID IN ('${versionIds.join("','")}')`,
+            Fields: ['ArtifactVersionID', 'Direction'],
+            ResultType: 'simple',
+        }, contextUser);
+        if (!result.Success) {
+            LogError(`[SkipSDK] Could not load attachment links; treating all attachments as agent output: ${result.ErrorMessage}`);
+            return new Set<string>();
+        }
+        return UserUploadVersionIDsFromLinks(result.Results ?? []);
     }
 
     /**
@@ -669,12 +769,15 @@ export class SkipSDK {
         includeNotes: boolean,
         includeRequests: boolean,
         forceEntityRefresh: boolean,
-        includeCallbackAuth: boolean,
-        additionalTokenInfo: any = {}
+        includeCallbackAuth: boolean
     ): Promise<Partial<SkipAPIRequest>> {
-        const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
-        const queries = includeQueries ? this.buildQueries() : [];
-        const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
+        const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
+        const catalogRules = includeEntities ? await LoadEntityCatalogRules() : EMPTY_ENTITY_CATALOG_RULES;
+        const entities = includeEntities ? this.buildEntities(forceEntityRefresh, catalogRules) : [];
+        const queries = includeQueries ? await this.buildQueries() : [];
+        const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
+            ? await this.buildAgentNotes(contextUser)
+            : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -704,6 +807,8 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            dataSharingLevel: clientSettings.DataSharingLevel,
+            allowUploadedFileReads: clientSettings.AllowUploadedFileReads,
         };
     }
 
@@ -751,11 +856,14 @@ export class SkipSDK {
      *
      * Originally copied from AskSkipResolver.BuildSkipEntities.
      */
-    private buildEntities(forceRefresh: boolean): EntityInfo[] {
+    private buildEntities(forceRefresh: boolean, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo[] {
         SkipSDK.ensureMetadataEventSubscription();
         SkipSDK.applyPendingScopeChange();
 
-        const cached = SkipSDK.__entityCache;
+        // The rule loader returns the same object until the rows change, so a different object means
+        // the cached payload was filtered by older rules (a save through another MJAPI instance
+        // raises no event here; the loader's TTL picks it up).
+        const cached = SkipSDK.__entityCacheRules === catalogRules ? SkipSDK.__entityCache : null;
         if (cached && !forceRefresh) {
             return cached;
         }
@@ -770,9 +878,10 @@ export class SkipSDK {
             : `${Math.round((Date.now() - SkipSDK.__lastRefreshTime) / 1000)}s since last build`;
         LogStatus(`[SkipSDK] Building Skip entities cache (${cached ? 'forced refresh' : 'no cached payload'}, ${sinceLast})`);
 
-        const result = this.refreshSkipEntities(provider);
+        const result = this.refreshSkipEntities(provider, catalogRules);
         SkipSDK.__lastRefreshTime = Date.now();
         SkipSDK.__entityCache = result.cacheable ? result.entities : null;
+        SkipSDK.__entityCacheRules = catalogRules;
         return result.entities;
     }
 
@@ -811,7 +920,26 @@ export class SkipSDK {
             return;
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
-        if (!entityName || !SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
+        if (!entityName) {
+            return;
+        }
+        if (ENTITY_CATALOG_RULE_ENTITY_NAMES.has(entityName)) {
+            InvalidateEntityCatalogRulesCache();
+            SkipSDK.__entityCache = null;
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip entity catalog cache`);
+            return;
+        }
+        if (entityName === SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME.toLowerCase()) {
+            InvalidateExposedQueryCategoriesCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated exposed query categories cache`);
+            return;
+        }
+        if (entityName === SKIP_CLIENT_SETTING_ENTITY_NAME.toLowerCase()) {
+            InvalidateSkipClientSettingsCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip client settings cache`);
+            return;
+        }
+        if (!SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
             return;
         }
         // Always the latest write: if MJ already refreshed after an earlier write, the next
@@ -849,9 +977,13 @@ export class SkipSDK {
      * (`exposedQueryCategories`, by default ground truth and the MJ feature categories). Skip fetches any other query
      * it needs with the GetSkipCatalogItems callback.
      */
-    private buildQueries(): SkipQueryInfo[] {
-        const roots = getSkipConfig().exposedQueryCategories ?? SKIP_EXPOSED_QUERY_CATEGORIES;
-        return BuildExposedQueries(QueryEngine.Instance, roots);
+    private async buildQueries(): Promise<SkipQueryInfo[]> {
+        SkipSDK.ensureMetadataEventSubscription();
+        return ResolveExposedQueries(
+            QueryEngine.Instance,
+            getSkipConfig().exposedQueryCategories,
+            SKIP_EXPOSED_QUERY_CATEGORIES,
+        );
     }
 
     /**
@@ -894,10 +1026,6 @@ export class SkipSDK {
                 }
             }, contextUser);
 
-            if (!result.Success || !result.Results || result.Results.length === 0) {
-                return [];
-            }
-
             // Query returns flat result set: one row per artifact version
             // Group by ArtifactID to build SkipAPIArtifact objects with their versions
             const artifactMap = new Map<string, {
@@ -906,8 +1034,10 @@ export class SkipSDK {
                 versions: SkipAPIArtifactVersion[]
             }>();
 
-            // Process each row (represents one version)
-            for (const row of result.Results) {
+            // Process each row (represents one version) when Skip has produced output artifacts.
+            // Do NOT return early when empty — input artifacts (e.g. Data Snapshots) may still exist on Turn 1.
+            const rows = result.Success && Array.isArray(result.Results) ? result.Results : [];
+            for (const row of rows) {
                 const artifactId = row.ArtifactID;
 
                 // Initialize artifact entry if not exists
@@ -1077,6 +1207,9 @@ export class SkipSDK {
 
                 const typeRow = typeMap.get(aRow.TypeID as string);
                 if (!typeRow) continue;
+                // Only Data Snapshots belong on `request.artifacts`; uploaded files (PDF, CSV, Excel,
+                // Docx, Images) travel separately on `request.attachments` via SerializeAttachmentsForRequest.
+                if (String(typeRow.Name ?? '').trim().toLowerCase() !== 'data snapshot') continue;
 
                 let entry = inputArtifactMap.get(aRow.ID as string);
                 if (!entry) {
@@ -1311,17 +1444,17 @@ export class SkipSDK {
      * payload in place. An entity that fails to build is dropped and logged; that failure is
      * deterministic, so retrying it on every request would only repeat the work.
      */
-    private refreshSkipEntities(provider: IMetadataProvider): EntityBuildResult {
+    private refreshSkipEntities(provider: IMetadataProvider, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityBuildResult {
         try {
             if (provider.Entities.length === 0) {
                 LogError('[SkipSDK.refreshSkipEntities] The provider has no entity metadata loaded yet — not caching the empty result');
                 return { entities: [], cacheable: false };
             }
-            const entities = this.selectEntitiesForSkip(provider);
+            const entities = this.selectEntitiesForSkip(provider, catalogRules);
 
             // buildEntityForSkip returns null on failure — those must not reach the
             // cached payload, where they would serialize as literal nulls for Skip.
-            const built = entities.map((e) => this.buildEntityForSkip(e));
+            const built = entities.map((e) => this.buildEntityForSkip(e, catalogRules));
             const result = built.filter((entity): entity is EntityInfo => entity !== null);
             const droppedNames = entities.filter((_, i) => built[i] === null).map((e) => e.Name);
             if (droppedNames.length > 0) {
@@ -1341,7 +1474,7 @@ export class SkipSDK {
      * Picks the entities Skip should see: those outside the configured excluded schemas (or
      * explicitly re-included from them) whose scope includes AI.
      */
-    private selectEntitiesForSkip(md: IMetadataProvider): EntityInfo[] {
+    private selectEntitiesForSkip(md: IMetadataProvider, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo[] {
         const skipConfig = getSkipConfig();
 
         // Diagnostic logging
@@ -1349,24 +1482,9 @@ export class SkipSDK {
         LogStatus(`[SkipSDK.refreshSkipEntities] Config excludeSchemas: ${JSON.stringify(skipConfig.entitiesToSend?.excludeSchemas)}`);
         LogStatus(`[SkipSDK.refreshSkipEntities] Config includeEntitiesFromExcludedSchemas: ${JSON.stringify(skipConfig.entitiesToSend?.includeEntitiesFromExcludedSchemas)}`);
 
-        const skipSpecialIncludeEntities = (skipConfig.entitiesToSend?.includeEntitiesFromExcludedSchemas ?? [])
-            .map((e) => e.trim().toLowerCase());
-
-        // Get the list of entities
-        const entities = md.Entities.filter((e) => {
-            if (!(skipConfig.entitiesToSend?.excludeSchemas ?? []).includes(e.SchemaName) ||
-                skipSpecialIncludeEntities.includes(e.Name.trim().toLowerCase())) {
-                const sd = e.ScopeDefault?.trim();
-                if (sd && sd.length > 0) {
-                    const scopes = sd.split(',').map((s) => s.trim().toLowerCase()) ?? ['all'];
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai') || skipSpecialIncludeEntities.includes(e.Name.trim().toLowerCase());
-                }
-                else {
-                    return true; // no scope, so include it
-                }
-            }
-            return false;
-        });
+        const entities = md.Entities.filter((e) =>
+            EvaluateEntityInclusion(e, catalogRules, skipConfig.entitiesToSend).Included,
+        );
 
         LogStatus(`[SkipSDK.refreshSkipEntities] Filtered entities count: ${entities.length}`);
         if (entities.length === 0) {
@@ -1383,14 +1501,11 @@ export class SkipSDK {
      * CHECK constraints, or from value lists in additionalSchemaInfo — and are passed through
      * untouched. The SDK does not query the database for possible values.
      */
-    private buildEntityForSkip(e: EntityInfo): EntityInfo | null {
+    private buildEntityForSkip(e: EntityInfo, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo | null {
         try {
-            // Filter fields by scope (only include fields visible to AI)
+            // Filter fields by instance field rules + ScopeDefault (only include fields visible to AI)
             const fields = e.Fields
-                .filter((f) => {
-                    const scopes = f.ScopeDefault?.split(',').map((s) => s.trim().toLowerCase());
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai');
-                })
+                .filter((f) => EvaluateFieldInclusion(f, catalogRules).Included)
                 .map((f) => ({ ...f.toJSON(), EntityFieldValues: f.EntityFieldValues }));
 
             // Clone the entity via toJSON, then swap in the filtered fields and Skip-specific
@@ -1474,6 +1589,7 @@ export class SkipSDK {
                     callingServerAPIKey: baseRequest.callingServerAPIKey,
                 },
                 databasePlatform: baseRequest.databasePlatform,
+                dataSharingLevel: baseRequest.dataSharingLevel,
             };
 
             const response = await fetch(evalUrl, {
