@@ -1,6 +1,6 @@
 {
   "name": "@askskip/settings",
-  "version": "0.3.12",
+  "version": "0.4.0",
   "description": "Skip Client setting definitions (keys, defaults, bounds) and the one parser and validator the server and the Skip Admin pages share.",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,7 +21,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@askskip/types": "0.3.12"
+    "@askskip/types": "0.4.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

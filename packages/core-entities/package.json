@@ -1,6 +1,6 @@
 {
   "name": "@askskip/core-entities",
-  "version": "0.3.12",
+  "version": "0.4.0",
   "description": "Generated MemberJunction Entity subclasses for the Skip Client Open App (skip_client schema).",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,7 +19,7 @@
     "watch": "tsc -p tsconfig.json --watch"
   },
   "dependencies": {
-    "@askskip/settings": "0.3.12"
+    "@askskip/settings": "0.4.0"
   },
   "peerDependencies": {
     "@memberjunction/core": "^6.2.2",
