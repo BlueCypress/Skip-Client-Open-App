@@ -11,6 +11,7 @@ import type { SkipQueryCategoryExposureResolution } from '@askskip/core-entities
 import { IsExposedQueryCategory, type SkipCatalogItemRequest, type SkipQueryCategoryTreeEntry, type SkipQueryInfo } from '@askskip/types';
 import { CanonicalizeCatalogItem, HashCatalogItemContent, type SkipCatalogItem } from '@askskip/types/catalog';
 import { GetSkipServiceUser } from './skip-service-user.js';
+import { RunAsInternalSkipConfigRead } from './internal-skip-read-context.js';
 
 /** The query's category path, from the root down (`Golden-Queries/Sales`). Empty when the category is unknown. */
 export function QueryCategoryPath(qe: QueryEngine, categoryID: string | null): string {
@@ -262,11 +263,13 @@ async function loadOverridesInner(ttlMs: number, generation: number): Promise<Ex
     try {
         const serviceUser = GetSkipServiceUser();
         const rv = new RunView();
-        const result = await rv.RunView<{ ID?: string | null; QueryCategoryID?: string | null; IsExposed?: boolean | number | null }>({
-            EntityName: SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
-            Fields: ['ID', 'QueryCategoryID', 'IsExposed'],
-            ResultType: 'simple',
-        }, serviceUser);
+        const result = await RunAsInternalSkipConfigRead(() =>
+            rv.RunView<{ ID?: string | null; QueryCategoryID?: string | null; IsExposed?: boolean | number | null }>({
+                EntityName: SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
+                Fields: ['ID', 'QueryCategoryID', 'IsExposed'],
+                ResultType: 'simple',
+            }, serviceUser),
+        );
         if (!result.Success) {
             throw new Error(result.ErrorMessage || `RunView for ${SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME} returned Success=false`);
         }

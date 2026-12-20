@@ -29,6 +29,6 @@
   },
   "devDependencies": {
     "@changesets/cli": "^2.31.0",
-    "@memberjunction/cli": "^6.1.5"
+    "@memberjunction/cli": "^6.2.2"
   }
 }

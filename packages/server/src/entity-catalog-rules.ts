@@ -16,6 +16,7 @@
 import { LogError, Metadata, RunView, type EntityFieldInfo, type EntityInfo } from '@memberjunction/core';
 import { getSkipConfig, type SkipEntitiesToSendConfig } from '@askskip/core';
 import { GetSkipServiceUser } from './skip-service-user.js';
+import { RunAsInternalSkipConfigRead } from './internal-skip-read-context.js';
 
 export const SCHEMA_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Schema Catalog Rules';
 export const ENTITY_CATALOG_RULE_ENTITY_NAME = 'Skip Client: Entity Catalog Rules';
@@ -358,11 +359,13 @@ async function loadRulesInner(ttlMs: number, generation: number): Promise<Entity
 async function readRules(): Promise<EntityCatalogRuleSet> {
     const serviceUser = GetSkipServiceUser();
     const rv = new RunView();
-    const [schemaRes, entityRes, fieldRes] = await rv.RunViews([
-        { EntityName: SCHEMA_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'SchemaName', 'IsIncluded'], ResultType: 'simple' },
-        { EntityName: ENTITY_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityID', 'IsIncluded'], ResultType: 'simple' },
-        { EntityName: ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityFieldID', 'IsIncluded'], ResultType: 'simple' },
-    ], serviceUser);
+    const [schemaRes, entityRes, fieldRes] = await RunAsInternalSkipConfigRead(() =>
+        rv.RunViews([
+            { EntityName: SCHEMA_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'SchemaName', 'IsIncluded'], ResultType: 'simple' },
+            { EntityName: ENTITY_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityID', 'IsIncluded'], ResultType: 'simple' },
+            { EntityName: ENTITY_FIELD_CATALOG_RULE_ENTITY_NAME, Fields: ['ID', 'EntityFieldID', 'IsIncluded'], ResultType: 'simple' },
+        ], serviceUser),
+    );
 
     if (!schemaRes.Success || !entityRes.Success || !fieldRes.Success) {
         throw new Error(
