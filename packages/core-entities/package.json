@@ -22,8 +22,8 @@
     "@askskip/settings": "0.3.12"
   },
   "peerDependencies": {
-    "@memberjunction/core": "^6.1.5",
-    "@memberjunction/global": "^6.1.5"
+    "@memberjunction/core": "^6.2.2",
+    "@memberjunction/global": "^6.2.2"
   },
   "devDependencies": {
     "typescript": "^5.9.3"
