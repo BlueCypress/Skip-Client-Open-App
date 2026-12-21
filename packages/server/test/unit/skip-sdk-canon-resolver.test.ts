@@ -92,9 +92,9 @@ vi.mock('@memberjunction/server', () => ({
 
 vi.mock('mssql', () => ({}));
 
-import type { UserInfo } from '@memberjunction/core';
+import type { EntityInfo, UserInfo } from '@memberjunction/core';
 import type { SkipCanonMetadata } from '@askskip/types';
-import { SkipSDK } from '../../src/skip-sdk.js';
+import { FilterCanonMetadataByCatalogRules, SkipSDK } from '../../src/skip-sdk.js';
 
 interface CanonInternals {
     buildCanon(contextUser: UserInfo, forceRefresh?: boolean, userQuestion?: string): Promise<SkipCanonMetadata | undefined>;
@@ -239,5 +239,108 @@ describe('SkipSDK CanonContextResolver integration (D40 / Slice 8.3)', () => {
         const noMatch = await sdk.buildCanon(userA, false, 'What is Foobarbaz?');
         expect(noMatch?.resolutionStatus).toBe('NO_MATCH');
         expect(noMatch?.noMatchGuidance).toContain('No matching Canon concepts');
+    });
+
+    it('filters excluded entities out of Canon concepts, edges, alternate base views, and prose (#24)', () => {
+        const entities = [
+            { ID: 'ent-mem', Name: 'Members', SchemaName: 'dbo', BaseTable: 'Member', BaseView: 'vwMembers', ScopeDefault: 'All' },
+            { ID: 'ent-pay', Name: 'Payroll Runs', SchemaName: 'hr', BaseTable: 'PayrollRun', BaseView: 'vwPayrollRuns', ScopeDefault: 'All' },
+        ] as unknown as EntityInfo[];
+
+        const rules = {
+            SchemaRules: [],
+            EntityRules: [{ EntityID: 'ent-pay', IsIncluded: false }],
+            FieldRules: [],
+        };
+
+        const rawCanon: SkipCanonMetadata = {
+            concepts: [
+                {
+                    id: 'c-mem',
+                    name: 'Active Member',
+                    displayName: 'Active Member',
+                    conceptType: 'Term',
+                    status: 'Approved',
+                    definition: 'Member with active status.',
+                    ownerEntityName: 'Members',
+                    precedenceRank: 1,
+                },
+                {
+                    id: 'c-pay',
+                    name: 'Gross Payroll',
+                    displayName: 'Gross Payroll',
+                    conceptType: 'Metric',
+                    status: 'Approved',
+                    definition: 'Total gross run amount from vwPayrollRuns.',
+                    ownerEntityName: 'Payroll Runs',
+                    precedenceRank: 2,
+                },
+            ],
+            edges: [
+                {
+                    id: 'e-1',
+                    edgeType: 'RelatedTo',
+                    sourceEntityName: 'Members',
+                    sourceRecordID: 'c-mem',
+                    targetEntityName: 'Payroll Runs',
+                    targetRecordID: 'c-pay',
+                    direction: 'Directed',
+                    weight: 1,
+                    status: 'Approved',
+                    origin: 'Curated',
+                },
+            ],
+            alternateBaseViews: [
+                {
+                    id: 'abv-mem',
+                    entityID: 'ent-mem',
+                    entityName: 'Members',
+                    name: 'Active Members View',
+                    viewName: 'vwActiveMembers',
+                    viewSchema: 'dbo',
+                    filterSummary: 'Status = Active',
+                    priority: 1,
+                    isDefaultForAI: true,
+                    status: 'Active',
+                },
+                {
+                    id: 'abv-pay',
+                    entityID: 'ent-pay',
+                    entityName: 'Payroll Runs',
+                    name: 'Approved Payroll',
+                    viewName: 'vwApprovedPayrollRuns',
+                    viewSchema: 'hr',
+                    filterSummary: 'Approved = 1',
+                    priority: 1,
+                    isDefaultForAI: true,
+                    status: 'Active',
+                },
+            ],
+            domainDocument: 'Domain summary referencing Members and Payroll Runs.',
+            renderedPromptNote: '## Canon\n- Active Member: active status\n- Gross Payroll: from vwPayrollRuns',
+            resolutionStatus: 'Matched',
+            resolvedViaContextResolver: true,
+        };
+
+        const filtered = FilterCanonMetadataByCatalogRules(rawCanon, entities, rules);
+        expect(filtered).toBeDefined();
+        expect(filtered!.concepts.map((c) => c.id)).toEqual(['c-mem']);
+        expect(filtered!.edges).toEqual([]);
+        expect(filtered!.alternateBaseViews?.map((a) => a.id)).toEqual(['abv-mem']);
+        expect(filtered!.domainDocument).toBeUndefined();
+        expect(filtered!.renderedPromptNote).toContain('Active Member');
+        expect(filtered!.renderedPromptNote).not.toContain('vwPayrollRuns');
+        expect(filtered!.resolutionStatus).toBe('Matched');
+
+        // When all resolved concepts are excluded, resolutionStatus degrades to NO_MATCH
+        const onlyExcluded: SkipCanonMetadata = {
+            concepts: [rawCanon.concepts[1]],
+            edges: [],
+            resolutionStatus: 'Matched',
+            resolvedViaContextResolver: true,
+        };
+        const degraded = FilterCanonMetadataByCatalogRules(onlyExcluded, entities, rules);
+        expect(degraded?.concepts).toEqual([]);
+        expect(degraded?.resolutionStatus).toBe('NO_MATCH');
     });
 });

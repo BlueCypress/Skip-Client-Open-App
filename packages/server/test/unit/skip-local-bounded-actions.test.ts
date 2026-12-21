@@ -1,17 +1,28 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DEFAULT_SKIP_CLIENT_SETTINGS, SkipDataSharingLevel, type ResolvedSkipClientSettings } from '@askskip/settings';
-import type { UserInfo } from '@memberjunction/core';
+import type { EntityInfo, UserInfo } from '@memberjunction/core';
 import type { ActionParam, RunActionParams } from '@memberjunction/actions-base';
+import type { EntityCatalogRuleSet } from '../../src/entity-catalog-rules.js';
 
 let currentSettings: ResolvedSkipClientSettings = { ...DEFAULT_SKIP_CLIENT_SETTINGS };
 
-const { mockRunAction, mockActions } = vi.hoisted(() => ({
+const { mockRunAction, mockActions, mockQueryEngine, catalogMockState } = vi.hoisted(() => ({
     mockRunAction: vi.fn(),
     mockActions: [
         { ID: 'act-stored', Name: 'Run Stored Query' },
         { ID: 'act-records', Name: 'Get Records' },
         { ID: 'act-adhoc', Name: 'Run Ad-hoc Query' },
     ],
+    mockQueryEngine: {
+        Queries: [] as Array<{ ID: string; Name: string; CategoryID?: string | null; SQL?: string }>,
+        QueryEntities: [] as Array<{ QueryID: string; EntityID?: string; Entity?: string }>,
+        GetQueryFields: vi.fn((_queryId: string) => [] as Array<{ SourceEntityID?: string; SourceEntity?: string; SourceFieldName?: string }>),
+    },
+    catalogMockState: {
+        rules: { SchemaRules: [], EntityRules: [], FieldRules: [] } as EntityCatalogRuleSet,
+        error: null as Error | null,
+        entities: [] as EntityInfo[],
+    },
 }));
 
 vi.mock('../../src/skip-settings.js', () => ({
@@ -20,6 +31,36 @@ vi.mock('../../src/skip-settings.js', () => ({
 
 vi.mock('../../src/skip-service-user.js', () => ({
     FindSkipServiceUser: vi.fn(() => ({ ID: 'svc-1' }) as unknown as UserInfo),
+}));
+
+vi.mock('../../src/entity-catalog-rules.js', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../src/entity-catalog-rules.js')>();
+    return {
+        ...actual,
+        LoadEntityCatalogRules: vi.fn(async () => {
+            if (catalogMockState.error) throw catalogMockState.error;
+            return catalogMockState.rules;
+        }),
+    };
+});
+
+vi.mock('@memberjunction/core', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@memberjunction/core')>();
+    const MockMetadata = vi.fn();
+    Object.defineProperty(MockMetadata, 'Provider', {
+        get: () => ({ Entities: catalogMockState.entities }),
+        configurable: true,
+    });
+    return {
+        ...actual,
+        Metadata: MockMetadata,
+    };
+});
+
+vi.mock('@memberjunction/core-entities', () => ({
+    QueryEngine: {
+        Instance: mockQueryEngine,
+    },
 }));
 
 vi.mock('@memberjunction/actions', () => ({
@@ -128,6 +169,12 @@ function simulateMJQueryActionResult(
 describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        catalogMockState.rules = { SchemaRules: [], EntityRules: [], FieldRules: [] };
+        catalogMockState.error = null;
+        catalogMockState.entities = [];
+        mockQueryEngine.Queries = [];
+        mockQueryEngine.QueryEntities = [];
+        mockQueryEngine.GetQueryFields.mockReturnValue([]);
         currentSettings = {
             ...DEFAULT_SKIP_CLIENT_SETTINGS,
             EnableSkipLocal: true,
@@ -380,5 +427,141 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
         expect((Params[0].Value as Array<{ A: string }>)[0].A.length).toBe(50);
         expect((JSON.parse(String(Params[1].Value)) as Array<{ A: string }>)[0].A.length).toBe(50);
         expect(original[0].A.length).toBe(80);
+    });
+
+    describe('Catalog exclusion enforcement in Skip Local wrapper actions (#24 / #67)', () => {
+        const mockEmployees = {
+            ID: 'ent-emp',
+            Name: 'Employees',
+            SchemaName: 'hr',
+            BaseTable: 'Employee',
+            BaseView: 'vwEmployees',
+            ScopeDefault: 'All',
+            Fields: [
+                { ID: 'fld-id', Name: 'ID', ScopeDefault: 'All' },
+                { ID: 'fld-name', Name: 'FullName', ScopeDefault: 'All' },
+                { ID: 'fld-salary', Name: 'Salary', ScopeDefault: 'All' },
+            ],
+        } as unknown as EntityInfo;
+
+        const mockPayroll = {
+            ID: 'ent-pay',
+            Name: 'Payroll Runs',
+            SchemaName: 'hr',
+            BaseTable: 'PayrollRun',
+            BaseView: 'vwPayrollRuns',
+            ScopeDefault: 'All',
+            Fields: [{ ID: 'fld-pid', Name: 'ID', ScopeDefault: 'All' }],
+        } as unknown as EntityInfo;
+
+        beforeEach(() => {
+            catalogMockState.entities = [mockEmployees, mockPayroll];
+            catalogMockState.rules = {
+                SchemaRules: [],
+                EntityRules: [{ EntityID: 'ent-pay', IsIncluded: false }],
+                FieldRules: [{ EntityFieldID: 'fld-salary', IsIncluded: false }],
+            };
+        });
+
+        it('fails closed when catalog rules cannot be loaded', async () => {
+            catalogMockState.error = new Error('DB read error');
+            const res = await new SkipLocalGetRecordsAction().Run(
+                makeParams([{ Name: 'EntityName', Type: 'Input', Value: 'Employees' }]),
+            );
+            expect(res.Success).toBe(false);
+            expect(res.ResultCode).toBe('CATALOG_RULES_UNAVAILABLE');
+            expect(mockRunAction).not.toHaveBeenCalled();
+        });
+
+        it('refuses Get Records on an excluded entity', async () => {
+            const res = await new SkipLocalGetRecordsAction().Run(
+                makeParams([{ Name: 'EntityName', Type: 'Input', Value: 'Payroll Runs' }]),
+            );
+            expect(res.Success).toBe(false);
+            expect(res.ResultCode).toBe('ENTITY_EXCLUDED');
+            expect(mockRunAction).not.toHaveBeenCalled();
+        });
+
+        it('refuses Get Records when Filter or OrderBy references an excluded field or excluded relation', async () => {
+            const byField = await new SkipLocalGetRecordsAction().Run(
+                makeParams([
+                    { Name: 'EntityName', Type: 'Input', Value: 'Employees' },
+                    { Name: 'Filter', Type: 'Input', Value: 'Salary > 100000' },
+                ]),
+            );
+            expect(byField.Success).toBe(false);
+            expect(byField.ResultCode).toBe('FIELD_EXCLUDED');
+
+            const byRel = await new SkipLocalGetRecordsAction().Run(
+                makeParams([
+                    { Name: 'EntityName', Type: 'Input', Value: 'Employees' },
+                    { Name: 'Filter', Type: 'Input', Value: 'ID IN (SELECT ID FROM hr.vwPayrollRuns)' },
+                ]),
+            );
+            expect(byRel.Success).toBe(false);
+            expect(byRel.ResultCode).toBe('ENTITY_EXCLUDED');
+            expect(mockRunAction).not.toHaveBeenCalled();
+        });
+
+        it('strips excluded fields from returned Get Records rows without mutating originals', async () => {
+            const rawRows = [{ ID: 1, FullName: 'Ada', Salary: 250000 }];
+            mockRunAction.mockResolvedValue({
+                Success: true,
+                Result: { ResultCode: 'SUCCESS' },
+                Message: 'Retrieved 1 record',
+                Params: [{ Name: 'Records', Type: 'Output', Value: rawRows }],
+            });
+
+            const res = await new SkipLocalGetRecordsAction().Run(
+                makeParams([{ Name: 'EntityName', Type: 'Input', Value: 'Employees' }]),
+            );
+            expect(res.Success).toBe(true);
+            const outRows = res.Params?.find((p) => p.Name === 'Records')?.Value as Array<Record<string, unknown>>;
+            expect(outRows).toEqual([{ ID: 1, FullName: 'Ada' }]);
+            expect('Salary' in outRows[0]).toBe(false);
+            expect(rawRows[0].Salary).toBe(250000);
+        });
+
+        it('refuses Run Stored Query when the stored query references an excluded entity or field', async () => {
+            mockQueryEngine.Queries = [
+                { ID: 'q-pay', Name: 'PayrollSummary', SQL: 'SELECT * FROM hr.vwPayrollRuns' },
+                { ID: 'q-sal', Name: 'EmpComp', SQL: 'SELECT ID, Salary FROM hr.vwEmployees' },
+            ];
+            mockQueryEngine.QueryEntities = [
+                { QueryID: 'q-pay', EntityID: 'ent-pay', Entity: 'Payroll Runs' },
+                { QueryID: 'q-sal', EntityID: 'ent-emp', Entity: 'Employees' },
+            ];
+            mockQueryEngine.GetQueryFields.mockImplementation((id: string) =>
+                id === 'q-sal' ? [{ SourceEntityID: 'ent-emp', SourceEntity: 'Employees', SourceFieldName: 'Salary' }] : [],
+            );
+
+            const payRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'PayrollSummary' }]),
+            );
+            expect(payRes.Success).toBe(false);
+            expect(payRes.ResultCode).toBe('ENTITY_EXCLUDED');
+
+            const salRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'EmpComp' }]),
+            );
+            expect(salRes.Success).toBe(false);
+            expect(salRes.ResultCode).toBe('FIELD_EXCLUDED');
+            expect(mockRunAction).not.toHaveBeenCalled();
+        });
+
+        it('refuses Run Ad-hoc Query when SQL references an excluded relation or excluded field', async () => {
+            const relRes = await new SkipLocalRunAdHocQueryAction().Run(
+                makeParams([{ Name: 'Query', Type: 'Input', Value: 'SELECT ID FROM hr.vwPayrollRuns' }]),
+            );
+            expect(relRes.Success).toBe(false);
+            expect(relRes.ResultCode).toBe('ENTITY_EXCLUDED');
+
+            const fieldRes = await new SkipLocalRunAdHocQueryAction().Run(
+                makeParams([{ Name: 'Query', Type: 'Input', Value: 'SELECT ID, Salary FROM hr.vwEmployees' }]),
+            );
+            expect(fieldRes.Success).toBe(false);
+            expect(fieldRes.ResultCode).toBe('FIELD_EXCLUDED');
+            expect(mockRunAction).not.toHaveBeenCalled();
+        });
     });
 });
