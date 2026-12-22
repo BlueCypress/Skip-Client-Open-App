@@ -356,6 +356,17 @@ export function ValidateSQLAgainstCatalogRules(
         return { Allowed: false, Violations: [msg], ErrorMessage: msg };
     }
 
+    const identifierAliases = parser.IdentifierAliases;
+    const lowerAliases =
+        identifierAliases && identifierAliases.size > 0
+            ? new Map(
+                  Array.from(identifierAliases.entries()).map(([alias, original]) => [
+                      alias.toLowerCase(),
+                      unbracketIdentifierAlias(original),
+                  ]),
+              )
+            : null;
+
     const violations = new Set<string>();
     const statements: readonly SQLAst[] = Array.isArray(ast) ? ast : [ast];
     const isTSQL = dialect.ParserDialect.toLowerCase() === 'transactsql';
@@ -365,7 +376,10 @@ export function ValidateSQLAgainstCatalogRules(
             violations.add(`Only SELECT statements are allowed under Skip Data Access policy (found "${stmt.type}").`);
             continue;
         }
-        walkStatementNode(asNodeRecord(stmt), index, isTSQL, new Set(), new Map(), violations);
+        const stmtRecord = lowerAliases
+            ? restoreIdentifierAliasesInRecord(asNodeRecord(stmt), lowerAliases)
+            : asNodeRecord(stmt);
+        walkStatementNode(stmtRecord, index, isTSQL, new Set(), new Map(), violations);
     }
 
     if (violations.size > 0) {
@@ -525,6 +539,36 @@ function isRecord(val: unknown): val is AstRecord {
 
 function asNodeRecord(ast: SQLAst): AstRecord {
     return Object.fromEntries(Object.entries(ast));
+}
+
+function unbracketIdentifierAlias(original: string): string {
+    const trimmed = original.trim();
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        return trimmed.slice(1, -1).replace(/\]\]/g, ']');
+    }
+    return trimmed.replace(/^["`]|["`]$/g, '');
+}
+
+function restoreIdentifierAliases(value: unknown, lowerAliases: ReadonlyMap<string, string>): unknown {
+    if (typeof value === 'string') {
+        const mapped = lowerAliases.get(value.toLowerCase());
+        return mapped !== undefined ? mapped : value;
+    }
+    if (Array.isArray(value)) {
+        return value.map((item) => restoreIdentifierAliases(item, lowerAliases));
+    }
+    if (isRecord(value)) {
+        return restoreIdentifierAliasesInRecord(value, lowerAliases);
+    }
+    return value;
+}
+
+function restoreIdentifierAliasesInRecord(record: AstRecord, lowerAliases: ReadonlyMap<string, string>): AstRecord {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(record)) {
+        out[k] = restoreIdentifierAliases(v, lowerAliases);
+    }
+    return out;
 }
 
 function normalizeIdent(raw: unknown): string {
