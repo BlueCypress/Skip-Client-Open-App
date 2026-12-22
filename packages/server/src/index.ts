@@ -41,6 +41,7 @@ export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
 export * from './actions/skip-local-bounded-actions.js';
 export * from './entity-catalog-rules.js';
+export * from './sql-catalog-guard.js';
 export * from './generated/generated.js';
 
 /**

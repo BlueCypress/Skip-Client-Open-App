@@ -748,6 +748,7 @@ async function ensureSkipPromptsAndActions(
     const modelCache = new Map<string, string | undefined>();
     const vendorCache = new Map<string, string | undefined>();
     const actionCache = new Map<string, string | undefined>();
+    const wrapperActionNamesLower = new Set(SKIP_LOCAL_WRAPPER_ACTION_SPECS.map((s) => s.name.toLowerCase()));
 
     const resolveCachedId = async (
         cache: Map<string, string | undefined>,
@@ -931,6 +932,36 @@ async function ensureSkipPromptsAndActions(
         for (const actionSpec of spec.actions) {
             const actionID = await resolveCachedId(actionCache, 'MJ: Actions', actionSpec.actionName);
             if (!actionID) {
+                if (wrapperActionNamesLower.has(actionSpec.actionName.toLowerCase())) {
+                    LogError(
+                        `[skip-client] Could not resolve wrapper action "${actionSpec.actionName}" while binding ` +
+                        `"${spec.agentName}" (binding ID ${actionSpec.id}); revoking any active stale binding.`,
+                    );
+                    const staleBinding = await rv.RunView<MJAIAgentActionEntity>(
+                        {
+                            EntityName: 'MJ: AI Agent Actions',
+                            ExtraFilter: `ID='${actionSpec.id}'`,
+                            MaxRows: 1,
+                            ResultType: 'entity_object',
+                        },
+                        contextUser,
+                    );
+                    if (!staleBinding.Success) {
+                        LogError(
+                            `[skip-client] Failed to check existing AI Agent Action binding "${actionSpec.id}" for ` +
+                            `"${spec.agentName}": ${staleBinding.ErrorMessage ?? 'RunView returned Success=false'}`,
+                        );
+                    } else if (staleBinding.Results?.length && staleBinding.Results[0].Status === 'Active') {
+                        const existing = staleBinding.Results[0];
+                        existing.Status = 'Revoked';
+                        if (!(await existing.Save())) {
+                            LogError(
+                                `[skip-client] Failed to revoke stale AI Agent Action binding "${actionSpec.id}" for ` +
+                                `"${spec.agentName}": ${existing.LatestResult?.Message ?? 'Save returned false'}`,
+                            );
+                        }
+                    }
+                }
                 continue;
             }
             const existingAA = await rv.RunView<MJAIAgentActionEntity>(

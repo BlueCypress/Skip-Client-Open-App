@@ -107,12 +107,17 @@ vi.mock('@memberjunction/actions', () => ({
 }));
 
 import { SkipLocalAgent, SKIP_COMPONENT_BUILDER_NAME } from '../../src/skip-local-agent.js';
+import { BuildSkipLocalExecutionOverrides } from '../../src/skip-local-settings.js';
 
 type InternalSkipLocalAgent = SkipLocalAgent & {
     executeAgentInternal(
         p: ExecuteAgentParams,
         c: AgentConfiguration,
     ): Promise<{ finalStep: BaseAgentNextStep; stepCount: number }>;
+    applySkipLocalExecutionOverrides(
+        p: ExecuteAgentParams,
+        o: ReturnType<typeof BuildSkipLocalExecutionOverrides>,
+    ): Promise<boolean>;
     delegateToComponentBuilder(
         p: ExecuteAgentParams,
         c: AgentConfiguration,
@@ -299,6 +304,29 @@ describe('SkipLocalAgent runtime settings enforcement (#67)', () => {
         expect(delegateSpy).toHaveBeenCalledTimes(1);
         expect(result.finalStep.message).toBe('delegated on missing action');
         expect(logErrorMock).toHaveBeenCalledWith(expect.stringContaining('Execute Code'));
+    });
+
+    it('returns false from applySkipLocalExecutionOverrides when contextUser is missing and removals are required', async () => {
+        const agent = new SkipLocalAgent() as InternalSkipLocalAgent;
+        const overridesWithRemovals = BuildSkipLocalExecutionOverrides({
+            ...DEFAULT_SKIP_CLIENT_SETTINGS,
+            EnableSkipLocal: true,
+            DataSharingLevel: SkipDataSharingLevel.Schema,
+            AllowRunAdHocQuery: false,
+            AllowExecuteCode: false,
+        });
+
+        const paramsWithoutUser = {
+            conversationMessages: [{ role: 'user', content: 'What tables exist?' }],
+        } as unknown as ExecuteAgentParams;
+
+        const applied = await agent.applySkipLocalExecutionOverrides(paramsWithoutUser, overridesWithRemovals);
+
+        expect(applied).toBe(false);
+        expect(aiEngineConfigMock).not.toHaveBeenCalled();
+        expect(actionEngineConfigMock).not.toHaveBeenCalled();
+        expect(paramsWithoutUser.subAgentChanges).toBeUndefined();
+        expect(paramsWithoutUser.actionChanges).toBeUndefined();
     });
 
     describe('sanitizeRouterDecision redirects unavailable sub-agents across all step forms', () => {

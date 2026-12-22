@@ -511,6 +511,58 @@ describe('Skip Local wrapper seeding and binding reconciliation (@askskip/core)'
         expect(logErrorMock).toHaveBeenCalledWith(expect.stringContaining('connection timeout'));
     });
 
+    it('logs an error and revokes an active stale binding when a wrapper action cannot be resolved during seeding', async () => {
+        const staleAdHocBinding: MockEntity = {
+            ID: 'F2101111-1111-4111-8111-111111111106',
+            ActionID: RAW_ACTION_IDS['Run Ad-hoc Query'],
+            Status: 'Active',
+            NewRecord: vi.fn(),
+            Save: vi.fn().mockResolvedValue(true),
+        };
+        const existingAgentActions = new Map<string, MockEntity>([
+            [staleAdHocBinding.ID as string, staleAdHocBinding],
+        ]);
+        // Omit Skip Local: Run Ad-hoc Query from resolvable MJ: Actions
+        const partialWrapperIds = new Map<string, string>([
+            [SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery, WRAPPER_ID_STORED],
+            [SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords, WRAPPER_ID_RECORDS],
+        ]);
+
+        const { provider } = makeProvider();
+        setupBaseRunViewMock({
+            existingAgentActions,
+            wrapperActionIds: partialWrapperIds,
+        });
+
+        runViewsMock.mockImplementation(async (views: Array<{ EntityName: string }>) => {
+            if (views[0]?.EntityName === 'MJ: Actions') {
+                return [
+                    { Success: true, Results: [] },
+                    { Success: true, Results: UNDERLYING_ACTIONS },
+                ];
+            }
+            return [
+                { Success: true, Results: [] },
+                { Success: true, Results: [] },
+            ];
+        });
+
+        await ensureSkipRecords(provider, USER, () => {}, undefined);
+
+        // Stale raw binding was revoked rather than silently left Active
+        expect(staleAdHocBinding.Status).toBe('Revoked');
+        expect(staleAdHocBinding.Save).toHaveBeenCalledTimes(1);
+
+        const loggedErrors = logErrorMock.mock.calls.map((c) => String(c[0]));
+        expect(
+            loggedErrors.some(
+                (m) =>
+                    m.includes(SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunAdHocQuery) &&
+                    m.includes('F2101111-1111-4111-8111-111111111106'),
+            ),
+        ).toBe(true);
+    });
+
     it('references bound wrapper action names and template limit variables in local sub-agent prompts', () => {
         expect(SKIP_DATA_ANSWERER_TEMPLATE_TEXT).toContain(SKIP_LOCAL_WRAPPER_ACTION_NAMES.RunStoredQuery);
         expect(SKIP_DATA_ANSWERER_TEMPLATE_TEXT).toContain(SKIP_LOCAL_WRAPPER_ACTION_NAMES.GetRecords);

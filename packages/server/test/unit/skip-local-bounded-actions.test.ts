@@ -14,9 +14,20 @@ const { mockRunAction, mockActions, mockQueryEngine, catalogMockState } = vi.hoi
         { ID: 'act-adhoc', Name: 'Run Ad-hoc Query' },
     ],
     mockQueryEngine: {
-        Queries: [] as Array<{ ID: string; Name: string; CategoryID?: string | null; SQL?: string }>,
+        Config: vi.fn(async (_forceRefresh?: boolean, _contextUser?: UserInfo) => true),
+        Queries: [] as Array<{
+            ID: string;
+            Name: string;
+            CategoryID?: string | null;
+            CategoryPath?: string | null;
+            SQL?: string;
+            UsesTemplate?: boolean;
+            QueryParameters?: unknown[];
+        }>,
         QueryEntities: [] as Array<{ QueryID: string; EntityID?: string; Entity?: string }>,
-        GetQueryFields: vi.fn((_queryId: string) => [] as Array<{ SourceEntityID?: string; SourceEntity?: string; SourceFieldName?: string }>),
+        GetQueryFields: vi.fn(
+            (_queryId: string) => [] as Array<{ SourceEntityID?: string; SourceEntity?: string; SourceFieldName?: string }>,
+        ),
     },
     catalogMockState: {
         rules: { SchemaRules: [], EntityRules: [], FieldRules: [] } as EntityCatalogRuleSet,
@@ -31,6 +42,7 @@ vi.mock('../../src/skip-settings.js', () => ({
 
 vi.mock('../../src/skip-service-user.js', () => ({
     FindSkipServiceUser: vi.fn(() => ({ ID: 'svc-1' }) as unknown as UserInfo),
+    SKIP_SERVICE_EMAIL: 'skip-service@skip.internal',
 }));
 
 vi.mock('../../src/entity-catalog-rules.js', async (importOriginal) => {
@@ -48,7 +60,7 @@ vi.mock('@memberjunction/core', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@memberjunction/core')>();
     const MockMetadata = vi.fn();
     Object.defineProperty(MockMetadata, 'Provider', {
-        get: () => ({ Entities: catalogMockState.entities }),
+        get: () => ({ Entities: catalogMockState.entities, PlatformKey: 'sqlserver' }),
         configurable: true,
     });
     return {
@@ -60,6 +72,9 @@ vi.mock('@memberjunction/core', async (importOriginal) => {
 vi.mock('@memberjunction/core-entities', () => ({
     QueryEngine: {
         Instance: mockQueryEngine,
+    },
+    ViewInfo: {
+        GetViewEntity: vi.fn(),
     },
 }));
 
@@ -84,6 +99,7 @@ import {
     SkipLocalRunAdHocQueryAction,
     SkipLocalRunStoredQueryAction,
 } from '../../src/actions/skip-local-bounded-actions.js';
+import { ResetCatalogExclusionIndexCache } from '../../src/sql-catalog-guard.js';
 
 function makeParams(params: Array<{ Name: string; Type: 'Input' | 'Output' | 'Both'; Value: unknown }>): RunActionParams {
     return {
@@ -93,6 +109,20 @@ function makeParams(params: Array<{ Name: string; Type: 'Input' | 'Output' | 'Bo
         Filters: [],
     } as unknown as RunActionParams;
 }
+
+const DEFAULT_MEMBERS_ENTITY = {
+    ID: 'ent-mem',
+    Name: 'Members',
+    SchemaName: 'dbo',
+    BaseTable: 'Member',
+    BaseView: 'vwMembers',
+    ScopeDefault: 'All',
+    Fields: [
+        { ID: 'fld-mem-id', Name: 'ID', ScopeDefault: 'All' },
+        { ID: 'fld-mem-notes', Name: 'Notes', ScopeDefault: 'All' },
+        { ID: 'fld-mem-desc', Name: 'Description', ScopeDefault: 'All' },
+    ],
+} as unknown as EntityInfo;
 
 /**
  * Mirrors MJ 6.1.6 `RunStoredQueryAction` / `RunAdhocQueryAction` output shape:
@@ -169,10 +199,20 @@ function simulateMJQueryActionResult(
 describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        ResetCatalogExclusionIndexCache();
         catalogMockState.rules = { SchemaRules: [], EntityRules: [], FieldRules: [] };
         catalogMockState.error = null;
-        catalogMockState.entities = [];
-        mockQueryEngine.Queries = [];
+        catalogMockState.entities = [DEFAULT_MEMBERS_ENTITY];
+        mockQueryEngine.Config.mockReset();
+        mockQueryEngine.Config.mockResolvedValue(true);
+        mockQueryEngine.Queries = [
+            {
+                ID: 'q-active-members',
+                Name: 'ActiveMembers',
+                SQL: 'SELECT ID, Notes FROM dbo.vwMembers',
+                UsesTemplate: false,
+            },
+        ];
         mockQueryEngine.QueryEntities = [];
         mockQueryEngine.GetQueryFields.mockReturnValue([]);
         currentSettings = {
@@ -429,7 +469,7 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
         expect(original[0].A.length).toBe(80);
     });
 
-    describe('Catalog exclusion enforcement in Skip Local wrapper actions (#24 / #67)', () => {
+    describe('Catalog exclusion enforcement in Skip Local wrapper actions (#24 / #67 / #86)', () => {
         const mockEmployees = {
             ID: 'ent-emp',
             Name: 'Employees',
@@ -439,8 +479,22 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
             ScopeDefault: 'All',
             Fields: [
                 { ID: 'fld-id', Name: 'ID', ScopeDefault: 'All' },
+                { ID: 'fld-dept', Name: 'DepartmentID', ScopeDefault: 'All' },
                 { ID: 'fld-name', Name: 'FullName', ScopeDefault: 'All' },
                 { ID: 'fld-salary', Name: 'Salary', ScopeDefault: 'All' },
+            ],
+        } as unknown as EntityInfo;
+
+        const mockDepartments = {
+            ID: 'ent-dept',
+            Name: 'Departments',
+            SchemaName: 'hr',
+            BaseTable: 'Department',
+            BaseView: 'vwDepartments',
+            ScopeDefault: 'All',
+            Fields: [
+                { ID: 'fld-did', Name: 'ID', ScopeDefault: 'All' },
+                { ID: 'fld-dname', Name: 'Name', ScopeDefault: 'All' },
             ],
         } as unknown as EntityInfo;
 
@@ -455,7 +509,8 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
         } as unknown as EntityInfo;
 
         beforeEach(() => {
-            catalogMockState.entities = [mockEmployees, mockPayroll];
+            ResetCatalogExclusionIndexCache();
+            catalogMockState.entities = [mockEmployees, mockDepartments, mockPayroll];
             catalogMockState.rules = {
                 SchemaRules: [],
                 EntityRules: [{ EntityID: 'ent-pay', IsIncluded: false }],
@@ -473,6 +528,30 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
             expect(mockRunAction).not.toHaveBeenCalled();
         });
 
+        it('fails closed across all 3 wrappers when entity metadata is empty/unloaded', async () => {
+            catalogMockState.entities = [];
+
+            const adHocRes = await new SkipLocalRunAdHocQueryAction().Run(
+                makeParams([{ Name: 'Query', Type: 'Input', Value: 'SELECT ID FROM hr.vwPayrollRuns' }]),
+            );
+            expect(adHocRes.Success).toBe(false);
+            expect(adHocRes.ResultCode).toBe('METADATA_UNAVAILABLE');
+
+            const storedRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'ActiveMembers' }]),
+            );
+            expect(storedRes.Success).toBe(false);
+            expect(storedRes.ResultCode).toBe('METADATA_UNAVAILABLE');
+
+            const recordsRes = await new SkipLocalGetRecordsAction().Run(
+                makeParams([{ Name: 'EntityName', Type: 'Input', Value: 'Payroll Runs' }]),
+            );
+            expect(recordsRes.Success).toBe(false);
+            expect(recordsRes.ResultCode).toBe('METADATA_UNAVAILABLE');
+
+            expect(mockRunAction).not.toHaveBeenCalled();
+        });
+
         it('refuses Get Records on an excluded entity', async () => {
             const res = await new SkipLocalGetRecordsAction().Run(
                 makeParams([{ Name: 'EntityName', Type: 'Input', Value: 'Payroll Runs' }]),
@@ -482,7 +561,7 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
             expect(mockRunAction).not.toHaveBeenCalled();
         });
 
-        it('refuses Get Records when Filter or OrderBy references an excluded field or excluded relation', async () => {
+        it('refuses Get Records when Filter or OrderBy references an excluded field, excluded relation, or cross-entity excluded field subquery', async () => {
             const byField = await new SkipLocalGetRecordsAction().Run(
                 makeParams([
                     { Name: 'EntityName', Type: 'Input', Value: 'Employees' },
@@ -500,6 +579,19 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
             );
             expect(byRel.Success).toBe(false);
             expect(byRel.ResultCode).toBe('ENTITY_EXCLUDED');
+
+            const byCrossEntitySubquery = await new SkipLocalGetRecordsAction().Run(
+                makeParams([
+                    { Name: 'EntityName', Type: 'Input', Value: 'Departments' },
+                    {
+                        Name: 'Filter',
+                        Type: 'Input',
+                        Value: 'ID IN (SELECT DepartmentID FROM hr.vwEmployees WHERE Salary > 900000)',
+                    },
+                ]),
+            );
+            expect(byCrossEntitySubquery.Success).toBe(false);
+            expect(byCrossEntitySubquery.ResultCode).toBe('FIELD_EXCLUDED');
             expect(mockRunAction).not.toHaveBeenCalled();
         });
 
@@ -522,46 +614,172 @@ describe('Skip Local thin bounded wrapper actions (#67 L4)', () => {
             expect(rawRows[0].Salary).toBe(250000);
         });
 
-        it('refuses Run Stored Query when the stored query references an excluded entity or field', async () => {
-            mockQueryEngine.Queries = [
-                { ID: 'q-pay', Name: 'PayrollSummary', SQL: 'SELECT * FROM hr.vwPayrollRuns' },
-                { ID: 'q-sal', Name: 'EmpComp', SQL: 'SELECT ID, Salary FROM hr.vwEmployees' },
+        it('refuses Run Ad-hoc Query for excluded relations, excluded fields, wildcards (SELECT *, alias.*, JOIN e.*), non-entity views, and unparseable SQL', async () => {
+            const cases: Array<{ label: string; sql: string; expectedCode: string }> = [
+                {
+                    label: 'excluded relation',
+                    sql: 'SELECT ID FROM hr.vwPayrollRuns',
+                    expectedCode: 'ENTITY_EXCLUDED',
+                },
+                {
+                    label: 'bracketed excluded relation',
+                    sql: 'SELECT ID FROM [hr].[vwPayrollRuns]',
+                    expectedCode: 'ENTITY_EXCLUDED',
+                },
+                {
+                    label: 'direct excluded field',
+                    sql: 'SELECT ID, Salary FROM hr.vwEmployees',
+                    expectedCode: 'FIELD_EXCLUDED',
+                },
+                {
+                    label: 'unqualified SELECT * on entity with excluded field',
+                    sql: 'SELECT * FROM hr.vwEmployees',
+                    expectedCode: 'FIELD_EXCLUDED',
+                },
+                {
+                    label: 'aliased SELECT e.* on entity with excluded field',
+                    sql: 'SELECT e.* FROM hr.vwEmployees e',
+                    expectedCode: 'FIELD_EXCLUDED',
+                },
+                {
+                    label: 'JOIN with aliased e.* on entity with excluded field',
+                    sql: 'SELECT d.Name, e.* FROM hr.vwDepartments d JOIN hr.vwEmployees e ON d.ID = e.DepartmentID',
+                    expectedCode: 'FIELD_EXCLUDED',
+                },
+                {
+                    label: 'non-entity database view',
+                    sql: 'SELECT ID, Salary FROM hr.vwEmployeeComp',
+                    expectedCode: 'ENTITY_EXCLUDED',
+                },
+                {
+                    label: 'unparseable SQL while exclusions exist',
+                    sql: 'SELECT FROM WHERE (',
+                    expectedCode: 'CATALOG_ACCESS_DENIED',
+                },
             ];
-            mockQueryEngine.QueryEntities = [
-                { QueryID: 'q-pay', EntityID: 'ent-pay', Entity: 'Payroll Runs' },
-                { QueryID: 'q-sal', EntityID: 'ent-emp', Entity: 'Employees' },
-            ];
-            mockQueryEngine.GetQueryFields.mockImplementation((id: string) =>
-                id === 'q-sal' ? [{ SourceEntityID: 'ent-emp', SourceEntity: 'Employees', SourceFieldName: 'Salary' }] : [],
-            );
 
-            const payRes = await new SkipLocalRunStoredQueryAction().Run(
-                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'PayrollSummary' }]),
-            );
-            expect(payRes.Success).toBe(false);
-            expect(payRes.ResultCode).toBe('ENTITY_EXCLUDED');
-
-            const salRes = await new SkipLocalRunStoredQueryAction().Run(
-                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'EmpComp' }]),
-            );
-            expect(salRes.Success).toBe(false);
-            expect(salRes.ResultCode).toBe('FIELD_EXCLUDED');
+            for (const c of cases) {
+                const res = await new SkipLocalRunAdHocQueryAction().Run(
+                    makeParams([{ Name: 'Query', Type: 'Input', Value: c.sql }]),
+                );
+                expect(res.Success, `Expected refusal for ${c.label}`).toBe(false);
+                expect(res.ResultCode, `Unexpected code for ${c.label}`).toBe(c.expectedCode);
+            }
             expect(mockRunAction).not.toHaveBeenCalled();
         });
 
-        it('refuses Run Ad-hoc Query when SQL references an excluded relation or excluded field', async () => {
-            const relRes = await new SkipLocalRunAdHocQueryAction().Run(
-                makeParams([{ Name: 'Query', Type: 'Input', Value: 'SELECT ID FROM hr.vwPayrollRuns' }]),
+        it('allows Run Ad-hoc Query selecting only included columns from an included entity', async () => {
+            mockRunAction.mockImplementation(async (call: { Params: ActionParam[] }) =>
+                simulateMJQueryActionResult(call, [{ ID: 1, FullName: 'Ada' }], '# Query Results'),
             );
-            expect(relRes.Success).toBe(false);
-            expect(relRes.ResultCode).toBe('ENTITY_EXCLUDED');
 
-            const fieldRes = await new SkipLocalRunAdHocQueryAction().Run(
-                makeParams([{ Name: 'Query', Type: 'Input', Value: 'SELECT ID, Salary FROM hr.vwEmployees' }]),
+            const res = await new SkipLocalRunAdHocQueryAction().Run(
+                makeParams([{ Name: 'Query', Type: 'Input', Value: 'SELECT ID, FullName FROM hr.vwEmployees' }]),
             );
-            expect(fieldRes.Success).toBe(false);
-            expect(fieldRes.ResultCode).toBe('FIELD_EXCLUDED');
+            expect(res.Success).toBe(true);
+            expect(mockRunAction).toHaveBeenCalledTimes(1);
+        });
+
+        it('refuses Run Stored Query via AST inspection for SELECT * without QueryFields source entity, aliased excluded column without metadata, JOIN e.*, non-entity views, templated SQL, and unparseable SQL', async () => {
+            mockQueryEngine.Queries = [
+                { ID: 'q-pay', Name: 'PayrollSummary', SQL: 'SELECT ID FROM hr.vwPayrollRuns' },
+                { ID: 'q-star', Name: 'AllEmployees', SQL: 'SELECT * FROM hr.vwEmployees' },
+                { ID: 'q-alias-col', Name: 'EmpPay', SQL: 'SELECT e.ID, e.Salary AS Pay FROM hr.vwEmployees e' },
+                {
+                    ID: 'q-join-star',
+                    Name: 'DeptEmpStar',
+                    SQL: 'SELECT d.Name, e.* FROM hr.vwDepartments d JOIN hr.vwEmployees e ON d.ID = e.DepartmentID',
+                },
+                { ID: 'q-raw-view', Name: 'CompView', SQL: 'SELECT ID, Salary FROM hr.vwEmployeeComp' },
+                {
+                    ID: 'q-templated',
+                    Name: 'TemplatedComp',
+                    SQL: 'SELECT e.ID, e.Salary FROM hr.vwEmployees e WHERE e.ID > {{ minId | sqlNumber }}',
+                    UsesTemplate: true,
+                    QueryParameters: [{ Name: 'minId', Type: 'number', IsRequired: false, DefaultValue: '1' }],
+                },
+                { ID: 'q-bad-sql', Name: 'BrokenSQL', SQL: 'SELECT FROM WHERE (' },
+            ];
+            // QueryEntities is empty and QueryFields either lacks source entity mapping or is empty
+            mockQueryEngine.QueryEntities = [];
+            mockQueryEngine.GetQueryFields.mockImplementation((id: string) =>
+                id === 'q-star' ? [{ SourceEntityID: undefined, SourceEntity: undefined, SourceFieldName: 'Salary' }] : [],
+            );
+
+            const cases: Array<{ queryName: string; expectedCode: string; extraParams?: Array<{ Name: string; Type: 'Input'; Value: unknown }> }> = [
+                { queryName: 'PayrollSummary', expectedCode: 'ENTITY_EXCLUDED' },
+                { queryName: 'AllEmployees', expectedCode: 'FIELD_EXCLUDED' },
+                { queryName: 'EmpPay', expectedCode: 'FIELD_EXCLUDED' },
+                { queryName: 'DeptEmpStar', expectedCode: 'FIELD_EXCLUDED' },
+                { queryName: 'CompView', expectedCode: 'ENTITY_EXCLUDED' },
+                {
+                    queryName: 'TemplatedComp',
+                    expectedCode: 'FIELD_EXCLUDED',
+                    extraParams: [{ Name: 'Parameters', Type: 'Input', Value: '{"minId": 5}' }],
+                },
+                { queryName: 'BrokenSQL', expectedCode: 'CATALOG_ACCESS_DENIED' },
+            ];
+
+            for (const c of cases) {
+                const res = await new SkipLocalRunStoredQueryAction().Run(
+                    makeParams([
+                        { Name: 'QueryName', Type: 'Input', Value: c.queryName },
+                        ...(c.extraParams ?? []),
+                    ]),
+                );
+                expect(res.Success, `Expected refusal for stored query ${c.queryName}`).toBe(false);
+                expect(res.ResultCode, `Unexpected code for stored query ${c.queryName}`).toBe(c.expectedCode);
+            }
             expect(mockRunAction).not.toHaveBeenCalled();
+        });
+
+        it('loads QueryEngine on demand and fails closed when QueryEngine cache is empty, fails to load, or stored query is unknown', async () => {
+            // 1. Empty QueryEngine cache after Config(false) + force-refresh Config(true)
+            mockQueryEngine.Queries = [];
+            const emptyRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'UnknownQuery' }]),
+            );
+            expect(emptyRes.Success).toBe(false);
+            expect(emptyRes.ResultCode).toBe('QUERY_CATALOG_UNAVAILABLE');
+            expect(mockQueryEngine.Config).toHaveBeenCalledWith(false, expect.anything());
+            expect(mockQueryEngine.Config).toHaveBeenCalledWith(true, expect.anything());
+
+            // 2. Populated QueryEngine, unknown query name -> QUERY_NOT_FOUND
+            mockQueryEngine.Config.mockClear();
+            mockQueryEngine.Queries = [
+                { ID: 'q-safe', Name: 'EmployeeDirectory', SQL: 'SELECT ID, FullName FROM hr.vwEmployees' },
+            ];
+            const missingRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'NonExistentQuery' }]),
+            );
+            expect(missingRes.Success).toBe(false);
+            expect(missingRes.ResultCode).toBe('QUERY_NOT_FOUND');
+
+            // 3. QueryEngine.Config throws -> QUERY_CATALOG_UNAVAILABLE
+            mockQueryEngine.Config.mockRejectedValueOnce(new Error('QueryEngine load failed'));
+            const errRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'EmployeeDirectory' }]),
+            );
+            expect(errRes.Success).toBe(false);
+            expect(errRes.ResultCode).toBe('QUERY_CATALOG_UNAVAILABLE');
+            expect(mockRunAction).not.toHaveBeenCalled();
+
+            // 4. Lazy load succeeds: Queries initially empty, populated when Config(false) runs
+            mockQueryEngine.Queries = [];
+            mockQueryEngine.Config.mockImplementationOnce(async () => {
+                mockQueryEngine.Queries = [
+                    { ID: 'q-safe', Name: 'EmployeeDirectory', SQL: 'SELECT ID, FullName FROM hr.vwEmployees' },
+                ];
+                return true;
+            });
+            mockRunAction.mockImplementation(async (call: { Params: ActionParam[] }) =>
+                simulateMJQueryActionResult(call, [{ ID: 1, FullName: 'Ada' }]),
+            );
+            const loadedRes = await new SkipLocalRunStoredQueryAction().Run(
+                makeParams([{ Name: 'QueryName', Type: 'Input', Value: 'EmployeeDirectory' }]),
+            );
+            expect(loadedRes.Success).toBe(true);
+            expect(mockRunAction).toHaveBeenCalledTimes(1);
         });
     });
 });

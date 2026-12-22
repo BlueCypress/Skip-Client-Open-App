@@ -79,10 +79,35 @@ import { AIEngine } from '@memberjunction/aiengine';
 import { CopyScalarsAndArrays, UUIDsEqual, MJGlobal, MJEvent, MJEventType } from '@memberjunction/global';
 import mssql from 'mssql';
 
+function hasConfiguredCatalogExclusions(
+    rules: EntityCatalogRuleSet,
+    entitiesToSend?: ReturnType<typeof getSkipConfig>['entitiesToSend'],
+): boolean {
+    return (
+        rules.SchemaRules.some((r) => !r.IsIncluded) ||
+        rules.EntityRules.some((r) => !r.IsIncluded) ||
+        rules.FieldRules.some((r) => !r.IsIncluded) ||
+        (entitiesToSend?.excludeSchemas?.length ?? 0) > 0
+    );
+}
+
+function buildIdentifierPatterns(tokens: Iterable<string>): RegExp[] {
+    const patterns: RegExp[] = [];
+    for (const raw of tokens) {
+        const token = raw.trim();
+        if (!token) continue;
+        patterns.push(
+            new RegExp(`(?:^|[^\\w$])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\w$])`, 'i'),
+        );
+    }
+    return patterns;
+}
+
 /**
- * Filters a {@link SkipCanonMetadata} payload against instance entity catalog rules (#24) so
- * concepts, edges, alternate base views, and rendered prose referencing excluded entities are
- * omitted before being sent to Skip.
+ * Filters a {@link SkipCanonMetadata} payload against instance entity & field catalog rules (#24)
+ * so concepts, edges, alternate base views, and rendered prose referencing excluded entities or
+ * excluded fields are omitted before being sent to Skip. Fails closed when exclusion rules are
+ * configured and entity metadata is not yet loaded.
  */
 export function FilterCanonMetadataByCatalogRules(
     canon: SkipCanonMetadata | undefined,
@@ -90,44 +115,80 @@ export function FilterCanonMetadataByCatalogRules(
     rules: EntityCatalogRuleSet,
     entitiesToSend?: ReturnType<typeof getSkipConfig>['entitiesToSend'],
 ): SkipCanonMetadata | undefined {
-    if (!canon || entities.length === 0) {
+    if (!canon) {
         return canon;
+    }
+
+    if (entities.length === 0) {
+        return hasConfiguredCatalogExclusions(rules, entitiesToSend) ? undefined : canon;
     }
 
     const excludedEntityIds = new Set<string>();
     const excludedEntityNames = new Set<string>();
-    const excludedTextTokens: string[] = [];
+    const excludedFieldIds = new Set<string>();
+    const excludedTextTokens = new Set<string>();
 
     for (const entity of entities) {
         if (!EvaluateEntityInclusion(entity, rules, entitiesToSend).Included) {
             if (entity.ID) excludedEntityIds.add(entity.ID.toLowerCase());
-            if (entity.Name) {
+            if (entity.Name?.trim()) {
                 excludedEntityNames.add(entity.Name.trim().toLowerCase());
-                excludedTextTokens.push(entity.Name.trim());
+                excludedTextTokens.add(entity.Name.trim());
             }
-            if (entity.BaseTable) excludedTextTokens.push(entity.BaseTable.trim());
-            if (entity.BaseView) excludedTextTokens.push(entity.BaseView.trim());
+            if (entity.BaseTable?.trim()) excludedTextTokens.add(entity.BaseTable.trim());
+            if (entity.BaseView?.trim()) excludedTextTokens.add(entity.BaseView.trim());
+            continue;
+        }
+
+        const entityName = entity.Name?.trim() ?? '';
+        const baseView = entity.BaseView?.trim() ?? '';
+        const baseTable = entity.BaseTable?.trim() ?? '';
+        for (const field of entity.Fields ?? []) {
+            if (EvaluateFieldInclusion(field, rules).Included) continue;
+            if (field.ID) excludedFieldIds.add(field.ID.toLowerCase());
+            const fieldName = field.Name?.trim();
+            if (fieldName) {
+                excludedTextTokens.add(fieldName);
+                if (entityName) excludedTextTokens.add(`${entityName}.${fieldName}`);
+                if (baseView) excludedTextTokens.add(`${baseView}.${fieldName}`);
+                if (baseTable) excludedTextTokens.add(`${baseTable}.${fieldName}`);
+            }
+            const displayName = (field as { DisplayName?: string | null }).DisplayName?.trim();
+            if (displayName && displayName.toLowerCase() !== fieldName?.toLowerCase()) {
+                excludedTextTokens.add(displayName);
+            }
         }
     }
 
-    if (excludedEntityIds.size === 0 && excludedEntityNames.size === 0) {
+    if (
+        excludedEntityIds.size === 0 &&
+        excludedEntityNames.size === 0 &&
+        excludedFieldIds.size === 0 &&
+        excludedTextTokens.size === 0
+    ) {
         return canon;
     }
 
-    const tokenPatterns = excludedTextTokens
-        .filter((t) => t.length > 0)
-        .map((t) => new RegExp(`(?:^|[^\\w$])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\w$])`, 'i'));
-    const mentionsExcludedEntity = (text: string | null | undefined): boolean => {
+    const tokenPatterns = buildIdentifierPatterns(excludedTextTokens);
+    const mentionsExcludedReference = (text: string | null | undefined): boolean => {
         if (!text) return false;
         return tokenPatterns.some((re) => re.test(text));
     };
 
     const droppedConceptIds = new Set<string>();
+    const droppedConceptTokens = new Set<string>();
     const filteredConcepts = canon.concepts.filter((c) => {
         const ownerExcluded = Boolean(c.ownerEntityName && excludedEntityNames.has(c.ownerEntityName.trim().toLowerCase()));
-        const textExcluded = mentionsExcludedEntity(c.definition) || mentionsExcludedEntity(c.name) || mentionsExcludedEntity(c.displayName);
+        const textExcluded =
+            mentionsExcludedReference(c.definition) ||
+            mentionsExcludedReference(c.antiDefinition) ||
+            mentionsExcludedReference(c.name) ||
+            mentionsExcludedReference(c.displayName) ||
+            Boolean(c.synonyms?.some((syn) => mentionsExcludedReference(syn)));
         if (ownerExcluded || textExcluded) {
             if (c.id) droppedConceptIds.add(c.id.toLowerCase());
+            if (c.name?.trim()) droppedConceptTokens.add(c.name.trim());
+            if (c.displayName?.trim()) droppedConceptTokens.add(c.displayName.trim());
             return false;
         }
         return true;
@@ -136,28 +197,54 @@ export function FilterCanonMetadataByCatalogRules(
     const filteredEdges = canon.edges.filter((e) => {
         if (e.sourceEntityName && excludedEntityNames.has(e.sourceEntityName.trim().toLowerCase())) return false;
         if (e.targetEntityName && excludedEntityNames.has(e.targetEntityName.trim().toLowerCase())) return false;
-        if (e.sourceRecordID && (droppedConceptIds.has(e.sourceRecordID.toLowerCase()) || excludedEntityIds.has(e.sourceRecordID.toLowerCase()))) {
+        if (
+            e.sourceRecordID &&
+            (droppedConceptIds.has(e.sourceRecordID.toLowerCase()) ||
+                excludedEntityIds.has(e.sourceRecordID.toLowerCase()) ||
+                excludedFieldIds.has(e.sourceRecordID.toLowerCase()))
+        ) {
             return false;
         }
-        if (e.targetRecordID && (droppedConceptIds.has(e.targetRecordID.toLowerCase()) || excludedEntityIds.has(e.targetRecordID.toLowerCase()))) {
+        if (
+            e.targetRecordID &&
+            (droppedConceptIds.has(e.targetRecordID.toLowerCase()) ||
+                excludedEntityIds.has(e.targetRecordID.toLowerCase()) ||
+                excludedFieldIds.has(e.targetRecordID.toLowerCase()))
+        ) {
             return false;
         }
-        if (mentionsExcludedEntity(e.rationale)) return false;
+        if (mentionsExcludedReference(e.rationale) || mentionsExcludedReference(e.predicate)) return false;
         return true;
     });
 
     const filteredAbvs = (canon.alternateBaseViews ?? []).filter((abv) => {
         if (abv.entityID && excludedEntityIds.has(abv.entityID.toLowerCase())) return false;
         if (abv.entityName && excludedEntityNames.has(abv.entityName.trim().toLowerCase())) return false;
-        if (mentionsExcludedEntity(abv.viewName)) return false;
+        if (
+            mentionsExcludedReference(abv.viewName) ||
+            mentionsExcludedReference(abv.name) ||
+            mentionsExcludedReference(abv.description) ||
+            mentionsExcludedReference(abv.filterSummary)
+        ) {
+            return false;
+        }
         return true;
     });
 
     const filteredAmbiguous = (canon.ambiguousCandidates ?? []).filter((cand) => {
         if (cand.conceptId && droppedConceptIds.has(cand.conceptId.toLowerCase())) return false;
-        if (mentionsExcludedEntity(cand.name)) return false;
+        if (mentionsExcludedReference(cand.name) || mentionsExcludedReference(cand.term)) {
+            if (cand.name?.trim()) droppedConceptTokens.add(cand.name.trim());
+            return false;
+        }
         return true;
     });
+
+    const droppedConceptPatterns = buildIdentifierPatterns(droppedConceptTokens);
+    const mentionsDroppedConcept = (text: string | null | undefined): boolean => {
+        if (!text || droppedConceptPatterns.length === 0) return false;
+        return droppedConceptPatterns.some((re) => re.test(text));
+    };
 
     const anythingDropped =
         filteredConcepts.length !== canon.concepts.length ||
@@ -166,20 +253,22 @@ export function FilterCanonMetadataByCatalogRules(
         filteredAmbiguous.length !== (canon.ambiguousCandidates?.length ?? 0);
 
     const domainDocument =
-        canon.domainDocument && !anythingDropped && !mentionsExcludedEntity(canon.domainDocument)
+        canon.domainDocument && !anythingDropped && !mentionsExcludedReference(canon.domainDocument)
             ? canon.domainDocument
             : undefined;
 
     let renderedPromptNote = canon.renderedPromptNote;
-    if (renderedPromptNote && (anythingDropped || mentionsExcludedEntity(renderedPromptNote))) {
+    if (renderedPromptNote && (anythingDropped || mentionsExcludedReference(renderedPromptNote))) {
         const safeLines = renderedPromptNote
             .split('\n')
-            .filter((line) => !mentionsExcludedEntity(line));
+            .filter((line) => !mentionsExcludedReference(line) && !mentionsDroppedConcept(line));
         renderedPromptNote = safeLines.join('\n').trim() || undefined;
     }
 
     const disambiguationPrompt =
-        canon.disambiguationPrompt && !mentionsExcludedEntity(canon.disambiguationPrompt)
+        canon.disambiguationPrompt &&
+        !mentionsExcludedReference(canon.disambiguationPrompt) &&
+        !mentionsDroppedConcept(canon.disambiguationPrompt)
             ? canon.disambiguationPrompt
             : undefined;
 
@@ -193,12 +282,14 @@ export function FilterCanonMetadataByCatalogRules(
         return undefined;
     }
 
-    const resolutionStatus =
-        canon.resolvedViaContextResolver &&
-        canon.resolutionStatus === 'Matched' &&
-        filteredConcepts.length === 0
-            ? 'NO_MATCH'
-            : canon.resolutionStatus;
+    let resolutionStatus = canon.resolutionStatus;
+    if (canon.resolvedViaContextResolver) {
+        if (resolutionStatus === 'Matched' && filteredConcepts.length === 0) {
+            resolutionStatus = 'NO_MATCH';
+        } else if (resolutionStatus === 'AMBIGUOUS_CONCEPT' && filteredAmbiguous.length === 0) {
+            resolutionStatus = 'NO_MATCH';
+        }
+    }
 
     return {
         ...canon,
