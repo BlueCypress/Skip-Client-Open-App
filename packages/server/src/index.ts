@@ -31,6 +31,7 @@ export * from './skip-sdk.js';
 export * from './skip-agent.js';
 export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
+export * from './predictive-models.js';
 export * from './query-catalog.js';
 export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';

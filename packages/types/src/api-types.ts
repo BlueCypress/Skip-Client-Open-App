@@ -17,6 +17,7 @@ import type { EntityInfo } from '@memberjunction/core';
 import type { SkipMessage } from './conversation-types.js';
 import type { SkipQueryInfo, SkipQueryCatalogEntry } from './query-types.js';
 import type { SkipAPIRequestAPIKey } from './auth-types.js';
+import type { SkipPublishedModelSummary } from './predictive-model-types.js';
 import type { SkipAPIArtifact, SkipAPIAttachment } from './artifact-types.js';
 import type { SkipAPIAgentNote, SkipAPIAgentNoteType } from './agent-types.js';
 import type { SkipErrorDetail } from './error-types.js';
@@ -265,6 +266,13 @@ export class SkipAPIRequest {
     skipSDKVersion?: string;
 
     /**
+     * Compact catalog of published Predictive Studio models with active scoring bindings on the
+     * client MJ instance. Sent when the client advertises `SkipClientCapability.PredictiveModels`
+     * and at least one published model exists.
+     */
+    publishedModels?: SkipPublishedModelSummary[];
+
+    /**
      * Client-configured data-sharing level governing what client data Skip's AI may see (#69 / Skip-Brain#758).
      * Defaults to `'schema-profiles-and-sample-rows'` when omitted (older clients).
      */
@@ -301,6 +309,11 @@ export const SkipClientCapability = {
     ArtifactDirective: 'artifactDirective',
     /** The client sends uploaded files and other agents' artifacts on `SkipAPIRequest.attachments` and supports `GetSkipArtifactContent`. */
     ConversationAttachments: 'conversationAttachments',
+    /**
+     * This SDK understands the `publishedModels` request field and runs discovery when the client's
+     * MJ instance has Predictive Studio 6.3+ installed (does not imply the client currently has models).
+     */
+    PredictiveModels: 'predictiveModels',
 } as const;
 
 export type SkipClientCapability = typeof SkipClientCapability[keyof typeof SkipClientCapability];

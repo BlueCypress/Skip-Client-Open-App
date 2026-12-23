@@ -93,6 +93,8 @@ type MJEventStream = ReturnType<MJGlobal['GetEventListener']>;
 /** This package's version, sent to Skip as `skipSDKVersion`. */
 const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json').version;
 
+import { LoadPublishedModelSummaries } from './predictive-models.js';
+
 /**
  * Features this SDK acts on, sent to Skip as `clientCapabilities`. `ConversationAttachments` says the
  * request may carry `attachments`; on-demand fetches are offered per attachment (`fetchByReference`),
@@ -102,6 +104,7 @@ const SKIP_SDK_VERSION: string = createRequire(import.meta.url)('../package.json
 const CLIENT_CAPABILITIES: string[] = [
     SkipClientCapability.ArtifactDirective,
     SkipClientCapability.ConversationAttachments,
+    SkipClientCapability.PredictiveModels,
 ];
 
 /**
@@ -710,7 +713,10 @@ export class SkipSDK {
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
             skipSDKVersion: SKIP_SDK_VERSION,
-            dataSharingLevel: baseRequest.dataSharingLevel
+            dataSharingLevel: baseRequest.dataSharingLevel,
+            ...(baseRequest.publishedModels && baseRequest.publishedModels.length > 0
+                ? { publishedModels: baseRequest.publishedModels }
+                : {}),
         };
 
         return request;
@@ -778,6 +784,23 @@ export class SkipSDK {
         const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
             ? await this.buildAgentNotes(contextUser)
             : { notes: [], noteTypes: [] };
+        let publishedModels: SkipAPIRequest['publishedModels'];
+        if (includeEntities) {
+            try {
+                // Pass the exact Skip-exposed entities array (fail-closed when empty, catalog rules already applied)
+                const loaded = await LoadPublishedModelSummaries(
+                    contextUser,
+                    this.Provider,
+                    entities,
+                );
+                if (loaded.length > 0) publishedModels = loaded;
+            } catch (err) {
+                LogError(
+                    `[skip-client] Failed to load Predictive Studio published models for user=${contextUser?.ID ?? 'unknown'} ` +
+                    `(entities=${entities.length}, continuing without publishedModels): ${err instanceof Error ? err.message : String(err)}`,
+                );
+            }
+        }
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -807,6 +830,7 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            publishedModels,
             dataSharingLevel: clientSettings.DataSharingLevel,
             allowUploadedFileReads: clientSettings.AllowUploadedFileReads,
         };
