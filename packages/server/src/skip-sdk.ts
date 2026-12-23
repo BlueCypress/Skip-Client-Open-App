@@ -686,7 +686,7 @@ export class SkipSDK {
         let publishedModels: SkipAPIRequest['publishedModels'];
         if (includeEntities) {
             try {
-                // Pass the exact Skip-exposed entities array (fail-closed when empty, with field exclusions applied)
+                // Pass the exact Skip-exposed entities array (fail-closed when empty)
                 const loaded = await LoadPublishedModelSummaries(
                     contextUser,
                     this.Provider,

@@ -13,8 +13,8 @@ export interface SkipPublishedModelSummary {
     version: number;
     /** Primary key of the parent `MJ: ML Training Pipelines` record. */
     pipelineId: string;
-    /** Serving lifecycle status (`Published` or pre-gate `Unevaluated` with `ServingWhileUnevaluated = 1`). */
-    status: 'Published' | 'Unevaluated';
+    /** Serving lifecycle status — Skip only consumes strictly `Published` models. */
+    status: 'Published';
     /** Primary key of the target `MJ: Entities` record that this model scores. */
     targetEntityId: string;
     /** Display name of the target entity (e.g., `Members`, `Contacts`). */
@@ -25,10 +25,8 @@ export interface SkipPublishedModelSummary {
     targetBaseView?: string;
     /** Single-column primary key field name of the target entity (for 1:1 `RecordID` joins; omitted for composite PKs). */
     targetEntityPrimaryKey?: string;
-    /** Feature name stored in `MJ: Feature Values` / `vwLatestFeatureValues` (`Source = 'Model'`, `Role = 'Champion'`). */
+    /** Feature name stored in `MJ: Latest Feature Values` (current 1:1) and `MJ: Feature Values` (historical trends) with `Source = 'Model'`, `Role = 'Champion'`. */
     featureName: string;
-    /** Optional materialized column on the target entity if the binding writes directly to it. */
-    targetColumn?: string | null;
     /** Scoring binding mode (`OnDemand` or `Scheduled`). */
     mode: 'OnDemand' | 'Scheduled';
     /** ISO timestamp / `AsOfDate` of the most recent completed scoring run, if any. */

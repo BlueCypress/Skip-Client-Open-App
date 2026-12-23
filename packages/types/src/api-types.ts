@@ -268,7 +268,7 @@ export class SkipAPIRequest {
     /**
      * Compact catalog of published Predictive Studio models with active scoring bindings on the
      * client MJ instance. Sent when the client advertises `SkipClientCapability.PredictiveModels`
-     * and at least one servable model exists.
+     * and at least one published model exists.
      */
     publishedModels?: SkipPublishedModelSummary[];
 }

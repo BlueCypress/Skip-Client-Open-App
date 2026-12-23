@@ -8,12 +8,16 @@
  *
  * Schema-aligned with `V202611231001__v6.3.x__PS_Honest_Serving_Schema.sql` (MJ 6.3+):
  * - Schema-version gated via `EntityInfo.Fields` so pre-6.3 instances return `[]` with zero DB queries.
+ * - Strict `Status = 'Published'` only: Skip never surfaces `Unevaluated`, `Draft`, `Validated`,
+ *   or `Archived` models in default autonomous discovery.
+ * - No `TargetColumn` reads/writes: predictions are always read from `MJ: Latest Feature Values`
+ *   (current 1:1 scores) and `MJ: Feature Values` (historical trends) with per-user RLS enforced.
  * - `MLModelScoringBinding.ViewAuthorizationID`: fail-closed per MJ 6.3 semantics — a binding with
  *   no `ViewAuthorizationID` is visible to no user, and a binding with one is included only when
  *   `AuthorizationInfo.UserCanExecute(contextUser)` returns `true`.
- * - Honors Skip Admin's fail-closed entity and field catalog allow-list (`allowedEntities`):
- *   an empty allow-list returns `[]` with zero DB queries, and any `TargetColumn` omitted from
- *   the allowed entity's exposed `Fields` is cleared to `null`.
+ * - Honors Skip Admin's fail-closed entity catalog allow-list (`allowedEntities`):
+ *   an empty allow-list returns `[]` with zero DB queries, and bindings targeting entities outside
+ *   the allow-list are excluded.
  * - Bounds `MJ: ML Scoring Runs` reads strictly to the authorized active bindings (`MaxRows: 1`
  *   per binding, `Status = 'completed' AND Written > 0`, matched on `MLModelScoringBindingID`)
  *   so dry-run, predict, monitoring, and parity runs never become `lastScoredAt`.
@@ -40,7 +44,6 @@ interface MLModelDiscoveryRow {
     Pipeline?: string | null;
     Version: number;
     Status: string;
-    ServingWhileUnevaluated?: boolean | number | null;
     OutputSemantics?: string | null;
     HoldoutMetrics?: string | null;
     Metrics?: string | null;
@@ -54,7 +57,6 @@ interface MLModelScoringBindingDiscoveryRow {
     MLTrainingPipelineID: string;
     TargetEntityID: string | null;
     FeatureName: string;
-    TargetColumn?: string | null;
     Mode: string;
     Status: string;
     ViewAuthorizationID?: string | null;
@@ -149,8 +151,8 @@ function resolveSinglePrimaryKeyName(entity: EntityInfo | undefined): string | u
 }
 
 /**
- * Loads compact summaries of all servable Predictive Studio models with active scoring bindings
- * that `contextUser` is authorized to view and that pass Skip Admin's entity/field allow-list.
+ * Loads compact summaries of strictly `Published` Predictive Studio models with active scoring
+ * bindings that `contextUser` is authorized to view and that pass Skip Admin's entity allow-list.
  *
  * Returns `[]` with zero DB queries when:
  * - `allowedEntities` is supplied and empty (fail-closed), or
@@ -158,7 +160,7 @@ function resolveSinglePrimaryKeyName(entity: EntityInfo | undefined): string | u
  *
  * @param contextUser Active MJ user context (evaluated against each binding's `ViewAuthorizationID`)
  * @param provider Optional metadata/RunView provider
- * @param allowedEntities Optional fail-closed list of Skip-exposed entities (with field exclusions already applied)
+ * @param allowedEntities Optional fail-closed list of Skip-exposed entities
  */
 export async function LoadPublishedModelSummaries(
     contextUser: UserInfo,
@@ -182,7 +184,7 @@ export async function LoadPublishedModelSummaries(
     // Schema-version gate: pre-6.3 (#6517) schemas lack honest-serving model/binding columns
     if (
         !entityHasField(modelsEntity, 'PipelineID') ||
-        !entityHasField(modelsEntity, 'ServingWhileUnevaluated') ||
+        !entityHasField(modelsEntity, 'OutputSemantics') ||
         !entityHasField(bindingsEntity, 'MLTrainingPipelineID') ||
         !entityHasField(bindingsEntity, 'FeatureName') ||
         !entityHasField(bindingsEntity, 'Status') ||
@@ -193,13 +195,12 @@ export async function LoadPublishedModelSummaries(
 
     const rv = new RunView(isRunViewProvider(provider) ? provider : undefined);
 
-    // Step 1: Load servable models and active bindings in one batch.
-    // Boolean ServingWhileUnevaluated is evaluated in JS for SQL Server + PostgreSQL portability.
+    // Step 1: Load strictly Published models and active bindings in one batch.
     const [modelsRes, bindingsRes] = await rv.RunViews(
         [
             {
                 EntityName: ML_MODELS_ENTITY_NAME,
-                ExtraFilter: `Status IN ('Published', 'Unevaluated')`,
+                ExtraFilter: `Status = 'Published'`,
                 ResultType: 'simple' as const,
             },
             {
@@ -216,9 +217,7 @@ export async function LoadPublishedModelSummaries(
     }
 
     const rawModels = (modelsRes.Results ?? []) as MLModelDiscoveryRow[];
-    const models = rawModels.filter(
-        m => m.Status === 'Published' || (m.Status === 'Unevaluated' && isTruthyFlag(m.ServingWhileUnevaluated)),
-    );
+    const models = rawModels.filter(m => m.Status === 'Published');
     const bindings = (bindingsRes.Results ?? []) as MLModelScoringBindingDiscoveryRow[];
 
     if (models.length === 0 || bindings.length === 0) {
@@ -230,19 +229,9 @@ export async function LoadPublishedModelSummaries(
         entityById.set(normalizeId(e.ID), e);
     }
 
-    // Build fail-closed allow-list of entity IDs -> exposed lowercase field names
+    // Build fail-closed allow-list of Skip-exposed entity IDs
     const allowedEntityMap = allowedEntities !== undefined
-        ? new Map<string, { entity: EntityInfo; exposedFields: Set<string> | null }>(
-              allowedEntities.map(e => [
-                  normalizeId(e.ID),
-                  {
-                      entity: e,
-                      exposedFields: Array.isArray(e.Fields) && e.Fields.length > 0
-                          ? new Set(e.Fields.map(f => (f.Name ?? '').trim().toLowerCase()).filter(Boolean))
-                          : null,
-                  },
-              ]),
-          )
+        ? new Map<string, EntityInfo>(allowedEntities.map(e => [normalizeId(e.ID), e]))
         : undefined;
 
     // Index MJ Authorizations by normalized ID for ViewAuthorizationID checks
@@ -251,23 +240,22 @@ export async function LoadPublishedModelSummaries(
         authById.set(normalizeId(a.ID), a);
     }
 
-    // Index servable models by PipelineID (preferring Published over Unevaluated if both appear)
+    // Index published models by PipelineID (preferring higher Version if duplicates ever appear)
     const modelByPipelineId = new Map<string, MLModelDiscoveryRow>();
     for (const m of models) {
         const pipelineKey = normalizeId(m.PipelineID);
         if (!pipelineKey) continue;
         const existing = modelByPipelineId.get(pipelineKey);
-        if (!existing || (existing.Status !== 'Published' && m.Status === 'Published')) {
+        if (!existing || (typeof m.Version === 'number' ? m.Version : 0) > (typeof existing.Version === 'number' ? existing.Version : 0)) {
             modelByPipelineId.set(pipelineKey, m);
         }
     }
 
-    // Filter active bindings to those matching a servable model, passing ViewAuthorizationID, and allowed by Skip Admin
+    // Filter active bindings to those matching a published model, passing ViewAuthorizationID, and allowed by Skip Admin
     const matchedEntries: Array<{
         binding: MLModelScoringBindingDiscoveryRow;
         model: MLModelDiscoveryRow;
         targetEntity: EntityInfo | undefined;
-        targetColumn: string | null;
     }> = [];
 
     for (const b of bindings) {
@@ -282,21 +270,13 @@ export async function LoadPublishedModelSummaries(
 
         const targetIdNorm = normalizeId(b.TargetEntityID);
         let targetEntity = entityById.get(targetIdNorm);
-        let exposedFields: Set<string> | null = null;
         if (allowedEntityMap !== undefined) {
-            const allowedEntry = allowedEntityMap.get(targetIdNorm);
-            if (!allowedEntry) continue;
-            targetEntity = allowedEntry.entity;
-            exposedFields = allowedEntry.exposedFields;
+            const allowedEntity = allowedEntityMap.get(targetIdNorm);
+            if (!allowedEntity) continue;
+            targetEntity = allowedEntity;
         }
 
-        // Respect Skip Admin field-level exclusions on materialized TargetColumn
-        let targetColumn: string | null = b.TargetColumn ? String(b.TargetColumn).trim() || null : null;
-        if (targetColumn && exposedFields && !exposedFields.has(targetColumn.toLowerCase())) {
-            targetColumn = null;
-        }
-
-        matchedEntries.push({ binding: b, model, targetEntity, targetColumn });
+        matchedEntries.push({ binding: b, model, targetEntity });
     }
 
     if (matchedEntries.length === 0) {
@@ -335,7 +315,7 @@ export async function LoadPublishedModelSummaries(
         }
     }
 
-    return matchedEntries.map(({ binding: b, model, targetEntity, targetColumn }) => {
+    return matchedEntries.map(({ binding: b, model, targetEntity }) => {
         const latestRun = latestRunByBindingId.get(normalizeId(b.ID));
         const displayName =
             (typeof model.Pipeline === 'string' && model.Pipeline.trim()) ||
@@ -347,14 +327,13 @@ export async function LoadPublishedModelSummaries(
             name: displayName,
             version: typeof model.Version === 'number' ? model.Version : 1,
             pipelineId: String(b.MLTrainingPipelineID),
-            status: model.Status === 'Published' ? 'Published' : 'Unevaluated',
+            status: 'Published' as const,
             targetEntityId: String(b.TargetEntityID),
             targetEntityName: targetEntity?.Name ?? String(b.TargetEntityID),
             targetSchemaName: targetEntity?.SchemaName,
             targetBaseView: targetEntity?.BaseView,
             ...(targetEntityPrimaryKey ? { targetEntityPrimaryKey } : {}),
             featureName: String(b.FeatureName),
-            targetColumn,
             mode: b.Mode === 'Scheduled' ? 'Scheduled' : 'OnDemand',
             lastScoredAt: toIsoStringOrNull(latestRun?.AsOfDate),
             lastScoredRowCount: typeof latestRun?.Written === 'number' ? latestRun.Written : null,

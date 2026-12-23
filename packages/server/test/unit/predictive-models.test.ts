@@ -44,7 +44,6 @@ const HONEST_MODEL_FIELDS = [
     { Name: 'Pipeline' },
     { Name: 'Version' },
     { Name: 'Status' },
-    { Name: 'ServingWhileUnevaluated' },
     { Name: 'OutputSemantics' },
     { Name: 'HoldoutMetrics' },
 ];
@@ -54,7 +53,6 @@ const HONEST_BINDING_FIELDS = [
     { Name: 'MLTrainingPipelineID' },
     { Name: 'TargetEntityID' },
     { Name: 'FeatureName' },
-    { Name: 'TargetColumn' },
     { Name: 'Mode' },
     { Name: 'Status' },
     { Name: 'ViewAuthorizationID' },
@@ -115,7 +113,7 @@ describe('LoadPublishedModelSummaries', () => {
         expect(await LoadPublishedModelSummaries(mockUser, emptyFieldsProvider)).toEqual([]);
         expect(mockRunViews).not.toHaveBeenCalled();
 
-        // Pre-6.3 schema (lacks FeatureName / ViewAuthorizationID / ServingWhileUnevaluated)
+        // Pre-6.3 schema (lacks OutputSemantics / FeatureName / ViewAuthorizationID)
         const pre63Provider = makeProvider([
             makeEntity({ ID: 'e-models', Name: ML_MODELS_ENTITY_NAME, Fields: [{ Name: 'ID', IsPrimaryKey: true }, { Name: 'PipelineID' }] }),
             makeEntity({ ID: 'e-bindings', Name: ML_SCORING_BINDINGS_ENTITY_NAME, Fields: [{ Name: 'MLModelID' }, { Name: 'TargetEntityID' }] }),
@@ -134,7 +132,7 @@ describe('LoadPublishedModelSummaries', () => {
         expect(mockRunViews).not.toHaveBeenCalled();
     });
 
-    it('enforces MJ 6.3 ViewAuthorizationID semantics, entity/field allow-lists, targetEntityPrimaryKey, and bounded per-binding MLScoringRun reads', async () => {
+    it('enforces strict Published-only status, omits TargetColumn, checks ViewAuthorizationID and entity allow-lists, resolves targetEntityPrimaryKey, and bounds per-binding MLScoringRun reads', async () => {
         const membersEntity = makeEntity({
             ID: 'E-MEMBERS',
             Name: 'Members',
@@ -143,8 +141,6 @@ describe('LoadPublishedModelSummaries', () => {
             Fields: [
                 { Name: 'MemberKey', IsPrimaryKey: true },
                 { Name: 'Name' },
-                { Name: 'UpgradeScore' },
-                // ExcludedScore intentionally omitted from allowed entity fields!
             ],
         });
         const compositeEntity = makeEntity({
@@ -188,6 +184,7 @@ describe('LoadPublishedModelSummaries', () => {
                         OutputSemantics: JSON.stringify({ task: 'classification', adverseClass: 'Churned' }),
                         HoldoutMetrics: JSON.stringify({ auc: 0.871, brier: 0.141 }),
                     },
+                    // EXCLUDED even with ServingWhileUnevaluated=1: Skip only consumes strictly Published models
                     {
                         ID: 'm-2',
                         PipelineID: 'p-2',
@@ -198,37 +195,36 @@ describe('LoadPublishedModelSummaries', () => {
                         ProblemType: 'classification',
                         TargetVariable: 'Upgraded',
                     },
+                    // EXCLUDED: Draft / unserved
                     {
                         ID: 'm-unserved',
                         PipelineID: 'p-3',
                         Pipeline: 'Unserved Draft',
                         Version: 1,
-                        Status: 'Unevaluated',
-                        ServingWhileUnevaluated: false,
+                        Status: 'Draft',
                     },
                 ],
             },
             {
                 Success: true,
                 Results: [
-                    // Included: user holds AUTH_VIEW_PREDICTIONS_ID, entity allowed, ExcludedScore stripped by field rules
+                    // Included: Published model, user holds AUTH_VIEW_PREDICTIONS_ID, entity allowed; TargetColumn ignored
                     {
                         ID: BINDING_1_ID,
                         MLTrainingPipelineID: 'p-1',
                         TargetEntityID: 'e-members',
                         FeatureName: 'churn_risk_score',
-                        TargetColumn: 'ExcludedScore',
+                        TargetColumn: 'LegacyScoreCol',
                         Mode: 'Scheduled',
                         Status: 'Active',
                         ViewAuthorizationID: AUTH_VIEW_PREDICTIONS_ID,
                     },
-                    // Included: Unevaluated + ServingWhileUnevaluated=1, UpgradeScore IS in allowed fields
+                    // EXCLUDED: pipeline p-2 only has an Unevaluated model (strict Published-only)
                     {
                         ID: BINDING_2_ID,
                         MLTrainingPipelineID: 'p-2',
                         TargetEntityID: 'e-members',
                         FeatureName: 'upgrade_propensity',
-                        TargetColumn: 'UpgradeScore',
                         Mode: 'OnDemand',
                         Status: 'Active',
                         ViewAuthorizationID: AUTH_VIEW_PREDICTIONS_ID,
@@ -239,7 +235,6 @@ describe('LoadPublishedModelSummaries', () => {
                         MLTrainingPipelineID: 'p-1',
                         TargetEntityID: 'e-composite',
                         FeatureName: 'composite_churn',
-                        TargetColumn: null,
                         Mode: 'OnDemand',
                         Status: 'Active',
                         ViewAuthorizationID: AUTH_VIEW_PREDICTIONS_ID,
@@ -306,12 +301,8 @@ describe('LoadPublishedModelSummaries', () => {
             },
             {
                 Success: true,
-                Results: [], // no writing runs for BINDING_2_ID yet
-            },
-            {
-                Success: true,
                 Results: [
-                    // Defensive check: even if a zero-written row slipped through, JS ignores it
+                    // Defensive check: even if a zero-written / DryRun row slipped through, JS ignores it
                     {
                         ID: 'r-b3-zero',
                         ModelID: 'm-1',
@@ -326,12 +317,19 @@ describe('LoadPublishedModelSummaries', () => {
         ]);
 
         const summaries = await LoadPublishedModelSummaries(mockUser, provider, [membersEntity, compositeEntity]);
-        expect(summaries).toHaveLength(3);
+        expect(summaries).toHaveLength(2);
+
+        // Verify Call 1 strictly queries Status = 'Published'
+        const firstBatchParams = mockRunViews.mock.calls[0][0] as Array<Record<string, unknown>>;
+        expect(firstBatchParams[0]).toMatchObject({
+            EntityName: ML_MODELS_ENTITY_NAME,
+            ExtraFilter: `Status = 'Published'`,
+        });
 
         // Verify Call 2 bounded MLScoringRun queries per binding with MaxRows=1 and Written > 0
         expect(mockRunViews).toHaveBeenCalledTimes(2);
         const secondBatchParams = mockRunViews.mock.calls[1][0] as Array<Record<string, unknown>>;
-        expect(secondBatchParams).toHaveLength(3);
+        expect(secondBatchParams).toHaveLength(2);
         expect(secondBatchParams[0]).toMatchObject({
             EntityName: ML_SCORING_RUNS_ENTITY_NAME,
             MaxRows: 1,
@@ -351,34 +349,24 @@ describe('LoadPublishedModelSummaries', () => {
             targetBaseView: 'vwMembers',
             targetEntityPrimaryKey: 'MemberKey',
             featureName: 'churn_risk_score',
-            targetColumn: null, // ExcludedScore stripped because not in allowed entity Fields
             mode: 'Scheduled',
             lastScoredAt: '2026-12-10T06:00:00.000Z',
             lastScoredRowCount: 4120,
             outputSemantics: 'task=classification, adverseClass=Churned',
             holdoutMetricsSummary: 'auc=0.871, brier=0.141',
         });
+        expect('targetColumn' in summaries[0]).toBe(false);
 
         expect(summaries[1]).toMatchObject({
-            modelId: 'm-2',
-            name: 'Upgrade Propensity',
-            status: 'Unevaluated',
-            targetEntityPrimaryKey: 'MemberKey',
-            featureName: 'upgrade_propensity',
-            targetColumn: 'UpgradeScore', // Kept because present in allowed entity Fields
-            mode: 'OnDemand',
-            lastScoredAt: null,
-            lastScoredRowCount: null,
-        });
-
-        expect(summaries[2]).toMatchObject({
             modelId: 'm-1',
+            status: 'Published',
             targetEntityName: 'CompositeLinks',
             featureName: 'composite_churn',
             lastScoredAt: null,
             lastScoredRowCount: null,
         });
-        expect('targetEntityPrimaryKey' in summaries[2]).toBe(false);
+        expect('targetEntityPrimaryKey' in summaries[1]).toBe(false);
+        expect('targetColumn' in summaries[1]).toBe(false);
     });
 
     it('returns [] gracefully when RunViews reports failure', async () => {
