@@ -36,9 +36,13 @@ import {
     SKIP_AGENT_ID,
     SKIP_AGENT_PROMPT_SPECS,
     SKIP_ANALYST_TEMPLATE_TEXT,
+    SKIP_COMPONENT_BUILDER_AGENT_ID,
+    SKIP_DATA_ANSWERER_AGENT_ID,
     SKIP_DATA_ANSWERER_TEMPLATE_TEXT,
+    SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS,
     SKIP_LOCAL_WRAPPER_ACTION_NAMES,
     SKIP_LOCAL_WRAPPER_ACTION_SPECS,
+    SKIP_SUB_AGENTS,
 } from '../../src/index.js';
 
 const USER = { ID: '00000000-0000-0000-0000-000000000001' } as unknown as UserInfo;
@@ -577,5 +581,60 @@ describe('Skip Local wrapper seeding and binding reconciliation (@askskip/core)'
 
         const routerSpec = SKIP_AGENT_PROMPT_SPECS.find((s) => s.agentId === SKIP_AGENT_ID);
         expect(routerSpec).toBeDefined();
+    });
+
+    it('assigns SkipLocalSubAgent to the 4 Skip Local sub-agents and reconciles existing null DriverClass rows on upgrade', async () => {
+        const componentBuilder = SKIP_SUB_AGENTS.find((s) => s.id === SKIP_COMPONENT_BUILDER_AGENT_ID);
+        expect(componentBuilder?.driverClass).toBe('SkipProxyAgent');
+
+        const localSubAgents = SKIP_SUB_AGENTS.filter((s) => s.id !== SKIP_COMPONENT_BUILDER_AGENT_ID);
+        expect(localSubAgents).toHaveLength(4);
+        for (const spec of localSubAgents) {
+            expect(spec.driverClass).toBe(SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS);
+        }
+
+        const existingDataAnswerer: MockEntity = {
+            ID: SKIP_DATA_ANSWERER_AGENT_ID,
+            Name: 'Skip: Data Answerer',
+            Status: 'Active',
+            ParentID: SKIP_AGENT_ID,
+            ExposeAsAction: false,
+            InvocationMode: 'Sub-Agent',
+            MessageMode: 'All',
+            ModelSelectionMode: 'Agent',
+            ChatHandlingOption: null,
+            DriverClass: null,
+            TypeID: 'loop-type-id',
+            DefaultArtifactTypeID: 'artifact-type-id',
+            InjectNotes: true,
+            MaxNotesToInject: 10,
+            NoteInjectionStrategy: 'Recent',
+            NewRecord: vi.fn(),
+            Save: vi.fn().mockResolvedValue(true),
+        };
+
+        const { provider } = makeProvider();
+        runViewMock.mockImplementation(async (params: { EntityName: string; ExtraFilter?: string }) => {
+            const filter = params.ExtraFilter ?? '';
+            if (params.EntityName === 'MJ: AI Agents' && filter.includes(SKIP_DATA_ANSWERER_AGENT_ID)) {
+                return { Success: true, Results: [existingDataAnswerer] };
+            }
+            if (params.EntityName === 'MJ: AI Agent Types') {
+                return { Success: true, Results: [{ ID: 'loop-type-id' }] };
+            }
+            if (params.EntityName === 'MJ: AI Agent Categories') {
+                return { Success: true, Results: [{ ID: 'assistant-cat-id' }] };
+            }
+            if (params.EntityName === 'MJ: Artifact Types') {
+                return { Success: true, Results: [{ ID: 'artifact-type-id' }] };
+            }
+            // Omit Prompt Types so ensureSkipPromptsAndActions exits cleanly after agent reconciliation
+            return { Success: true, Results: [] };
+        });
+
+        await ensureSkipRecords(provider, USER, () => {}, undefined);
+
+        expect(existingDataAnswerer.DriverClass).toBe(SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS);
+        expect(existingDataAnswerer.Save).toHaveBeenCalledTimes(1);
     });
 });

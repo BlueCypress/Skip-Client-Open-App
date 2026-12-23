@@ -37,9 +37,10 @@ import { APP_OWNED_SCOPE_PATHS, REQUIRED_SCOPE_PATHS } from './skip-callback-key
 import { markRegistryReconciled } from './registry-reconciler.js';
 import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
 
-// Side-effect imports: ensure SkipProxyAgent's and SkipLocalAgent's @RegisterClass decorators run.
+// Side-effect imports: ensure SkipProxyAgent's, SkipLocalAgent's, and SkipLocalSubAgent's @RegisterClass decorators run.
 import './skip-agent.js';
 import './skip-local-agent.js';
+import './skip-local-sub-agent.js';
 
 /** This package is ESM, so `__dirname` does not exist — derive it from the module URL. */
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));

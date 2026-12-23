@@ -72,6 +72,8 @@ import type { ResolvedSkipRegistryURI } from './skip-config.js';
  */
 const SKIP_REGISTRY_ID = 'B2F8C247-D22E-4991-9A69-0F73954A68D6';
 
+export const SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS = 'SkipLocalSubAgent';
+
 export interface SkipSubAgentSpec {
     id: string;
     name: string;
@@ -94,7 +96,7 @@ export const SKIP_SUB_AGENTS: readonly SkipSubAgentSpec[] = [
         id: SKIP_DATA_ANSWERER_AGENT_ID,
         name: 'Skip: Data Answerer',
         description: 'Answers factual data questions with governed SQL queries and tabular data artifacts.',
-        driverClass: null,
+        driverClass: SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS,
         defaultArtifactType: 'Data',
         executionOrder: 2,
     },
@@ -102,7 +104,7 @@ export const SKIP_SUB_AGENTS: readonly SkipSubAgentSpec[] = [
         id: SKIP_ANALYST_AGENT_ID,
         name: 'Skip: Analyst',
         description: 'Performs multi-step analytical investigations and root-cause analysis over governed entity data.',
-        driverClass: null,
+        driverClass: SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS,
         defaultArtifactType: 'Markdown',
         executionOrder: 3,
     },
@@ -110,7 +112,7 @@ export const SKIP_SUB_AGENTS: readonly SkipSubAgentSpec[] = [
         id: SKIP_SCHEMA_GUIDE_AGENT_ID,
         name: 'Skip: Schema Guide',
         description: 'Explains entity schemas, relationships, canonical views, and governed queries.',
-        driverClass: null,
+        driverClass: SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS,
         defaultArtifactType: 'Markdown',
         executionOrder: 4,
     },
@@ -118,7 +120,7 @@ export const SKIP_SUB_AGENTS: readonly SkipSubAgentSpec[] = [
         id: SKIP_VISUALIZER_AGENT_ID,
         name: 'Skip: Visualizer',
         description: 'Generates quick single-chart SVG visualizations for immediate data exploration.',
-        driverClass: null,
+        driverClass: SKIP_LOCAL_SUB_AGENT_DRIVER_CLASS,
         defaultArtifactType: 'SVG',
         executionOrder: 5,
     },
