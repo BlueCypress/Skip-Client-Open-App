@@ -1,7 +1,7 @@
 {
   "name": "@askskip/types",
   "type": "module",
-  "version": "0.3.11",
+  "version": "0.4.0",
   "description": "Skip AI Assistant types shared between the Skip API, the MJAPI, and MemberJunction Explorer. Extracted from @memberjunction/skip-types into the @askskip scope.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -40,12 +40,12 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@memberjunction/ai-core-plus": "^6.1.5",
-    "@memberjunction/core": "^6.1.5",
-    "@memberjunction/data-context": "^6.1.5",
-    "@memberjunction/global": "^6.1.5",
-    "@memberjunction/interactive-component-types": "^6.1.5",
-    "@memberjunction/sql-dialect": "^6.1.5"
+    "@memberjunction/ai-core-plus": "^6.2.2",
+    "@memberjunction/core": "^6.2.2",
+    "@memberjunction/data-context": "^6.2.2",
+    "@memberjunction/global": "^6.2.2",
+    "@memberjunction/interactive-component-types": "^6.2.2",
+    "@memberjunction/sql-dialect": "^6.2.2"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

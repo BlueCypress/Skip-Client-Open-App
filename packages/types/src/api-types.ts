@@ -18,7 +18,7 @@ import type { SkipMessage } from './conversation-types.js';
 import type { SkipQueryInfo, SkipQueryCatalogEntry } from './query-types.js';
 import type { SkipAPIRequestAPIKey } from './auth-types.js';
 import type { SkipPublishedModelSummary } from './predictive-model-types.js';
-import type { SkipAPIArtifact } from './artifact-types.js';
+import type { SkipAPIArtifact, SkipAPIAttachment } from './artifact-types.js';
 import type { SkipAPIAgentNote, SkipAPIAgentNoteType } from './agent-types.js';
 import type { SkipErrorDetail } from './error-types.js';
 import type { SkipCatalogItems, SkipCatalogManifests, SkipCatalogRefs } from './catalog-types.js';
@@ -271,12 +271,44 @@ export class SkipAPIRequest {
      * and at least one published model exists.
      */
     publishedModels?: SkipPublishedModelSummary[];
+
+    /**
+     * Client-configured data-sharing level governing what client data Skip's AI may see (#69 / Skip-Brain#758).
+     * Defaults to `'schema-profiles-and-sample-rows'` when omitted (older clients).
+     */
+    dataSharingLevel?: SkipDataSharingLevel;
+
+    /**
+     * Non-component conversation attachments (uploaded PDFs, spreadsheets, CSVs, Word docs, images,
+     * and other agents' artifacts). Kept separate from `artifacts` so component routing never confuses them.
+     */
+    attachments?: SkipAPIAttachment[];
+
+    /**
+     * Client-configured flag governing whether AI models may read uploaded file contents.
+     * Defaults to `true` when omitted (older clients); when `false`, Skip parses attachments in code only.
+     */
+    allowUploadedFileReads?: boolean;
 }
+
+/** Data-sharing levels governing what client data Skip's AI may receive (#69 / Skip-Brain#758). */
+export const SkipDataSharingLevel = {
+    /** Entity and field metadata only. */
+    Schema: 'schema',
+    /** Metadata plus aggregate entity/query statistics (including min/max). */
+    SchemaAndProfiles: 'schema-and-profiles',
+    /** Metadata, profiles, and sample rows (default). */
+    SchemaProfilesAndSampleRows: 'schema-profiles-and-sample-rows',
+} as const;
+
+export type SkipDataSharingLevel = typeof SkipDataSharingLevel[keyof typeof SkipDataSharingLevel];
 
 /** Optional features a Skip SDK declares in {@link SkipAPIRequest.clientCapabilities}. */
 export const SkipClientCapability = {
     /** The client forwards a response's `artifactRequest` to MJ as an `artifactDirective`. */
     ArtifactDirective: 'artifactDirective',
+    /** The client sends uploaded files and other agents' artifacts on `SkipAPIRequest.attachments` and supports `GetSkipArtifactContent`. */
+    ConversationAttachments: 'conversationAttachments',
     /**
      * This SDK understands the `publishedModels` request field and runs discovery when the client's
      * MJ instance has Predictive Studio 6.3+ installed (does not imply the client currently has models).

@@ -120,6 +120,7 @@ describe('SkipSDK client identity', () => {
 
         expect(request.clientCapabilities).toEqual([
             SkipClientCapability.ArtifactDirective,
+            SkipClientCapability.ConversationAttachments,
             SkipClientCapability.PredictiveModels,
         ]);
     });

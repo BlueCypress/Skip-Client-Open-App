@@ -1,5 +1,75 @@
 # @askskip/server
 
+## 0.4.0
+
+### Minor Changes
+
+- bbffe0c: Add conversation attachments support (Skip-Brain#502):
+
+  - `@askskip/types`: add `SkipAPIAttachment` (with `contentWithheld`), `SkipAPIRequest.attachments`, `SkipAPIRequest.allowUploadedFileReads`, `SkipClientCapability.ConversationAttachments`, and the `GetSkipArtifactContent` input/result contracts.
+  - `@askskip/settings` & `@askskip/ng-client`: add the org-wide `allowUploadedFileReads` boolean setting (default `true`, fail-closed `false`) and its toggle in Skip Admin's Settings page. When it is off, uploads are still sent: Skip parses them in code and keeps their contents from AI models.
+  - `@askskip/server`: forward hydrated `params.inputArtifacts` on `SkipAPIRequest.attachments` (5 MB per-file / 15 MB total inline cap, reference fetch for 5–25 MB), scope `buildInputArtifacts()` to Data Snapshots, and fix the Turn-1 early-return bug in `SkipSDK.buildArtifacts()`.
+  - **Data sharing:** below full sharing (`schema-profiles-and-sample-rows`), other agents' outputs and SQL-backed data artifacts are sent as metadata only, marked `contentWithheld: 'data-sharing'`, and Data Snapshot rows are withheld from `artifacts`. A version counts as a user upload when it is linked to a message as `Input` and never as `Output` (`MJ: Conversation Detail Artifacts`; the deprecated `MJ: Conversation Detail Attachments` is not used).
+  - **`GetSkipArtifactContent` callback resolver** (new `agent:artifact_read` API scope): only the Skip service account's API key may call it. The required `ConversationID` input must name a conversation the version is linked to and that has a `Running` Skip agent run, and the content is read as the conversation's owner under the same data-sharing rule. **Breaking for Skip-Brain:** a Skip-Brain without Skip-Brain#804 sends no `ConversationID`, so its fetches fail closed.
+  - Migrations (SQL Server & PostgreSQL, DML-only): seed the `agent:artifact_read` API scope and its `MJAPI` application ceiling grant.
+
+- f98fbe3: Add the `skip_client.ExposedQueryCategory` table: per-category overrides (`IsExposed`) applied on top of `exposedQueryCategories` in `skip.config.cjs` (or the built-in defaults), where the nearest ancestor's row wins and no rows means no change. Overrides are read as the Skip service account and take effect on the next request, without restarting MJAPI. The `SkipAdmin.GetExposedQueryCategoryResolution` Remote Operation returns each category's effective exposure and what decided it, for the Skip Admin queries page (#68).
+- dd41a97: Add instance-level entity and field catalog rules (#24). New `skip_client.SchemaCatalogRule`, `EntityCatalogRule` and `EntityFieldCatalogRule` tables (SQL Server and PostgreSQL) hold an include or exclude choice per schema, entity or field. A rule row wins over `entitiesToSend` in `skip.config.cjs` and over MJ's `ScopeDefault`; with no rows, the catalog is unchanged. Rules apply to the entity catalog sent to Skip and to `ProfileEntityFields` (excluded entities are refused, excluded fields are left out), take effect without an MJAPI restart, and fail closed: if the rules cannot be read and none were read before, the request fails instead of sending an unfiltered catalog. Adds the `SkipAdmin.GetEntityCatalogResolution` Remote Operation and the Skip Admin Data Access page logic.
+- 305a331: Add Skip Admin groundwork (#64): Skip Administrator supplementary role, Skip Admin MJ Application (`SchemaAutoAddNewEntities = skip_client`, Pending nav items), PostgreSQL migration twin, shared `mj.config.cjs` with `PermissionDefaults`, `@askskip/core-entities` and `@askskip/ng-client` packages, `GetSkipServiceUser()`, and teardown cleanup.
+- bab2fe8: Ship the four Skip Admin Angular pages (`Data Access`, `Access`, `Queries`, `Settings`) and activate all tabs in SQL Server and PostgreSQL migrations (#80).
+
+  - **Pages:** built on MemberJunction's own UI: `mj-page-layout` / `mj-page-header` / `mj-page-body`, `mj-tab-nav`, `mj-refresh-button` and `button[mjButton]` from `@memberjunction/ng-ui-components`, and `<mj-loading>` from `@memberjunction/ng-shared-generic` (both new peer dependencies, `^6.1.5`). No Kendo dependency. Saving one section or agent keeps unsaved edits elsewhere, a partly failed save says exactly what was written and keeps what wasn't, and restricting an open agent (or reopening a restricted one) asks for confirmation naming the roles affected.
+  - **Catalog:** exclude the `skip_client` Open App schema from Skip's entity catalog by default with source `'app-schema'` (independent of `skip.config.cjs`), while allowing explicit schema or entity Include overrides on the Data Access page.
+  - **`SkipAdmin.PromoteSkipQuery`** server-side Remote Operation: only promotes a `Skip/*` query into a different, non-`Skip/*` category; checks every read and `Save()`; copies `MJ: Query Permissions` and `MJ: Query SQLs` while letting MJ extract parameters; creates the copy `Pending` and approves it only after every child row saves; returns `Warnings` (for example, a copy open to every user) and names any copy a failed rollback leaves behind.
+  - **Authorization:** all four `SkipAdmin.*` Remote Operations, including the existing `GetExposedQueryCategoryResolution` and `GetEntityCatalogResolution`, now require the Skip Administrator role in addition to their entity permissions. `GetSkipLocalModelSummaries` reads as the calling user and reports `RunView` failures.
+  - **`RESOLVER_PATHS`:** `@askskip/server` exports the generated `skip_client` CRUD resolvers so MJAPI adds them to its schema. Without it, every Skip Admin save failed with `Unknown type "Createskipclient…Input"` on hosts that exclude `skip_client` from their own CodeGen. `SKIP_AGENT_ID` is now exported from `@askskip/core`.
+  - **Migration `V202612181600__skip_client_crud_grants`** (SQL Server & PostgreSQL): grants on the `skip_client` views and CRUD procedures to `cdp_UI` / `cdp_Developer` / `cdp_Integration`, matching MJ core. Without it, an MJAPI login in those roles could not read or save Skip Admin settings and rules. The PostgreSQL twins of the Skip Admin migrations use the `${mjSchema}` and `${flyway:defaultSchema}` placeholders.
+
+- a586c12: Add Skip Admin Queries page domain logic in `@askskip/ng-client/admin` (`BuildSkipAdminQueryCatalogView`, `CheckQueryPageCapabilities`, `GetSkipQueryMutationGuard`, and `ComputeExposedCategoryOverrideDiff`) for #68. `SkipAdmin.GetExposedQueryCategoryResolution` now also returns the `exposedQueryCategories` config entries that name no existing category.
+- 882c6b2: Add `SkipDataSharingLevel` / `SkipAPIRequest.dataSharingLevel` and the `skip_client.Setting` table. Org-wide Skip Client settings are read as the Skip service account on each Skip request, and the client's profile resolvers honor the data-sharing level (#69).
+- f5f9be1: Add the opt-in Skip Local settings (`#67` L1/L3/L4/L5): `enableSkipLocal`, `allowRunAdHocQuery`, `allowExecuteCode`, `skipLocalMaxRows` (default 100, 1-500) and `skipLocalColumnMaxLength` (50-250), with the policy helpers that decide which sub-agents and tools may run and that cap returned rows. Both tools stay off unless Skip Local is on and the data-sharing level allows rows. The helpers are not wired into `SkipLocalAgent` yet; that follows `#50`.
+
+  New package `@askskip/settings` holds the setting keys, defaults and bounds and the one parser and validator the server and the Skip Admin Settings page share. Setting keys match in any letter case when read, and every `Skip Client: Settings` row is now validated on save (known key, written exactly as defined, valid value).
+
+- 5798793: Enforce Skip Admin entity and field catalog exclusions on the SQL, saved queries and RunView reads Skip sends as the Skip Service Account (#81).
+
+  - SQL (`TestQuerySQL`, `TestQuerySQLBatch`, `TestAndProfileQuerySQL`, `ExecuteAdhocQuery`, saved queries) is rendered through MJ's `RenderPipeline`, then read with MJ's `SqlDocument` parser: every table, column reference and `*` is checked against the catalog, and SQL that cannot be read completely is refused.
+  - RunView requests sent through MJ's GraphQL RunView fields are checked before they run (`SkipMiddleware.PreRunView`), and excluded fields are removed from the rows they return (`SkipMiddleware.PostRunView`). Reads MJ makes as the Skip user inside other resolvers, such as saving a query, are not affected. `MJ: Queries` stays readable for Skip's save recovery unless a rule excludes it explicitly.
+  - Other GraphQL Query fields are refused for the Skip Service Account while any exclusion is active.
+  - The default `entitiesToSend.excludeSchemas: ['__mj']` counts as an exclusion, so this enforcement is active on every install, including those with no catalog rule rows.
+
+  **Requires MemberJunction 6.2.2 or later** (`SqlDocument` ships in 6.2.0). The `@memberjunction/*` peer and dependency ranges are now `^6.2.2`.
+
+### Patch Changes
+
+- Updated dependencies [bbffe0c]
+- Updated dependencies [f98fbe3]
+- Updated dependencies [dd41a97]
+- Updated dependencies [305a331]
+- Updated dependencies [bab2fe8]
+- Updated dependencies [a586c12]
+- Updated dependencies [882c6b2]
+- Updated dependencies [f5f9be1]
+- Updated dependencies [5798793]
+  - @askskip/types@0.4.0
+  - @askskip/settings@0.4.0
+  - @askskip/core-entities@0.4.0
+  - @askskip/core@0.4.0
+
+## 0.3.12
+
+### Patch Changes
+
+- f2d3437: Describe Skip's artifacts by their component when Skip sends no description.
+
+  - `@askskip/server`: `mapArtifactRequestToDirective` fills in whatever Skip's `artifactRequest` leaves out from the component: the name from its title (else its name), the description from its description, else from its requirements' opening paragraph (a draft awaiting review has no description yet). When Skip sends no `artifactRequest` at all, the step carries a `version-source` directive without a target, which only names and describes the artifact: MJ still versions the run's `sourceArtifactId`, or follows its usual chain. MJ no longer describes these artifacts as "Payload returned by Skip".
+
+- 9a3e991: Build against MemberJunction 6.3.
+
+  - `@askskip/server`: `metadataHints` now imports the `ExtractedField` type from `@memberjunction/core-entities-server/dist/custom/query-extraction/index.js`, the same path as `EnrichFieldTypesFromEntityMetadata`, instead of from `.../query-extraction/types.js`. From 6.3 the package's `exports` map lists only that one `query-extraction` path, so TypeScript could not resolve the `types.js` import. MJ 6.1 and 6.2 have no `exports` map and resolve both paths as before.
+  - @askskip/core@0.3.12
+  - @askskip/types@0.3.12
+
 ## 0.3.11
 
 ### Patch Changes

@@ -179,7 +179,19 @@ mj app install https://github.com/BlueCypress/Skip-Client-Open-App --verbose
 **Manually:**
 Create `skip.config.cjs` in your MJAPI working directory using the example above.
 
-**After creating or editing:** restart MJAPI for changes to take effect (the entity cache refreshes periodically, but a restart ensures immediate pickup).
+**After creating or editing `skip.config.cjs`:** restart MJAPI for file changes to take effect (the entity cache has no periodic timer — runtime changes made via Skip Admin's Data Access tables or entity `ScopeDefault` metadata invalidate the cache immediately via MJGlobal events).
+
+### Catalog rules set in Skip Admin
+
+Skip Administrators can include or exclude a schema, an entity or a single field on the Skip Admin **Data Access** page. Each choice is a row in `skip_client.SchemaCatalogRule`, `EntityCatalogRule` or `EntityFieldCatalogRule`. The first match decides:
+
+1. the entity's (or field's) own rule
+2. its schema's rule
+3. `entitiesToSend` in `skip.config.cjs`
+4. the entity's or field's `ScopeDefault` in MJ metadata
+5. otherwise it is sent
+
+With no rules, the catalog is what `skip.config.cjs` and `ScopeDefault` already produce. Rule changes need no restart. Excluded entities and fields are also left out of entity profiles. If the rules cannot be read and MJAPI has not read them before, Skip requests fail rather than send a catalog that ignores them.
 
 ## API Key Management
 
@@ -212,6 +224,17 @@ Every Skip registry route requires authentication, so MemberJunction needs a key
 Steps 1–2 are process environment, and this client only sets them when it reached the brain at startup — which would make *rendering* depend on boot order. So setup also writes step 4, which is read at fetch time and survives restarts. A client that booted while the brain was down still renders existing components correctly.
 
 The credential is reconciled rather than created once, so correcting a wrong `ASK_SKIP_API_KEY` is not shadowed by a stale stored value. Environment still outranks it, so an explicit override is never fought.
+
+## Exposed Query Categories
+
+Skip receives `Approved` queries from the client's exposed query categories in its catalog (and can compose from those that are also `Reusable`). Resolution combines a base set with per-category database overrides:
+
+1. **Base set:** `exposedQueryCategories` in `skip.config.cjs` (an array of category paths such as `['Golden-Queries', 'Reports/Finance']`), or the built-in defaults (`Golden-Queries`, `MJ/Lists`, `MJ/Tags`) when `exposedQueryCategories` is unset.
+2. **Per-category overrides (`skip_client.ExposedQueryCategory`):** Managed in Skip Admin (stored by `QueryCategoryID` so renames stay intact). Each row carries `IsExposed` (`1` = expose this category and its descendants, `0` = hide this category and its descendants). When multiple ancestors have rows, the **nearest ancestor** wins. With no rows, behavior is unchanged from the base set.
+
+Overrides are read as the Skip Service account (`skip-service@skip.internal`) and invalidated immediately when an admin saves or deletes a `Skip Client: Exposed Query Categories` row (with a 5-second TTL backstop).
+
+The `SkipAdmin.GetExposedQueryCategoryResolution` Remote Operation (`GetExposedQueryCategoryResolutionOperation` in `@askskip/core-entities`) returns, for every query category, whether it is exposed and what decided that: the defaults, the config list, its own row, or an ancestor's row. It also lists the `exposedQueryCategories` entries that name no existing category. It is open to anyone who can read `Skip Client: Exposed Query Categories` (Skip Administrator), and it uses the same resolution as the catalog, so the Skip Admin page shows what Skip actually receives.
 
 ## Source Files
 
