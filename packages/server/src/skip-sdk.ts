@@ -49,7 +49,26 @@ import { buildSkipCallbackURL, getSkipConfig, getDbType, resolveSkipApiKey, DEFA
 import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
-import { BuildExposedQueries } from './query-catalog.js';
+import {
+    InvalidateExposedQueryCategoriesCache,
+    ResolveExposedQueries,
+    SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME,
+} from './query-catalog.js';
+import {
+    InvalidateSkipClientSettingsCache,
+    LoadSkipClientSettings,
+    SKIP_CLIENT_SETTING_ENTITY_NAME,
+} from './skip-settings.js';
+import { FindSkipServiceUser } from './skip-service-user.js';
+import {
+    EMPTY_ENTITY_CATALOG_RULES,
+    ENTITY_CATALOG_RULE_ENTITY_NAMES,
+    EvaluateEntityInclusion,
+    EvaluateFieldInclusion,
+    InvalidateEntityCatalogRulesCache,
+    LoadEntityCatalogRules,
+    type EntityCatalogRuleSet,
+} from './entity-catalog-rules.js';
 import {
     getSkipCallbackKey,
     resetCallbackKeyProvisioning,
@@ -59,6 +78,231 @@ import {
 import { AIEngine } from '@memberjunction/aiengine';
 import { CopyScalarsAndArrays, UUIDsEqual, MJGlobal, MJEvent, MJEventType } from '@memberjunction/global';
 import mssql from 'mssql';
+
+function hasConfiguredCatalogExclusions(
+    rules: EntityCatalogRuleSet,
+    entitiesToSend?: ReturnType<typeof getSkipConfig>['entitiesToSend'],
+): boolean {
+    return (
+        rules.SchemaRules.some((r) => !r.IsIncluded) ||
+        rules.EntityRules.some((r) => !r.IsIncluded) ||
+        rules.FieldRules.some((r) => !r.IsIncluded) ||
+        (entitiesToSend?.excludeSchemas?.length ?? 0) > 0
+    );
+}
+
+function buildIdentifierPatterns(tokens: Iterable<string>): RegExp[] {
+    const patterns: RegExp[] = [];
+    for (const raw of tokens) {
+        const token = raw.trim();
+        if (!token) continue;
+        patterns.push(
+            new RegExp(`(?:^|[^\\w$])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\w$])`, 'i'),
+        );
+    }
+    return patterns;
+}
+
+/**
+ * Filters a {@link SkipCanonMetadata} payload against instance entity & field catalog rules (#24)
+ * so concepts, edges, alternate base views, and rendered prose referencing excluded entities or
+ * excluded fields are omitted before being sent to Skip. Fails closed when exclusion rules are
+ * configured and entity metadata is not yet loaded.
+ */
+export function FilterCanonMetadataByCatalogRules(
+    canon: SkipCanonMetadata | undefined,
+    entities: readonly EntityInfo[],
+    rules: EntityCatalogRuleSet,
+    entitiesToSend?: ReturnType<typeof getSkipConfig>['entitiesToSend'],
+): SkipCanonMetadata | undefined {
+    if (!canon) {
+        return canon;
+    }
+
+    if (entities.length === 0) {
+        return hasConfiguredCatalogExclusions(rules, entitiesToSend) ? undefined : canon;
+    }
+
+    const excludedEntityIds = new Set<string>();
+    const excludedEntityNames = new Set<string>();
+    const excludedFieldIds = new Set<string>();
+    const excludedTextTokens = new Set<string>();
+
+    for (const entity of entities) {
+        if (!EvaluateEntityInclusion(entity, rules, entitiesToSend).Included) {
+            if (entity.ID) excludedEntityIds.add(entity.ID.toLowerCase());
+            if (entity.Name?.trim()) {
+                excludedEntityNames.add(entity.Name.trim().toLowerCase());
+                excludedTextTokens.add(entity.Name.trim());
+            }
+            if (entity.BaseTable?.trim()) excludedTextTokens.add(entity.BaseTable.trim());
+            if (entity.BaseView?.trim()) excludedTextTokens.add(entity.BaseView.trim());
+            continue;
+        }
+
+        const entityName = entity.Name?.trim() ?? '';
+        const baseView = entity.BaseView?.trim() ?? '';
+        const baseTable = entity.BaseTable?.trim() ?? '';
+        for (const field of entity.Fields ?? []) {
+            if (EvaluateFieldInclusion(field, rules).Included) continue;
+            if (field.ID) excludedFieldIds.add(field.ID.toLowerCase());
+            const fieldName = field.Name?.trim();
+            if (fieldName) {
+                excludedTextTokens.add(fieldName);
+                if (entityName) excludedTextTokens.add(`${entityName}.${fieldName}`);
+                if (baseView) excludedTextTokens.add(`${baseView}.${fieldName}`);
+                if (baseTable) excludedTextTokens.add(`${baseTable}.${fieldName}`);
+            }
+            const displayName = (field as { DisplayName?: string | null }).DisplayName?.trim();
+            if (displayName && displayName.toLowerCase() !== fieldName?.toLowerCase()) {
+                excludedTextTokens.add(displayName);
+            }
+        }
+    }
+
+    if (
+        excludedEntityIds.size === 0 &&
+        excludedEntityNames.size === 0 &&
+        excludedFieldIds.size === 0 &&
+        excludedTextTokens.size === 0
+    ) {
+        return canon;
+    }
+
+    const tokenPatterns = buildIdentifierPatterns(excludedTextTokens);
+    const mentionsExcludedReference = (text: string | null | undefined): boolean => {
+        if (!text) return false;
+        return tokenPatterns.some((re) => re.test(text));
+    };
+
+    const droppedConceptIds = new Set<string>();
+    const droppedConceptTokens = new Set<string>();
+    const filteredConcepts = canon.concepts.filter((c) => {
+        const ownerExcluded = Boolean(c.ownerEntityName && excludedEntityNames.has(c.ownerEntityName.trim().toLowerCase()));
+        const textExcluded =
+            mentionsExcludedReference(c.definition) ||
+            mentionsExcludedReference(c.antiDefinition) ||
+            mentionsExcludedReference(c.name) ||
+            mentionsExcludedReference(c.displayName) ||
+            Boolean(c.synonyms?.some((syn) => mentionsExcludedReference(syn)));
+        if (ownerExcluded || textExcluded) {
+            if (c.id) droppedConceptIds.add(c.id.toLowerCase());
+            if (c.name?.trim()) droppedConceptTokens.add(c.name.trim());
+            if (c.displayName?.trim()) droppedConceptTokens.add(c.displayName.trim());
+            return false;
+        }
+        return true;
+    });
+
+    const filteredEdges = canon.edges.filter((e) => {
+        if (e.sourceEntityName && excludedEntityNames.has(e.sourceEntityName.trim().toLowerCase())) return false;
+        if (e.targetEntityName && excludedEntityNames.has(e.targetEntityName.trim().toLowerCase())) return false;
+        if (
+            e.sourceRecordID &&
+            (droppedConceptIds.has(e.sourceRecordID.toLowerCase()) ||
+                excludedEntityIds.has(e.sourceRecordID.toLowerCase()) ||
+                excludedFieldIds.has(e.sourceRecordID.toLowerCase()))
+        ) {
+            return false;
+        }
+        if (
+            e.targetRecordID &&
+            (droppedConceptIds.has(e.targetRecordID.toLowerCase()) ||
+                excludedEntityIds.has(e.targetRecordID.toLowerCase()) ||
+                excludedFieldIds.has(e.targetRecordID.toLowerCase()))
+        ) {
+            return false;
+        }
+        if (mentionsExcludedReference(e.rationale) || mentionsExcludedReference(e.predicate)) return false;
+        return true;
+    });
+
+    const filteredAbvs = (canon.alternateBaseViews ?? []).filter((abv) => {
+        if (abv.entityID && excludedEntityIds.has(abv.entityID.toLowerCase())) return false;
+        if (abv.entityName && excludedEntityNames.has(abv.entityName.trim().toLowerCase())) return false;
+        if (
+            mentionsExcludedReference(abv.viewName) ||
+            mentionsExcludedReference(abv.name) ||
+            mentionsExcludedReference(abv.description) ||
+            mentionsExcludedReference(abv.filterSummary)
+        ) {
+            return false;
+        }
+        return true;
+    });
+
+    const filteredAmbiguous = (canon.ambiguousCandidates ?? []).filter((cand) => {
+        if (cand.conceptId && droppedConceptIds.has(cand.conceptId.toLowerCase())) return false;
+        if (mentionsExcludedReference(cand.name) || mentionsExcludedReference(cand.term)) {
+            if (cand.name?.trim()) droppedConceptTokens.add(cand.name.trim());
+            return false;
+        }
+        return true;
+    });
+
+    const droppedConceptPatterns = buildIdentifierPatterns(droppedConceptTokens);
+    const mentionsDroppedConcept = (text: string | null | undefined): boolean => {
+        if (!text || droppedConceptPatterns.length === 0) return false;
+        return droppedConceptPatterns.some((re) => re.test(text));
+    };
+
+    const anythingDropped =
+        filteredConcepts.length !== canon.concepts.length ||
+        filteredEdges.length !== canon.edges.length ||
+        filteredAbvs.length !== (canon.alternateBaseViews?.length ?? 0) ||
+        filteredAmbiguous.length !== (canon.ambiguousCandidates?.length ?? 0);
+
+    const domainDocument =
+        canon.domainDocument && !anythingDropped && !mentionsExcludedReference(canon.domainDocument)
+            ? canon.domainDocument
+            : undefined;
+
+    let renderedPromptNote = canon.renderedPromptNote;
+    if (renderedPromptNote && (anythingDropped || mentionsExcludedReference(renderedPromptNote))) {
+        const safeLines = renderedPromptNote
+            .split('\n')
+            .filter((line) => !mentionsExcludedReference(line) && !mentionsDroppedConcept(line));
+        renderedPromptNote = safeLines.join('\n').trim() || undefined;
+    }
+
+    const disambiguationPrompt =
+        canon.disambiguationPrompt &&
+        !mentionsExcludedReference(canon.disambiguationPrompt) &&
+        !mentionsDroppedConcept(canon.disambiguationPrompt)
+            ? canon.disambiguationPrompt
+            : undefined;
+
+    if (
+        !canon.resolvedViaContextResolver &&
+        filteredConcepts.length === 0 &&
+        filteredEdges.length === 0 &&
+        filteredAbvs.length === 0 &&
+        !domainDocument
+    ) {
+        return undefined;
+    }
+
+    let resolutionStatus = canon.resolutionStatus;
+    if (canon.resolvedViaContextResolver) {
+        if (resolutionStatus === 'Matched' && filteredConcepts.length === 0) {
+            resolutionStatus = 'NO_MATCH';
+        } else if (resolutionStatus === 'AMBIGUOUS_CONCEPT' && filteredAmbiguous.length === 0) {
+            resolutionStatus = 'NO_MATCH';
+        }
+    }
+
+    return {
+        ...canon,
+        concepts: filteredConcepts,
+        edges: filteredEdges,
+        alternateBaseViews: filteredAbvs.length > 0 ? filteredAbvs : undefined,
+        ambiguousCandidates: filteredAmbiguous.length > 0 ? filteredAmbiguous : undefined,
+        domainDocument,
+        renderedPromptNote,
+        disambiguationPrompt,
+        ...(resolutionStatus !== undefined ? { resolutionStatus } : {}),
+    };
+}
 
 /** What one entity build produced, and whether it is safe to keep. */
 interface EntityBuildResult {
@@ -335,13 +579,18 @@ export class SkipSDK {
      * metadata. There is NO wall-clock expiry — see {@link buildEntities} for what retires it.
      */
     private static __entityCache: EntityInfo[] | null = null;
+    /** The catalog rule set `__entityCache` was filtered with. */
+    private static __entityCacheRules: EntityCatalogRuleSet | null = null;
 
     /** Cached Canon metadata payload; cleared by {@link InvalidateCanonCache} or `forceRefresh`. */
     private static __canonMetadataCache: SkipCanonMetadata | null = null;
+    /** The catalog rule set `__canonMetadataCache` was filtered with. */
+    private static __canonMetadataCacheRules: EntityCatalogRuleSet | null = null;
 
     /** Clear the cached Canon metadata payload so the next request rebuilds it. */
     public static InvalidateCanonCache(): void {
         SkipSDK.__canonMetadataCache = null;
+        SkipSDK.__canonMetadataCacheRules = null;
     }
 
     /**
@@ -697,7 +946,8 @@ export class SkipSDK {
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
-            skipSDKVersion: SKIP_SDK_VERSION
+            skipSDKVersion: SKIP_SDK_VERSION,
+            dataSharingLevel: baseRequest.dataSharingLevel
         };
 
         return request;
@@ -732,13 +982,17 @@ export class SkipSDK {
         includeCanon: boolean = true,
         userQuestion?: string
     ): Promise<Partial<SkipAPIRequest>> {
-        const entities = includeEntities ? this.buildEntities(forceEntityRefresh) : [];
-        const queries = includeQueries ? this.buildQueries() : [];
-        const { notes, noteTypes } = includeNotes ? await this.buildAgentNotes(contextUser) : { notes: [], noteTypes: [] };
+        const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
+        const catalogRules = (includeEntities || includeCanon) ? await LoadEntityCatalogRules() : EMPTY_ENTITY_CATALOG_RULES;
+        const entities = includeEntities ? this.buildEntities(forceEntityRefresh, catalogRules) : [];
+        const queries = includeQueries ? await this.buildQueries() : [];
+        const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
+            ? await this.buildAgentNotes(contextUser)
+            : { notes: [], noteTypes: [] };
         // Per MJ #6675 Decision 3 & Canon Wave 8 D40: governed Canon is resolved through
         // CanonContextResolver (when available) and sent separately from client agent notes;
         // un-promoted notes are never auto-synthesized into Canon on the client.
-        const canon = includeCanon ? await this.buildCanon(contextUser, forceEntityRefresh, userQuestion) : undefined;
+        const canon = includeCanon ? await this.buildCanon(contextUser, forceEntityRefresh, userQuestion, catalogRules) : undefined;
         // Note: requests would be built here if includeRequests is true
 
         // Setup callback auth for Skip→client callbacks if needed
@@ -769,6 +1023,7 @@ export class SkipSDK {
             callingServerURL,
             callingServerAPIKey,
             databasePlatform: getDbType(),
+            dataSharingLevel: clientSettings.DataSharingLevel,
         };
     }
 
@@ -816,11 +1071,14 @@ export class SkipSDK {
      *
      * Originally copied from AskSkipResolver.BuildSkipEntities.
      */
-    private buildEntities(forceRefresh: boolean): EntityInfo[] {
+    private buildEntities(forceRefresh: boolean, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo[] {
         SkipSDK.ensureMetadataEventSubscription();
         SkipSDK.applyPendingScopeChange();
 
-        const cached = SkipSDK.__entityCache;
+        // The rule loader returns the same object until the rows change, so a different object means
+        // the cached payload was filtered by older rules (a save through another MJAPI instance
+        // raises no event here; the loader's TTL picks it up).
+        const cached = SkipSDK.__entityCacheRules === catalogRules ? SkipSDK.__entityCache : null;
         if (cached && !forceRefresh) {
             return cached;
         }
@@ -835,9 +1093,10 @@ export class SkipSDK {
             : `${Math.round((Date.now() - SkipSDK.__lastRefreshTime) / 1000)}s since last build`;
         LogStatus(`[SkipSDK] Building Skip entities cache (${cached ? 'forced refresh' : 'no cached payload'}, ${sinceLast})`);
 
-        const result = this.refreshSkipEntities(provider);
+        const result = this.refreshSkipEntities(provider, catalogRules);
         SkipSDK.__lastRefreshTime = Date.now();
         SkipSDK.__entityCache = result.cacheable ? result.entities : null;
+        SkipSDK.__entityCacheRules = catalogRules;
         return result.entities;
     }
 
@@ -876,7 +1135,28 @@ export class SkipSDK {
             return;
         }
         const entityName = (entityEvent.baseEntity?.EntityInfo?.Name ?? entityEvent.entityName)?.trim().toLowerCase();
-        if (!entityName || !SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
+        if (!entityName) {
+            return;
+        }
+        if (ENTITY_CATALOG_RULE_ENTITY_NAMES.has(entityName)) {
+            InvalidateEntityCatalogRulesCache();
+            SkipSDK.__entityCache = null;
+            SkipSDK.__canonMetadataCache = null;
+            SkipSDK.__canonMetadataCacheRules = null;
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip entity and Canon catalog caches`);
+            return;
+        }
+        if (entityName === SKIP_CLIENT_EXPOSED_QUERY_CATEGORY_ENTITY_NAME.toLowerCase()) {
+            InvalidateExposedQueryCategoriesCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated exposed query categories cache`);
+            return;
+        }
+        if (entityName === SKIP_CLIENT_SETTING_ENTITY_NAME.toLowerCase()) {
+            InvalidateSkipClientSettingsCache();
+            LogStatus(`[SkipSDK] ${entityEvent.type} on ${entityName} — invalidated Skip client settings cache`);
+            return;
+        }
+        if (!SkipSDK.SCOPE_METADATA_ENTITIES.has(entityName)) {
             return;
         }
         // Always the latest write: if MJ already refreshed after an earlier write, the next
@@ -896,6 +1176,8 @@ export class SkipSDK {
         }
         SkipSDK.__pendingScopeChange = null;
         SkipSDK.__entityCache = null;
+        SkipSDK.__canonMetadataCache = null;
+        SkipSDK.__canonMetadataCacheRules = null;
         LogStatus('[SkipSDK] MJ metadata refreshed after a scope change — rebuilding Skip entities');
     }
 
@@ -914,9 +1196,13 @@ export class SkipSDK {
      * (`exposedQueryCategories`, by default ground truth and the MJ feature categories). Skip fetches any other query
      * it needs with the GetSkipCatalogItems callback.
      */
-    private buildQueries(): SkipQueryInfo[] {
-        const roots = getSkipConfig().exposedQueryCategories ?? SKIP_EXPOSED_QUERY_CATEGORIES;
-        return BuildExposedQueries(QueryEngine.Instance, roots);
+    private async buildQueries(): Promise<SkipQueryInfo[]> {
+        SkipSDK.ensureMetadataEventSubscription();
+        return ResolveExposedQueries(
+            QueryEngine.Instance,
+            getSkipConfig().exposedQueryCategories,
+            SKIP_EXPOSED_QUERY_CATEGORIES,
+        );
     }
 
     /**
@@ -1118,19 +1404,32 @@ export class SkipSDK {
         contextUser: UserInfo,
         forceRefresh: boolean = false,
         userQuestion?: string,
+        catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES,
     ): Promise<SkipCanonMetadata | undefined> {
+        const providerEntities = this.Provider?.Entities ?? [];
+        const entitiesToSend = getSkipConfig().entitiesToSend;
+
         if (userQuestion && userQuestion.trim().length > 0) {
             try {
                 const resolvedPayload = await this.resolveCanonViaContextResolver(contextUser, userQuestion);
                 if (resolvedPayload) {
-                    return resolvedPayload;
+                    return FilterCanonMetadataByCatalogRules(
+                        resolvedPayload,
+                        providerEntities,
+                        catalogRules,
+                        entitiesToSend,
+                    );
                 }
             } catch (error) {
                 LogError(`[SkipSDK] CanonContextResolver lookup failed; falling back: ${error}`);
             }
         }
 
-        if (SkipSDK.__canonMetadataCache && !forceRefresh) {
+        if (
+            SkipSDK.__canonMetadataCache &&
+            !forceRefresh &&
+            SkipSDK.__canonMetadataCacheRules === catalogRules
+        ) {
             return SkipSDK.__canonMetadataCache;
         }
         try {
@@ -1301,8 +1600,15 @@ export class SkipSDK {
                 ...(alternateBaseViews.length > 0 ? { alternateBaseViews } : {}),
                 ...(domainDocument ? { domainDocument } : {}),
             };
-            SkipSDK.__canonMetadataCache = builtCanon;
-            return builtCanon;
+            const filteredCanon = FilterCanonMetadataByCatalogRules(
+                builtCanon,
+                providerEntities,
+                catalogRules,
+                entitiesToSend,
+            );
+            SkipSDK.__canonMetadataCache = filteredCanon ?? null;
+            SkipSDK.__canonMetadataCacheRules = catalogRules;
+            return filteredCanon;
         } catch {
             return undefined;
         }
@@ -1856,17 +2162,17 @@ export class SkipSDK {
      * payload in place. An entity that fails to build is dropped and logged; that failure is
      * deterministic, so retrying it on every request would only repeat the work.
      */
-    private refreshSkipEntities(provider: IMetadataProvider): EntityBuildResult {
+    private refreshSkipEntities(provider: IMetadataProvider, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityBuildResult {
         try {
             if (provider.Entities.length === 0) {
                 LogError('[SkipSDK.refreshSkipEntities] The provider has no entity metadata loaded yet — not caching the empty result');
                 return { entities: [], cacheable: false };
             }
-            const entities = this.selectEntitiesForSkip(provider);
+            const entities = this.selectEntitiesForSkip(provider, catalogRules);
 
             // buildEntityForSkip returns null on failure — those must not reach the
             // cached payload, where they would serialize as literal nulls for Skip.
-            const built = entities.map((e) => this.buildEntityForSkip(e));
+            const built = entities.map((e) => this.buildEntityForSkip(e, catalogRules));
             const result = built.filter((entity): entity is EntityInfo => entity !== null);
             const droppedNames = entities.filter((_, i) => built[i] === null).map((e) => e.Name);
             if (droppedNames.length > 0) {
@@ -1886,7 +2192,7 @@ export class SkipSDK {
      * Picks the entities Skip should see: those outside the configured excluded schemas (or
      * explicitly re-included from them) whose scope includes AI.
      */
-    private selectEntitiesForSkip(md: IMetadataProvider): EntityInfo[] {
+    private selectEntitiesForSkip(md: IMetadataProvider, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo[] {
         const skipConfig = getSkipConfig();
 
         // Diagnostic logging
@@ -1894,24 +2200,9 @@ export class SkipSDK {
         LogStatus(`[SkipSDK.refreshSkipEntities] Config excludeSchemas: ${JSON.stringify(skipConfig.entitiesToSend?.excludeSchemas)}`);
         LogStatus(`[SkipSDK.refreshSkipEntities] Config includeEntitiesFromExcludedSchemas: ${JSON.stringify(skipConfig.entitiesToSend?.includeEntitiesFromExcludedSchemas)}`);
 
-        const skipSpecialIncludeEntities = (skipConfig.entitiesToSend?.includeEntitiesFromExcludedSchemas ?? [])
-            .map((e) => e.trim().toLowerCase());
-
-        // Get the list of entities
-        const entities = md.Entities.filter((e) => {
-            if (!(skipConfig.entitiesToSend?.excludeSchemas ?? []).includes(e.SchemaName) ||
-                skipSpecialIncludeEntities.includes(e.Name.trim().toLowerCase())) {
-                const sd = e.ScopeDefault?.trim();
-                if (sd && sd.length > 0) {
-                    const scopes = sd.split(',').map((s) => s.trim().toLowerCase()) ?? ['all'];
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai') || skipSpecialIncludeEntities.includes(e.Name.trim().toLowerCase());
-                }
-                else {
-                    return true; // no scope, so include it
-                }
-            }
-            return false;
-        });
+        const entities = md.Entities.filter((e) =>
+            EvaluateEntityInclusion(e, catalogRules, skipConfig.entitiesToSend).Included,
+        );
 
         LogStatus(`[SkipSDK.refreshSkipEntities] Filtered entities count: ${entities.length}`);
         if (entities.length === 0) {
@@ -1928,14 +2219,11 @@ export class SkipSDK {
      * CHECK constraints, or from value lists in additionalSchemaInfo — and are passed through
      * untouched. The SDK does not query the database for possible values.
      */
-    private buildEntityForSkip(e: EntityInfo): EntityInfo | null {
+    private buildEntityForSkip(e: EntityInfo, catalogRules: EntityCatalogRuleSet = EMPTY_ENTITY_CATALOG_RULES): EntityInfo | null {
         try {
-            // Filter fields by scope (only include fields visible to AI)
+            // Filter fields by instance field rules + ScopeDefault (only include fields visible to AI)
             const fields = e.Fields
-                .filter((f) => {
-                    const scopes = f.ScopeDefault?.split(',').map((s) => s.trim().toLowerCase());
-                    return !scopes || scopes.length === 0 || scopes.includes('all') || scopes.includes('ai');
-                })
+                .filter((f) => EvaluateFieldInclusion(f, catalogRules).Included)
                 .map((f) => ({ ...f.toJSON(), EntityFieldValues: f.EntityFieldValues }));
 
             // Clone the entity via toJSON, then swap in the filtered fields and Skip-specific
@@ -2019,6 +2307,7 @@ export class SkipSDK {
                     callingServerAPIKey: baseRequest.callingServerAPIKey,
                 },
                 databasePlatform: baseRequest.databasePlatform,
+                dataSharingLevel: baseRequest.dataSharingLevel,
             };
 
             const response = await fetch(evalUrl, {

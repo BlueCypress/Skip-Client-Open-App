@@ -92,9 +92,9 @@ vi.mock('@memberjunction/server', () => ({
 
 vi.mock('mssql', () => ({}));
 
-import type { UserInfo } from '@memberjunction/core';
+import type { EntityInfo, UserInfo } from '@memberjunction/core';
 import type { SkipCanonMetadata } from '@askskip/types';
-import { SkipSDK } from '../../src/skip-sdk.js';
+import { FilterCanonMetadataByCatalogRules, SkipSDK } from '../../src/skip-sdk.js';
 
 interface CanonInternals {
     buildCanon(contextUser: UserInfo, forceRefresh?: boolean, userQuestion?: string): Promise<SkipCanonMetadata | undefined>;
@@ -239,5 +239,340 @@ describe('SkipSDK CanonContextResolver integration (D40 / Slice 8.3)', () => {
         const noMatch = await sdk.buildCanon(userA, false, 'What is Foobarbaz?');
         expect(noMatch?.resolutionStatus).toBe('NO_MATCH');
         expect(noMatch?.noMatchGuidance).toContain('No matching Canon concepts');
+    });
+
+    it('filters excluded entities out of Canon concepts, edges, alternate base views, and prose (#24)', () => {
+        const entities = [
+            { ID: 'ent-mem', Name: 'Members', SchemaName: 'dbo', BaseTable: 'Member', BaseView: 'vwMembers', ScopeDefault: 'All' },
+            { ID: 'ent-pay', Name: 'Payroll Runs', SchemaName: 'hr', BaseTable: 'PayrollRun', BaseView: 'vwPayrollRuns', ScopeDefault: 'All' },
+        ] as unknown as EntityInfo[];
+
+        const rules = {
+            SchemaRules: [],
+            EntityRules: [{ EntityID: 'ent-pay', IsIncluded: false }],
+            FieldRules: [],
+        };
+
+        const rawCanon: SkipCanonMetadata = {
+            concepts: [
+                {
+                    id: 'c-mem',
+                    name: 'Active Member',
+                    displayName: 'Active Member',
+                    conceptType: 'Term',
+                    status: 'Approved',
+                    definition: 'Member with active status.',
+                    ownerEntityName: 'Members',
+                    precedenceRank: 1,
+                },
+                {
+                    id: 'c-pay',
+                    name: 'Gross Payroll',
+                    displayName: 'Gross Payroll',
+                    conceptType: 'Metric',
+                    status: 'Approved',
+                    definition: 'Total gross run amount from vwPayrollRuns.',
+                    ownerEntityName: 'Payroll Runs',
+                    precedenceRank: 2,
+                },
+            ],
+            edges: [
+                {
+                    id: 'e-1',
+                    edgeType: 'RelatedTo',
+                    sourceEntityName: 'Members',
+                    sourceRecordID: 'c-mem',
+                    targetEntityName: 'Payroll Runs',
+                    targetRecordID: 'c-pay',
+                    direction: 'Directed',
+                    weight: 1,
+                    status: 'Approved',
+                    origin: 'Curated',
+                },
+            ],
+            alternateBaseViews: [
+                {
+                    id: 'abv-mem',
+                    entityID: 'ent-mem',
+                    entityName: 'Members',
+                    name: 'Active Members View',
+                    viewName: 'vwActiveMembers',
+                    viewSchema: 'dbo',
+                    filterSummary: 'Status = Active',
+                    priority: 1,
+                    isDefaultForAI: true,
+                    status: 'Active',
+                },
+                {
+                    id: 'abv-pay',
+                    entityID: 'ent-pay',
+                    entityName: 'Payroll Runs',
+                    name: 'Approved Payroll',
+                    viewName: 'vwApprovedPayrollRuns',
+                    viewSchema: 'hr',
+                    filterSummary: 'Approved = 1',
+                    priority: 1,
+                    isDefaultForAI: true,
+                    status: 'Active',
+                },
+            ],
+            domainDocument: 'Domain summary referencing Members and Payroll Runs.',
+            renderedPromptNote: '## Canon\n- Active Member: active status\n- Gross Payroll: from vwPayrollRuns',
+            resolutionStatus: 'Matched',
+            resolvedViaContextResolver: true,
+        };
+
+        const filtered = FilterCanonMetadataByCatalogRules(rawCanon, entities, rules);
+        expect(filtered).toBeDefined();
+        expect(filtered!.concepts.map((c) => c.id)).toEqual(['c-mem']);
+        expect(filtered!.edges).toEqual([]);
+        expect(filtered!.alternateBaseViews?.map((a) => a.id)).toEqual(['abv-mem']);
+        expect(filtered!.domainDocument).toBeUndefined();
+        expect(filtered!.renderedPromptNote).toContain('Active Member');
+        expect(filtered!.renderedPromptNote).not.toContain('vwPayrollRuns');
+        expect(filtered!.resolutionStatus).toBe('Matched');
+
+        // When all resolved concepts are excluded, resolutionStatus degrades to NO_MATCH
+        const onlyExcluded: SkipCanonMetadata = {
+            concepts: [rawCanon.concepts[1]],
+            edges: [],
+            resolutionStatus: 'Matched',
+            resolvedViaContextResolver: true,
+        };
+        const degraded = FilterCanonMetadataByCatalogRules(onlyExcluded, entities, rules);
+        expect(degraded?.concepts).toEqual([]);
+        expect(degraded?.resolutionStatus).toBe('NO_MATCH');
+    });
+
+    it('fails closed when entity metadata is empty and exclusion rules are configured (#24)', () => {
+        const sampleCanon: SkipCanonMetadata = {
+            concepts: [
+                {
+                    id: 'c-1',
+                    name: 'Active Member',
+                    displayName: 'Active Member',
+                    conceptType: 'Term',
+                    status: 'Approved',
+                    definition: 'Member with active status.',
+                    ownerEntityName: 'Members',
+                    precedenceRank: 1,
+                },
+            ],
+            edges: [],
+            renderedPromptNote: '## Canon\n- Active Member',
+            resolutionStatus: 'Matched',
+            resolvedViaContextResolver: true,
+        };
+
+        // Empty entities + no exclusions configured -> passes through
+        expect(
+            FilterCanonMetadataByCatalogRules(
+                sampleCanon,
+                [],
+                { SchemaRules: [], EntityRules: [], FieldRules: [] },
+                { excludeSchemas: [], includeEntitiesFromExcludedSchemas: [] },
+            ),
+        ).toEqual(sampleCanon);
+
+        // Empty entities + entity exclusion rule -> fails closed (returns undefined)
+        expect(
+            FilterCanonMetadataByCatalogRules(
+                sampleCanon,
+                [],
+                { SchemaRules: [], EntityRules: [{ EntityID: 'ent-pay', IsIncluded: false }], FieldRules: [] },
+            ),
+        ).toBeUndefined();
+
+        // Empty entities + field exclusion rule -> fails closed (returns undefined)
+        expect(
+            FilterCanonMetadataByCatalogRules(
+                sampleCanon,
+                [],
+                { SchemaRules: [], EntityRules: [], FieldRules: [{ EntityFieldID: 'fld-salary', IsIncluded: false }] },
+            ),
+        ).toBeUndefined();
+
+        // Empty entities + schema exclusion rule -> fails closed (returns undefined)
+        expect(
+            FilterCanonMetadataByCatalogRules(
+                sampleCanon,
+                [],
+                { SchemaRules: [{ SchemaName: 'hr', IsIncluded: false }], EntityRules: [], FieldRules: [] },
+            ),
+        ).toBeUndefined();
+
+        // Empty entities + entitiesToSend.excludeSchemas -> fails closed (returns undefined)
+        expect(
+            FilterCanonMetadataByCatalogRules(
+                sampleCanon,
+                [],
+                { SchemaRules: [], EntityRules: [], FieldRules: [] },
+                { excludeSchemas: ['__mj'], includeEntitiesFromExcludedSchemas: [] },
+            ),
+        ).toBeUndefined();
+    });
+
+    it('filters excluded field references out of Canon concepts, edges, ABVs, ambiguous candidates, and prose (#24)', () => {
+        const entities = [
+            {
+                ID: 'ent-emp',
+                Name: 'Employees',
+                SchemaName: 'hr',
+                BaseTable: 'Employee',
+                BaseView: 'vwEmployees',
+                ScopeDefault: 'All',
+                Fields: [
+                    { ID: 'fld-id', Name: 'ID', ScopeDefault: 'All' },
+                    { ID: 'fld-name', Name: 'FullName', ScopeDefault: 'All' },
+                    { ID: 'fld-salary', Name: 'Salary', ScopeDefault: 'All' },
+                ],
+            },
+        ] as unknown as EntityInfo[];
+
+        const rules = {
+            SchemaRules: [],
+            EntityRules: [],
+            FieldRules: [{ EntityFieldID: 'fld-salary', IsIncluded: false }],
+        };
+
+        const rawCanon: SkipCanonMetadata = {
+            concepts: [
+                {
+                    id: 'c-headcount',
+                    name: 'Active Headcount',
+                    displayName: 'Active Headcount',
+                    conceptType: 'Metric',
+                    status: 'Approved',
+                    definition: 'Count of distinct Employees by ID and FullName.',
+                    ownerEntityName: 'Employees',
+                    precedenceRank: 1,
+                },
+                {
+                    id: 'c-comp',
+                    name: 'Total Compensation',
+                    displayName: 'Total Compensation',
+                    conceptType: 'Metric',
+                    status: 'Approved',
+                    definition: 'Sum of Employees.Salary across active staff.',
+                    ownerEntityName: 'Employees',
+                    precedenceRank: 2,
+                },
+                {
+                    id: 'c-band',
+                    name: 'Pay Band',
+                    displayName: 'Pay Band',
+                    conceptType: 'Term',
+                    status: 'Approved',
+                    definition: 'Compensation tier.',
+                    synonyms: ['Annual Salary Bracket'],
+                    ownerEntityName: 'Employees',
+                    precedenceRank: 3,
+                },
+            ],
+            edges: [
+                {
+                    id: 'e-safe',
+                    edgeType: 'RelatedTo',
+                    sourceEntityName: 'Employees',
+                    sourceRecordID: 'c-headcount',
+                    targetEntityName: 'Employees',
+                    targetRecordID: 'c-other',
+                    direction: 'Directed',
+                    weight: 1,
+                    status: 'Approved',
+                    rationale: 'Headcount relates to active directory.',
+                    origin: 'Curated',
+                },
+                {
+                    id: 'e-field',
+                    edgeType: 'DerivedFrom',
+                    sourceEntityName: 'Employees',
+                    sourceRecordID: 'c-headcount',
+                    targetEntityName: 'Employees',
+                    targetRecordID: 'c-other',
+                    direction: 'Directed',
+                    weight: 1,
+                    status: 'Approved',
+                    rationale: 'Weighted by Salary band.',
+                    origin: 'Curated',
+                },
+                {
+                    id: 'e-dropped-concept',
+                    edgeType: 'RelatedTo',
+                    sourceEntityName: 'Employees',
+                    sourceRecordID: 'c-headcount',
+                    targetEntityName: 'Employees',
+                    targetRecordID: 'c-comp',
+                    direction: 'Directed',
+                    weight: 1,
+                    status: 'Approved',
+                    origin: 'Curated',
+                },
+            ],
+            alternateBaseViews: [
+                {
+                    id: 'abv-active',
+                    entityID: 'ent-emp',
+                    entityName: 'Employees',
+                    name: 'Active Employees',
+                    viewName: 'vwActiveEmployees',
+                    viewSchema: 'hr',
+                    filterSummary: 'Status = Active',
+                    priority: 1,
+                    isDefaultForAI: true,
+                    status: 'Active',
+                },
+                {
+                    id: 'abv-high-earners',
+                    entityID: 'ent-emp',
+                    entityName: 'Employees',
+                    name: 'Executive Cohort',
+                    viewName: 'vwExecEmployees',
+                    viewSchema: 'hr',
+                    filterSummary: 'Salary >= 200000',
+                    priority: 2,
+                    isDefaultForAI: false,
+                    status: 'Active',
+                },
+            ],
+            ambiguousCandidates: [
+                {
+                    term: 'comp',
+                    conceptId: 'c-comp',
+                    name: 'Total Compensation',
+                    graphId: 'g-1',
+                    graphName: 'HR Canon',
+                    status: 'Approved',
+                    score: 0.9,
+                    citationToken: '[[MJ: Graph Concepts|c-comp|Total Compensation]]',
+                },
+                {
+                    term: 'comp',
+                    conceptId: 'c-headcount',
+                    name: 'Active Headcount',
+                    graphId: 'g-1',
+                    graphName: 'HR Canon',
+                    status: 'Approved',
+                    score: 0.8,
+                    citationToken: '[[MJ: Graph Concepts|c-headcount|Active Headcount]]',
+                },
+            ],
+            domainDocument: 'Employees domain including Salary metrics.',
+            renderedPromptNote:
+                '## Canon\n- Active Headcount: count of Employees\n- Total Compensation: sum of Salary\n- Pay Band: compensation tier',
+            resolutionStatus: 'Matched',
+            resolvedViaContextResolver: true,
+        };
+
+        const filtered = FilterCanonMetadataByCatalogRules(rawCanon, entities, rules);
+        expect(filtered).toBeDefined();
+        expect(filtered!.concepts.map((c) => c.id)).toEqual(['c-headcount']);
+        expect(filtered!.edges.map((e) => e.id)).toEqual(['e-safe']);
+        expect(filtered!.alternateBaseViews?.map((a) => a.id)).toEqual(['abv-active']);
+        expect(filtered!.ambiguousCandidates?.map((c) => c.conceptId)).toEqual(['c-headcount']);
+        expect(filtered!.domainDocument).toBeUndefined();
+        expect(filtered!.renderedPromptNote).toContain('Active Headcount');
+        expect(filtered!.renderedPromptNote).not.toContain('Salary');
+        expect(filtered!.renderedPromptNote).not.toContain('Pay Band');
     });
 });
