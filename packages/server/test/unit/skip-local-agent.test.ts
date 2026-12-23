@@ -241,8 +241,11 @@ describe('ensureSkipRecords & removeSkipRecords (SkipLocalAgent + 5 sub-agents)'
         }
         expect(createdAgents[0].DriverClass).toBe('SkipProxyAgent');
         expect(createdAgents[0].DefaultArtifactTypeID).toBe('artifact-type-component');
-        expect(createdAgents[1].DriverClass).toBeNull();
+        expect(createdAgents[1].DriverClass).toBe('SkipLocalSubAgent');
         expect(createdAgents[1].DefaultArtifactTypeID).toBe('artifact-type-data');
+        expect(createdAgents[2].DriverClass).toBe('SkipLocalSubAgent');
+        expect(createdAgents[3].DriverClass).toBe('SkipLocalSubAgent');
+        expect(createdAgents[4].DriverClass).toBe('SkipLocalSubAgent');
         expect(createdAgents[4].DefaultArtifactTypeID).toBe('artifact-type-svg');
     });
 
