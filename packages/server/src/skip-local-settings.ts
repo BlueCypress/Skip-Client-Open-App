@@ -12,7 +12,7 @@
  *    (`SKIP_LOCAL_ROW_READING_SUB_AGENTS`), Run Ad-hoc Query and Execute Code are unavailable even when
  *    Skip Local is enabled.
  *
- * Wired into `SkipLocalAgent` and the Skip Local bounded wrapper actions.
+ * Wired into `SkipLocalAgent`, `SkipLocalSubAgent`, and the Skip Local bounded wrapper actions.
  */
 import { SKIP_LOCAL_WRAPPER_ACTION_NAMES } from '@askskip/core';
 import {

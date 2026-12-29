@@ -18,6 +18,7 @@ import { LogStatus } from '@memberjunction/core';
 import '@askskip/core-entities';
 import { SkipProxyAgent } from './skip-agent.js';
 import { SkipLocalAgent } from './skip-local-agent.js';
+import { SkipLocalSubAgent } from './skip-local-sub-agent.js';
 import { SkipMiddleware } from './skip-middleware.js';
 import {
     SkipLocalGetRecordsAction,
@@ -30,6 +31,7 @@ export * from '@askskip/core-entities';
 export * from './skip-sdk.js';
 export * from './skip-agent.js';
 export * from './skip-local-agent.js';
+export * from './skip-local-sub-agent.js';
 export * from './skip-callback-key-provisioner.js';
 export * from './skip-middleware.js';
 export * from './notetaker-canon-bridge.js';
@@ -55,9 +57,10 @@ export function registerSkip(): void {
     // Reference the decorated classes so bundlers cannot drop the registration side effects.
     void SkipProxyAgent;
     void SkipLocalAgent;
+    void SkipLocalSubAgent;
     void SkipMiddleware;
     void SkipLocalRunStoredQueryAction;
     void SkipLocalGetRecordsAction;
     void SkipLocalRunAdHocQueryAction;
-    LogStatus('[skip-client] Skip Client Open App server package registered (SkipLocalAgent + SkipProxyAgent + bounded local actions + middleware).');
+    LogStatus('[skip-client] Skip Client Open App server package registered (SkipLocalAgent + SkipLocalSubAgent + SkipProxyAgent + bounded local actions + middleware).');
 }
