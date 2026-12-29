@@ -60,6 +60,7 @@ import {
     LoadSkipClientSettings,
     SKIP_CLIENT_SETTING_ENTITY_NAME,
 } from './skip-settings.js';
+import { BuildClientCanonSnapshot, EvaluateCallerKnowledgePermissions } from './knowledge-permissions.js';
 import { FindSkipServiceUser } from './skip-service-user.js';
 import {
     EMPTY_ENTITY_CATALOG_RULES,
@@ -710,7 +711,9 @@ export class SkipSDK {
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
             skipSDKVersion: SKIP_SDK_VERSION,
-            dataSharingLevel: baseRequest.dataSharingLevel
+            dataSharingLevel: baseRequest.dataSharingLevel,
+            callerPermissions: baseRequest.callerPermissions,
+            canonSnapshot: baseRequest.canonSnapshot,
         };
 
         return request;
@@ -771,12 +774,14 @@ export class SkipSDK {
         forceEntityRefresh: boolean,
         includeCallbackAuth: boolean
     ): Promise<Partial<SkipAPIRequest>> {
-        const clientSettings = await LoadSkipClientSettings(FindSkipServiceUser());
+        const serviceUser = FindSkipServiceUser();
+        const metadataUser = serviceUser ?? contextUser;
+        const clientSettings = await LoadSkipClientSettings(serviceUser);
         const catalogRules = includeEntities ? await LoadEntityCatalogRules() : EMPTY_ENTITY_CATALOG_RULES;
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh, catalogRules) : [];
         const queries = includeQueries ? await this.buildQueries() : [];
         const { notes, noteTypes } = includeNotes && clientSettings.IncludeAgentNotes
-            ? await this.buildAgentNotes(contextUser)
+            ? await this.buildAgentNotes(metadataUser)
             : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
@@ -798,6 +803,9 @@ export class SkipSDK {
             // else: provisioningComplete=true, key exists in DB, Skip already has it — omit callingServerAPIKey
         }
 
+        const callerPermissions = EvaluateCallerKnowledgePermissions(contextUser);
+        const canonSnapshot = await BuildClientCanonSnapshot(this.Provider, metadataUser);
+
         return {
             entities,
             queries,
@@ -809,6 +817,8 @@ export class SkipSDK {
             databasePlatform: getDbType(),
             dataSharingLevel: clientSettings.DataSharingLevel,
             allowUploadedFileReads: clientSettings.AllowUploadedFileReads,
+            callerPermissions,
+            canonSnapshot,
         };
     }
 

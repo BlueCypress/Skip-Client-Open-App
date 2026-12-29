@@ -12,4 +12,5 @@ export * from './operations/GetEntityCatalogResolutionOperation.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperation.js';
 export * from './operations/GetSkipLocalModelSummariesOperation.js';
 export * from './operations/PromoteSkipQueryOperation.js';
+export * from './operations/ExportSkipKnowledgeToCanonOperation.js';
 export * from './skip-admin.js';

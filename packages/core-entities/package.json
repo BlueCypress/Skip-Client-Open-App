@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./skip-admin": {
+      "types": "./dist/skip-admin.d.ts",
+      "default": "./dist/skip-admin.js"
     }
   },
   "files": [
