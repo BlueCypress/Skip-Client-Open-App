@@ -1,5 +1,12 @@
 # @askskip/core-entities
 
+## 0.4.1
+
+### Patch Changes
+
+- 6f28f48: Add server-evaluated `callerPermissions` (`isSkipAdministrator`, `canApproveKnowledge`, `callerEmail`) gated strictly on `Skip Administrator` for Skip Knowledge & Note Taker, plus MJ 6.3+ Canon export remote operation (`SkipAdmin.ExportSkipKnowledgeToCanon`) and service-account Canon snapshot catalog sync.
+  - @askskip/settings@0.4.1
+
 ## 0.4.0
 
 ### Minor Changes

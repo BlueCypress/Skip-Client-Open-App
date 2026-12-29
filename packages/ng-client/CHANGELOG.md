@@ -1,5 +1,13 @@
 # @askskip/ng-client
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [6f28f48]
+  - @askskip/core-entities@0.4.1
+  - @askskip/settings@0.4.1
+
 ## 0.4.0
 
 ### Minor Changes
