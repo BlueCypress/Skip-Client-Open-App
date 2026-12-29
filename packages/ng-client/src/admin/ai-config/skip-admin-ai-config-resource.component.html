@@ -1,0 +1,127 @@
+<mj-page-layout>
+  <mj-page-header
+    Title="Skip AI Configuration"
+    Icon="fa-solid fa-sliders"
+    Subtitle="Choose which AI model configuration powers Skip for your organization. Reads and updates Skip Brain live."
+  >
+    @if (IsSkipAdministrator) {
+      <div actions>
+        <mj-refresh-button [Loading]="IsLoading" [Disabled]="IsSaving" (Clicked)="LoadData()" />
+      </div>
+    }
+  </mj-page-header>
+
+  <mj-page-body>
+    <div class="skip-admin-content">
+      @if (IsLoading) {
+        <div class="skip-admin-loading" role="status" aria-live="polite">
+          <mj-loading text="Loading AI configuration…" size="medium" />
+        </div>
+      } @else if (!IsSkipAdministrator) {
+        <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+          <i class="fa-solid fa-lock"></i>
+          <div>
+            <strong>Access denied.</strong>
+            Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+          </div>
+        </div>
+      } @else if (LoadError) {
+        <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <div><strong>Could not load AI configuration.</strong> {{ LoadError }}</div>
+        </div>
+      } @else {
+        @if (SaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>Update failed.</strong> {{ SaveError }}</div>
+          </div>
+        }
+        @if (SaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ SaveSuccess }}</span>
+          </div>
+        }
+
+        @if (Readiness) {
+          <div
+            class="skip-admin-banner"
+            [class.skip-admin-banner-success]="Readiness.Status === 'ready'"
+            [class.skip-admin-banner-warning]="Readiness.Status === 'warning'"
+            [class.skip-admin-banner-error]="Readiness.Status === 'blocked'"
+            role="status"
+          >
+            <i class="fa-solid fa-key"></i>
+            <div>
+              <strong>Vendor credential readiness ({{ Readiness.Status }}):</strong>
+              {{ Readiness.Message }}
+            </div>
+          </div>
+        }
+
+        <section class="skip-admin-card">
+          <h2 class="skip-admin-card-title">Model Configuration</h2>
+          <p class="skip-admin-muted skip-admin-section-desc">
+            Select the active AI model configuration for your organization. If another administrator changed this
+            in the Skip portal since you loaded this page, saving will ask you to reload first.
+          </p>
+
+          @if (AvailableConfigurations.length === 0) {
+            <div class="skip-admin-state-card">
+              <i class="fa-solid fa-microchip"></i>
+              <span>No AI configurations are available for your organization's plan.</span>
+            </div>
+          } @else {
+            <div class="skip-admin-radio-group" role="radiogroup" aria-label="AI configuration">
+              @for (cfg of AvailableConfigurations; track cfg.ID) {
+                <label
+                  class="skip-admin-radio-card"
+                  [class.skip-admin-radio-card-selected]="SelectedConfigurationID === cfg.ID"
+                >
+                  <input
+                    type="radio"
+                    name="aiConfiguration"
+                    [value]="cfg.ID"
+                    [checked]="SelectedConfigurationID === cfg.ID"
+                    [disabled]="IsSaving || !cfg.IsCurrentlyAvailable"
+                    (change)="OnSelectConfiguration(cfg.ID)"
+                  />
+                  <div class="skip-admin-radio-body">
+                    <div class="skip-admin-radio-label">
+                      {{ cfg.Name }}
+                      @if (ActiveConfigurationID === cfg.ID) {
+                        <span class="skip-admin-badge">Active</span>
+                      }
+                    </div>
+                    @if (cfg.Description) {
+                      <div class="skip-admin-radio-desc">{{ cfg.Description }}</div>
+                    }
+                  </div>
+                </label>
+              }
+            </div>
+          }
+        </section>
+
+        <div class="skip-admin-save-bar">
+          <button
+            mjButton
+            variant="primary"
+            [disabled]="!HasPendingChange || IsSaving"
+            (click)="SaveConfiguration()"
+          >
+            @if (IsSaving) {
+              Saving&hellip;
+            } @else {
+              Save AI Configuration
+            }
+          </button>
+          <button mjButton variant="flat" [disabled]="!HasPendingChange || IsSaving" (click)="ResetSelection()">
+            Reset
+          </button>
+        </div>
+      }
+    </div>
+  </mj-page-body>
+</mj-page-layout>

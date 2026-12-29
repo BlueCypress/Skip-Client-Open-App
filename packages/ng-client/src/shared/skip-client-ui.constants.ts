@@ -15,7 +15,15 @@ export const SKIP_CLIENT_SCHEMA_NAME = 'skip_client';
 
 /** Descriptor for one top-level navigation tab in the Skip Admin MJ Application. */
 export interface SkipAdminNavTab {
-    readonly Key: 'data-access' | 'access' | 'queries' | 'settings';
+    readonly Key:
+        | 'data-access'
+        | 'access'
+        | 'queries'
+        | 'settings'
+        | 'ai-configuration'
+        | 'credentials'
+        | 'api-keys'
+        | 'members';
     readonly Label: string;
     readonly Icon: string;
     readonly DriverClass: string;
@@ -24,8 +32,7 @@ export interface SkipAdminNavTab {
 }
 
 /**
- * The four Skip Admin application tabs (matching `Application.DefaultNavItems` in the migration).
- * Individual pages are implemented by #66 (Access), #67 (Skip Local), #68 (Queries), and #69 (Settings).
+ * The eight Skip Admin application tabs (matching `Application.DefaultNavItems` in the migrations).
  */
 export const SKIP_ADMIN_NAV_TABS: readonly SkipAdminNavTab[] = [
     {
@@ -56,5 +63,33 @@ export const SKIP_ADMIN_NAV_TABS: readonly SkipAdminNavTab[] = [
         Icon: 'fa-solid fa-gear',
         DriverClass: 'SkipAdminSettingsResource',
         Description: 'Configure data-sharing level, MJ Canon, agent notes, and Skip Local settings.',
+    },
+    {
+        Key: 'ai-configuration',
+        Label: 'AI Configuration',
+        Icon: 'fa-solid fa-sliders',
+        DriverClass: 'SkipAdminAIConfigResource',
+        Description: 'Select the active Skip Brain AI model configuration for your organization.',
+    },
+    {
+        Key: 'credentials',
+        Label: 'Credentials',
+        Icon: 'fa-solid fa-key',
+        DriverClass: 'SkipAdminCredentialsResource',
+        Description: 'Manage encrypted AI vendor credentials stored in Skip Brain.',
+    },
+    {
+        Key: 'api-keys',
+        Label: 'API Keys',
+        Icon: 'fa-solid fa-shield-halved',
+        DriverClass: 'SkipAdminAPIKeysResource',
+        Description: 'Create, rotate, and revoke Skip API keys for your organization.',
+    },
+    {
+        Key: 'members',
+        Label: 'Members',
+        Icon: 'fa-solid fa-users',
+        DriverClass: 'SkipAdminMembersResource',
+        Description: 'View live Skip organization members and manage Skip Administrator assignments.',
     },
 ] as const;

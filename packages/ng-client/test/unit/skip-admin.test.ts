@@ -13,7 +13,11 @@ import {
     SKIP_ADMIN_ROLE_ID,
     SKIP_ADMIN_ROLE_NAME,
     SkipAdminAccessResourceComponent,
+    SkipAdminAIConfigResourceComponent,
+    SkipAdminAPIKeysResourceComponent,
+    SkipAdminCredentialsResourceComponent,
     SkipAdminDataAccessResourceComponent,
+    SkipAdminMembersResourceComponent,
     SkipAdminQueriesResourceComponent,
     SkipAdminSettingsResourceComponent,
 } from '../../src/public-api.js';
@@ -35,9 +39,24 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
         // No dead lockdown block
         expect(sql).not.toContain('EntityPermission');
 
-        for (const tab of SKIP_ADMIN_NAV_TABS) {
+        const initialKeys = new Set(['data-access', 'access', 'queries', 'settings']);
+        for (const tab of SKIP_ADMIN_NAV_TABS.filter((t) => initialKeys.has(t.Key))) {
             expect(sql).toContain(tab.DriverClass);
             expect(sql).toContain('"Status":"Pending"');
+            expect(FindSkipAdminTab(tab.Key)).toEqual(tab);
+            expect(FindSkipAdminTab(tab.DriverClass)).toEqual(tab);
+        }
+        const v10Migration = readFileSync(
+            resolve(import.meta.dirname, '../../../../migrations/V202612290100__skip_callback_auth_provider_and_admin_nav.sql'),
+            'utf8',
+        );
+        const v10PgMigration = readFileSync(
+            resolve(import.meta.dirname, '../../../../migrations-pg/V202612290100__skip_callback_auth_provider_and_admin_nav.pg.sql'),
+            'utf8',
+        );
+        for (const tab of SKIP_ADMIN_NAV_TABS) {
+            expect(v10Migration).toContain(tab.DriverClass);
+            expect(v10PgMigration).toContain(tab.DriverClass);
             expect(FindSkipAdminTab(tab.Key)).toEqual(tab);
             expect(FindSkipAdminTab(tab.DriverClass)).toEqual(tab);
         }
@@ -105,7 +124,7 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
         const adminDir = resolve(import.meta.dirname, '../../src/admin');
         const files = readdirSync(adminDir, { recursive: true, encoding: 'utf8' });
         const templates = files.filter((file) => file.endsWith('-resource.component.html'));
-        expect(templates).toHaveLength(4);
+        expect(templates).toHaveLength(8);
         for (const template of templates) {
             const html = readFileSync(resolve(adminDir, template), 'utf8');
             expect(html.trimStart().startsWith('<mj-page-layout>')).toBe(true);
@@ -181,5 +200,21 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
             expect(migrationSql).toContain('"DriverClass":"SkipAdminDataAccessResource","Status":"Pending"');
             expect(migrationSql).toContain('"DriverClass":"SkipAdminDataAccessResource","Status":"Active"');
         }
+    });
+
+    it('registers AI Configuration, Credentials, API Keys, and Members resource components in ClassFactory (#63)', () => {
+        registerSkipAdmin();
+        expect(MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminAIConfigResource')?.SubClass).toBe(
+            SkipAdminAIConfigResourceComponent,
+        );
+        expect(MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminCredentialsResource')?.SubClass).toBe(
+            SkipAdminCredentialsResourceComponent,
+        );
+        expect(MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminAPIKeysResource')?.SubClass).toBe(
+            SkipAdminAPIKeysResourceComponent,
+        );
+        expect(MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminMembersResource')?.SubClass).toBe(
+            SkipAdminMembersResourceComponent,
+        );
     });
 });
