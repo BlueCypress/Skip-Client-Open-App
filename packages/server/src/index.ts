@@ -24,6 +24,7 @@ import { GetEntityCatalogResolutionOperationServer } from './operations/GetEntit
 import { GetExposedQueryCategoryResolutionOperationServer } from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
 import { GetSkipLocalModelSummariesOperationServer } from './operations/GetSkipLocalModelSummariesOperationServer.js';
 import { PromoteSkipQueryOperationServer } from './operations/PromoteSkipQueryOperationServer.js';
+import { ExportSkipKnowledgeToCanonOperationServer } from './operations/ExportSkipKnowledgeToCanonOperationServer.js';
 
 export * from '@askskip/core';
 export * from '@askskip/core-entities';
@@ -36,6 +37,8 @@ export * from './operations/GetEntityCatalogResolutionOperationServer.js';
 export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js';
 export * from './operations/GetSkipLocalModelSummariesOperationServer.js';
 export * from './operations/PromoteSkipQueryOperationServer.js';
+export * from './operations/ExportSkipKnowledgeToCanonOperationServer.js';
+export * from './knowledge-permissions.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
@@ -66,5 +69,6 @@ export function registerSkip(): void {
     void GetExposedQueryCategoryResolutionOperationServer;
     void GetSkipLocalModelSummariesOperationServer;
     void PromoteSkipQueryOperationServer;
+    void ExportSkipKnowledgeToCanonOperationServer;
     LogStatus('[skip-client] Skip Client Open App server package registered (SkipProxyAgent + middleware).');
 }
