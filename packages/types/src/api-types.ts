@@ -281,6 +281,69 @@ export class SkipAPIRequest {
      * Defaults to `true` when omitted (older clients); when `false`, Skip parses attachments in code only.
      */
     allowUploadedFileReads?: boolean;
+
+    /**
+     * Server-evaluated permissions for the calling user (e.g., whether they may approve Skip Knowledge Notes
+     * directly in chat). Evaluated on the client MJAPI; Skip Brain never trusts client-browser claims.
+     */
+    callerPermissions?: SkipCallerPermissions;
+
+    /**
+     * Optional MJ 6.3+ Canon snapshot (approved Graph Concepts, Graph Edges, and canonical Agent Notes)
+     * synced alongside the catalog cache when the client host has Canon enabled.
+     */
+    canonSnapshot?: SkipCanonSnapshot;
+}
+
+/** Server-evaluated caller permissions forwarded from the client MJAPI on Skip requests. */
+export interface SkipCallerPermissions {
+    /** True when the calling user holds the `Skip Administrator` role on the client MJAPI. */
+    isSkipAdministrator: boolean;
+    /** True when the calling user holds the `Skip Administrator` role authorized to approve Skip Knowledge Notes in chat. */
+    canApproveKnowledge: boolean;
+    /** Authenticated email of the calling user for audit attribution. */
+    callerEmail?: string;
+}
+
+/** Lightweight Canon concept exported from an MJ 6.3+ client host for Skip knowledge retrieval. */
+export interface SkipCanonConcept {
+    id: string;
+    name: string;
+    description: string;
+    conceptType?: string;
+    aliases?: string[];
+    isGlobalPin?: boolean;
+    effectiveFrom?: string;
+    effectiveTo?: string;
+    updatedAt?: string;
+}
+
+/** Lightweight Canon edge exported from an MJ 6.3+ client host. */
+export interface SkipCanonEdge {
+    fromConceptID: string;
+    toConceptID?: string;
+    edgeType: string;
+    targetEntityName?: string;
+    targetSchemaName?: string;
+    targetFieldName?: string;
+}
+
+/** Lightweight canonical AgentBehavior note exported from an MJ 6.3+ client host. */
+export interface SkipCanonAgentNote {
+    id: string;
+    title: string;
+    body: string;
+    targetPhase?: 'Requirements' | 'Data' | 'Design' | 'Code';
+    isGlobalPin?: boolean;
+    updatedAt?: string;
+}
+
+/** Hash-versioned Canon snapshot sent from MJ 6.3+ clients to Skip Brain. */
+export interface SkipCanonSnapshot {
+    hash: string;
+    concepts: SkipCanonConcept[];
+    edges: SkipCanonEdge[];
+    agentNotes?: SkipCanonAgentNote[];
 }
 
 /** Data-sharing levels governing what client data Skip's AI may receive (#69 / Skip-Brain#758). */
