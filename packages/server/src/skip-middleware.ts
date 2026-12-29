@@ -43,6 +43,15 @@ import {
     EnforceSkipRunViewCatalogRules,
     EnforceSkipRunViewResultCatalogRules,
 } from './sql-catalog-guard.js';
+import {
+    EnsureSkipCallbackAuthProviderRegistered,
+    SkipCallbackAuthProvider,
+} from './skip-callback-auth-provider.js';
+import { CreateSkipCallbackPreAuthMiddleware } from './skip-callback-gate.js';
+import {
+    EnsureSkipMembershipEventHooks,
+    StartSkipAdministratorReconcileSchedule,
+} from './skip-membership-sync.js';
 
 // Side-effect import: ensure SkipProxyAgent's @RegisterClass(BaseAgent, 'SkipProxyAgent') runs.
 import './skip-agent.js';
@@ -150,10 +159,25 @@ export class SkipMiddleware extends BaseServerMiddleware {
                     // Startup got there first; the request path need not repeat this.
                     markRegistryReconciled(registryName);
                 }
+                await EnsureSkipCallbackAuthProviderRegistered(Metadata.Provider, systemUser);
+                EnsureSkipMembershipEventHooks(registryName);
+                StartSkipAdministratorReconcileSchedule({ provider: Metadata.Provider, systemUser });
+            } else {
+                EnsureSkipMembershipEventHooks(registryName);
             }
+            void SkipCallbackAuthProvider;
         } catch (e) {
             LogError(`[skip-client] Middleware Initialize() warning: ${e instanceof Error ? e.message : String(e)}`);
         }
+    }
+
+    /**
+     * Enforces the pre-auth HTTP gate for `askskip-callback` user-token callbacks (`C3`, `H4`):
+     * restricts them to `POST` on the GraphQL endpoint, checks `exp`/`kid`/`aud`/`scope`/`sessionId`
+     * before `AuthCache`, and requires a valid `x-skip-callback-key` belonging to the Skip Service Account.
+     */
+    override GetPreAuthMiddleware(): RequestHandler[] {
+        return [CreateSkipCallbackPreAuthMiddleware()];
     }
 
     /**
@@ -186,10 +210,28 @@ export class SkipMiddleware extends BaseServerMiddleware {
                     return;
                 }
 
-                const { agentName, agentPayload, messages, optimalOutput, scoring } = req.body;
+                const { agentName, agentPayload, messages, optimalOutput, scoring, evalUserEmail } = req.body;
                 if (!agentName || !agentPayload || !optimalOutput || !scoring) {
                     res.status(400).json({ success: false, error: 'Missing required fields: agentName, agentPayload, optimalOutput, scoring' });
                     return;
+                }
+
+                // When `enableEval: true` (`Q4` Option A), allow RLS/FLS eval cases to specify a target
+                // `evalUserEmail` from `UserCache` so `evalRunAgent` mints that user's callback token.
+                let effectiveEvalUser: UserInfo = userRecord;
+                if (typeof evalUserEmail === 'string' && evalUserEmail.trim()) {
+                    const requestedEmail = evalUserEmail.trim().toLowerCase();
+                    const found = UserCache.Instance.Users?.find(
+                        u => u.IsActive && (u.Email ?? '').trim().toLowerCase() === requestedEmail,
+                    );
+                    if (!found) {
+                        res.status(400).json({
+                            success: false,
+                            error: `Active eval user "${evalUserEmail}" was not found in UserCache.`,
+                        });
+                        return;
+                    }
+                    effectiveEvalUser = found;
                 }
 
                 const sdk = new SkipSDK();
@@ -200,7 +242,7 @@ export class SkipMiddleware extends BaseServerMiddleware {
                     messages,
                     optimalOutput,
                     scoring,
-                    contextUser: userRecord,
+                    contextUser: effectiveEvalUser,
                     dataSource: dataSources?.[0]?.dataSource as import('mssql').ConnectionPool,
                 });
 

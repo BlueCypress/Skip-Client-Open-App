@@ -25,6 +25,11 @@ import { GetExposedQueryCategoryResolutionOperationServer } from './operations/G
 import { GetSkipLocalModelSummariesOperationServer } from './operations/GetSkipLocalModelSummariesOperationServer.js';
 import { PromoteSkipQueryOperationServer } from './operations/PromoteSkipQueryOperationServer.js';
 import { ExportSkipKnowledgeToCanonOperationServer } from './operations/ExportSkipKnowledgeToCanonOperationServer.js';
+import { ManageSkipAIConfigurationOperationServer } from './operations/ManageSkipAIConfigurationOperationServer.js';
+import { ManageSkipCredentialsOperationServer } from './operations/ManageSkipCredentialsOperationServer.js';
+import { ManageSkipAPIKeysOperationServer } from './operations/ManageSkipAPIKeysOperationServer.js';
+import { ManageSkipMembersOperationServer } from './operations/ManageSkipMembersOperationServer.js';
+import { SkipCallbackAuthProvider } from './skip-callback-auth-provider.js';
 
 export * from '@askskip/core';
 export * from '@askskip/core-entities';
@@ -38,7 +43,18 @@ export * from './operations/GetExposedQueryCategoryResolutionOperationServer.js'
 export * from './operations/GetSkipLocalModelSummariesOperationServer.js';
 export * from './operations/PromoteSkipQueryOperationServer.js';
 export * from './operations/ExportSkipKnowledgeToCanonOperationServer.js';
+export * from './operations/ManageSkipAIConfigurationOperationServer.js';
+export * from './operations/ManageSkipCredentialsOperationServer.js';
+export * from './operations/ManageSkipAPIKeysOperationServer.js';
+export * from './operations/ManageSkipMembersOperationServer.js';
 export * from './knowledge-permissions.js';
+export * from './caller-entity-access.js';
+export * from './skip-callback-context.js';
+export * from './skip-callback-tokens.js';
+export * from './skip-callback-auth-provider.js';
+export * from './skip-callback-gate.js';
+export * from './skip-admin-client.js';
+export * from './skip-membership-sync.js';
 export * from './skip-settings.js';
 export * from './skip-service-user.js';
 export * from './skip-local-settings.js';
@@ -70,5 +86,10 @@ export function registerSkip(): void {
     void GetSkipLocalModelSummariesOperationServer;
     void PromoteSkipQueryOperationServer;
     void ExportSkipKnowledgeToCanonOperationServer;
+    void ManageSkipAIConfigurationOperationServer;
+    void ManageSkipCredentialsOperationServer;
+    void ManageSkipAPIKeysOperationServer;
+    void ManageSkipMembersOperationServer;
+    void SkipCallbackAuthProvider;
     LogStatus('[skip-client] Skip Client Open App server package registered (SkipProxyAgent + middleware).');
 }
