@@ -22,6 +22,7 @@ import type { SkipAPIAgentNote, SkipAPIAgentNoteType } from './agent-types.js';
 import type { SkipErrorDetail } from './error-types.js';
 import type { SkipCatalogItems, SkipCatalogManifests, SkipCatalogRefs } from './catalog-types.js';
 import type { DatabasePlatform } from '@memberjunction/sql-dialect';
+import type { SkipCallerEntityAccess, SkipSigningPublicKey } from './admin-types.js';
 
 /**
  * Describes the different request phases that are used to communicate with the Skip API Server
@@ -293,6 +294,18 @@ export class SkipAPIRequest {
      * synced alongside the catalog cache when the client host has Canon enabled.
      */
     canonSnapshot?: SkipCanonSnapshot;
+
+    /**
+     * Optional P-256 public key ring advertised by the client MJAPI on initial provisioning or key rotation
+     * so Skip Brain can verify `x-skip-admin-token` ES256 assertions on `/admin/v1`.
+     */
+    callingServerSigningPublicKey?: SkipSigningPublicKey;
+
+    /**
+     * Per-caller entity access constraints evaluated on the client MJAPI from `contextUser`'s roles.
+     * Prevents profile leaks and dead-end SQL plans on entities the user cannot read or has RLS/FLS on.
+     */
+    callerEntityAccess?: SkipCallerEntityAccess;
 }
 
 /** Server-evaluated caller permissions forwarded from the client MJAPI on Skip requests. */

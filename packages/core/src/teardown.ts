@@ -12,6 +12,10 @@
  */
 import { LogStatus, LogError, RunView } from '@memberjunction/core';
 import type { UserInfo, BaseEntity } from '@memberjunction/core';
+import {
+    SKIP_CALLBACK_AUTH_PROVIDER_ID,
+    SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME,
+} from './skip-config.js';
 import { removeSkipRecords } from './skip-records.js';
 
 interface SkipHookPayload {
@@ -92,10 +96,12 @@ export default async function teardown(payload: SkipHookPayload): Promise<void> 
         // 2. Skip AI Agent + component registry records (created by the setup hook)
         await removeSkipRecords(contextUser, log);
 
-        // 2b. The "Skip API Key" credential the setup hook stored. Leaving it behind
-        //     would make a reinstall's storeCredential collide with the UNIQUE
-        //     (CredentialTypeID, Name) constraint.
+        // 2b. The "Skip API Key" and "Skip Callback Signing Keys" credentials, plus the
+        //     "Skip Callback" Authentication Provider row. Leaving them behind would collide
+        //     with UNIQUE constraints on reinstall.
         await deleteSkipApiKeyCredential(rv, contextUser, log);
+        await deleteByFilter(rv, contextUser, 'MJ: Credentials', `Name='${SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME}'`, log);
+        await deleteByIDs(rv, contextUser, 'MJ: Authentication Providers', [SKIP_CALLBACK_AUTH_PROVIDER_ID], log);
 
         // 3. Entity Permissions: delete both the 8 seeded rows AND all RoleID-based grants for
         //    Skip Service and Skip Administrator (spDeleteRole does not cascade EntityPermission).
