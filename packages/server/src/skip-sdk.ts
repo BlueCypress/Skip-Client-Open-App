@@ -63,6 +63,13 @@ import {
     SKIP_CLIENT_SETTING_ENTITY_NAME,
 } from './skip-settings.js';
 import { BuildClientCanonSnapshot, EvaluateCallerKnowledgePermissions } from './knowledge-permissions.js';
+import { EvaluateCallerEntityAccess } from './caller-entity-access.js';
+import {
+    ConfirmSigningPublicKeyDelivered,
+    GetUnconfirmedSigningPublicKey,
+    MarkSigningPublicKeyUnconfirmed,
+    MintSkipCallbackUserToken,
+} from './skip-callback-tokens.js';
 import { FindSkipServiceUser } from './skip-service-user.js';
 import {
     EMPTY_ENTITY_CATALOG_RULES,
@@ -502,6 +509,7 @@ export class SkipSDK {
             // implies receipt. Confirming here is what makes the key safe to keep
             // across a restart; anything short of this leaves it discardable.
             confirmCallbackKeyDelivered();
+            ConfirmSigningPublicKeyDelivered();
 
             // A parsed final response is also proof the brain is up right now — the only
             // moment the client can learn which component registry it publishes under.
@@ -540,6 +548,7 @@ export class SkipSDK {
                     && !options._isCallbackKeyRetry) {
                     LogStatus('[SkipSDK] Callback key invalid — revoking old key and re-provisioning');
                     await resetCallbackKeyProvisioning();
+                    MarkSigningPublicKeyUnconfirmed();
                     return this.chat({ ...options, _isCallbackKeyRetry: true });
                 }
 
@@ -790,6 +799,8 @@ export class SkipSDK {
         // Setup callback auth for Skip→client callbacks if needed
         let callingServerURL: string | undefined;
         let callingServerAPIKey: string | undefined;
+        let callingServerAccessToken: string | undefined;
+        let callingServerSigningPublicKey: SkipAPIRequest['callingServerSigningPublicKey'];
         if (includeCallbackAuth) {
             callingServerURL = await this.resolveCallbackServerURL();
 
@@ -803,9 +814,18 @@ export class SkipSDK {
                 callingServerAPIKey = newlyCreatedKey;
             }
             // else: provisioningComplete=true, key exists in DB, Skip already has it — omit callingServerAPIKey
+
+            if (contextUser?.ID && contextUser?.Email) {
+                callingServerAccessToken = await MintSkipCallbackUserToken({
+                    contextUser,
+                    systemUser: serviceUser ?? undefined,
+                });
+            }
+            callingServerSigningPublicKey = await GetUnconfirmedSigningPublicKey(serviceUser ?? undefined);
         }
 
         const callerPermissions = EvaluateCallerKnowledgePermissions(contextUser);
+        const callerEntityAccess = EvaluateCallerEntityAccess(entities, contextUser);
         const canonSnapshot = await BuildClientCanonSnapshot(this.Provider, metadataUser);
 
         return {
@@ -816,10 +836,13 @@ export class SkipSDK {
             userEmail: contextUser.Email,
             callingServerURL,
             callingServerAPIKey,
+            callingServerAccessToken,
+            callingServerSigningPublicKey,
             databasePlatform: getDbType(),
             dataSharingLevel: clientSettings.DataSharingLevel,
             allowUploadedFileReads: clientSettings.AllowUploadedFileReads,
             callerPermissions,
+            callerEntityAccess,
             canonSnapshot,
         };
     }
@@ -1605,7 +1628,12 @@ export class SkipSDK {
                 connection: {
                     callingServerURL: baseRequest.callingServerURL,
                     callingServerAPIKey: baseRequest.callingServerAPIKey,
+                    callingServerAccessToken: baseRequest.callingServerAccessToken,
+                    callingServerSigningPublicKey: baseRequest.callingServerSigningPublicKey,
                 },
+                userEmail: baseRequest.userEmail,
+                callerEntityAccess: baseRequest.callerEntityAccess,
+                callerPermissions: baseRequest.callerPermissions,
                 databasePlatform: baseRequest.databasePlatform,
                 dataSharingLevel: baseRequest.dataSharingLevel,
             };

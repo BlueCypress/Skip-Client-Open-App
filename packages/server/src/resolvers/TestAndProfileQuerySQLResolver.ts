@@ -72,6 +72,7 @@ import {
     type TestAndProfileQuerySQLResult as TestAndProfileQuerySQLResultContract,
 } from '@askskip/types';
 import { LoadSkipClientSettings } from '../skip-settings.js';
+import { GetSkipCallbackContext } from '../skip-callback-context.js';
 import { FindSkipServiceUser } from '../skip-service-user.js';
 import { ClampTestQueryMaxRows, RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
 import { CheckSQLAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
@@ -193,6 +194,12 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
             RefuseUnlessSkipCallerOrAdmin(context, 'TestAndProfileQuerySQL');
             // The call itself authorizes against `query:test`, exactly as MJ's
             // TestQuerySQL does — this operation is a superset of it.
+            // On user-token callbacks (`C3.5`), CheckAPIKeyScopeAuthorization is a no-op because
+            // MJ authenticated via Bearer JWT, so also enforce against the validated callback key's scopes.
+            const cbCtx = GetSkipCallbackContext();
+            if (cbCtx && !cbCtx.GrantedScopes.has('query:test')) {
+                return failure('Skip callback key lacks required scope "query:test".');
+            }
             await this.CheckAPIKeyScopeAuthorization('query:test', '*', context.userPayload);
 
             const provider = GetReadOnlyProvider(context.providers, { allowFallbackToReadWrite: false });
@@ -272,6 +279,11 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
         if (testResult.RowCount === 0) return 'zero-rows';
 
         try {
+            const cbCtx = GetSkipCallbackContext();
+            if (cbCtx && !cbCtx.GrantedScopes.has('query:profile')) {
+                LogStatus('TestAndProfileQuerySQL: profiling requested on user-token callback but x-skip-callback-key lacks query:profile — returning the test result without statistics.');
+                return 'not-authorized';
+            }
             await this.CheckAPIKeyScopeAuthorization('query:profile', '*', context.userPayload);
             return null;
         } catch {
