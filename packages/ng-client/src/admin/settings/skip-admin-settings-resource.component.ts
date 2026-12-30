@@ -81,6 +81,8 @@ type SettingUpdate = SettingsSaveDiff['ToUpdate'][number];
 })
 export class SkipAdminSettingsResourceComponent extends BaseResourceComponent implements OnInit {
     public readonly DataSharingOptions = DATA_SHARING_LEVEL_OPTIONS;
+    public readonly IsDataSharingLocked = true;
+    public readonly FullDataSharingLevel = SkipDataSharingLevel.SchemaProfilesAndSampleRows;
     public readonly MaxRowsBounds = SKIP_LOCAL_MAX_ROWS_BOUNDS;
     public readonly ColumnMaxLengthBounds = SKIP_LOCAL_COLUMN_MAX_LENGTH_BOUNDS;
 
@@ -141,6 +143,7 @@ export class SkipAdminSettingsResourceComponent extends BaseResourceComponent im
     }
 
     public OnDataSharingLevelChange(level: SkipDataSharingLevel): void {
+        if (this.IsDataSharingLocked) return;
         this.FormState = NormalizeSkipLocalDependencies({
             ...this.FormState,
             DataSharingLevel: level,

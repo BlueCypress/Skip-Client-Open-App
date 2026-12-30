@@ -69,7 +69,7 @@ describe('skip-settings (#69)', () => {
             { Key: 'DataSharingLevel', Value: 'schema-and-profiles' },
             { Key: 'IncludeAgentNotes', Value: 'yes' },
         ])).toEqual({
-            DataSharingLevel: SkipDataSharingLevel.SchemaAndProfiles,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
             IncludeAgentNotes: true,
             AllowUploadedFileReads: true,
             EnableSkipLocal: false,
@@ -79,16 +79,17 @@ describe('skip-settings (#69)', () => {
             SkipLocalColumnMaxLength: 250,
         });
 
-        // Below full sharing, both tools are off in the loaded settings whatever their rows say (#67 L3)
-        const belowFullSharing = ParseSkipClientSettings([
+        // Reduced data-sharing modes are temporarily disabled: DataSharingLevel resolves to full sharing
+        const resolvedFull = ParseSkipClientSettings([
             { Key: 'dataSharingLevel', Value: 'schema-and-profiles' },
             { Key: 'enableSkipLocal', Value: 'true' },
             { Key: 'allowRunAdHocQuery', Value: 'true' },
             { Key: 'allowExecuteCode', Value: 'true' },
         ]);
-        expect(belowFullSharing.EnableSkipLocal).toBe(true);
-        expect(belowFullSharing.AllowRunAdHocQuery).toBe(false);
-        expect(belowFullSharing.AllowExecuteCode).toBe(false);
+        expect(resolvedFull.DataSharingLevel).toBe(SkipDataSharingLevel.SchemaProfilesAndSampleRows);
+        expect(resolvedFull.EnableSkipLocal).toBe(true);
+        expect(resolvedFull.AllowRunAdHocQuery).toBe(true);
+        expect(resolvedFull.AllowExecuteCode).toBe(true);
 
         // Out-of-range numeric settings are clamped to hard bounds (L4)
         expect(ParseSkipClientSettings([
@@ -100,7 +101,7 @@ describe('skip-settings (#69)', () => {
             SkipLocalColumnMaxLength: 50,
         });
 
-        // Unknown dataSharingLevel must fail closed to 'schema' (never full sharing)
+        // Unknown values still warn and disable Skip Local, while DataSharingLevel resolves to full sharing
         expect(ParseSkipClientSettings([
             { Key: 'dataSharingLevel', Value: 'bogus' },
             { Key: 'includeAgentNotes', Value: 'maybe' },
@@ -111,7 +112,7 @@ describe('skip-settings (#69)', () => {
             { Key: 'skipLocalColumnMaxLength', Value: '12.5' },
         ])).toEqual({
             ...DEFAULT_SKIP_CLIENT_SETTINGS,
-            DataSharingLevel: SkipDataSharingLevel.Schema,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
             EnableSkipLocal: false,
             AllowRunAdHocQuery: false,
             AllowExecuteCode: false,
@@ -121,27 +122,28 @@ describe('skip-settings (#69)', () => {
     });
 
     it('caches reads across requests and refreshes immediately after invalidation', async () => {
-        let currentLevel = 'schema';
+        let includeNotes = 'false';
         const loader = vi.fn(async (entityName: string, user: UserInfo) => {
             expect(entityName).toBe(SKIP_CLIENT_SETTING_ENTITY_NAME);
             expect(user).toBe(FAKE_SYSTEM_USER);
-            return [{ Key: 'dataSharingLevel', Value: currentLevel }];
+            return [{ Key: 'includeAgentNotes', Value: includeNotes }];
         });
 
         const first = await LoadSkipClientSettings(FAKE_SYSTEM_USER, { RunViewFn: loader, CacheTtlMs: 60_000 });
-        expect(first.DataSharingLevel).toBe(SkipDataSharingLevel.Schema);
+        expect(first.IncludeAgentNotes).toBe(false);
+        expect(first.DataSharingLevel).toBe(SkipDataSharingLevel.SchemaProfilesAndSampleRows);
         expect(loader).toHaveBeenCalledTimes(1);
 
         // Cached hit
-        currentLevel = 'schema-and-profiles';
+        includeNotes = 'true';
         const second = await LoadSkipClientSettings(FAKE_SYSTEM_USER, { RunViewFn: loader, CacheTtlMs: 60_000 });
-        expect(second.DataSharingLevel).toBe(SkipDataSharingLevel.Schema);
+        expect(second.IncludeAgentNotes).toBe(false);
         expect(loader).toHaveBeenCalledTimes(1);
 
         // Invalidated -> picks up new value without restart
         InvalidateSkipClientSettingsCache();
         const third = await LoadSkipClientSettings(FAKE_SYSTEM_USER, { RunViewFn: loader, CacheTtlMs: 60_000 });
-        expect(third.DataSharingLevel).toBe(SkipDataSharingLevel.SchemaAndProfiles);
+        expect(third.IncludeAgentNotes).toBe(true);
         expect(loader).toHaveBeenCalledTimes(2);
     });
 
@@ -152,13 +154,17 @@ describe('skip-settings (#69)', () => {
         expect(result).toEqual(DEFAULT_SKIP_CLIENT_SETTINGS);
     });
 
-    it('fails closed to schema when installed and systemUser is missing or read throws with no prior value', async () => {
+    it('fails closed on Skip Local tools when installed and systemUser is missing or read throws, while DataSharingLevel stays full', async () => {
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const expectedFailClosed = {
+            ...FAIL_CLOSED_SKIP_CLIENT_SETTINGS,
+            DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
+        };
 
         const noUser = await LoadSkipClientSettings(undefined, {
             IsEntityInstalledFn: () => true,
         });
-        expect(noUser).toEqual(FAIL_CLOSED_SKIP_CLIENT_SETTINGS);
+        expect(noUser).toEqual(expectedFailClosed);
 
         const failingLoader = vi.fn(async () => {
             throw new Error('Permission denied on skip_client.Setting');
@@ -168,7 +174,7 @@ describe('skip-settings (#69)', () => {
             RunViewFn: failingLoader,
             CacheTtlMs: 0,
         });
-        expect(onError).toEqual(FAIL_CLOSED_SKIP_CLIENT_SETTINGS);
+        expect(onError).toEqual(expectedFailClosed);
 
         errSpy.mockRestore();
     });
@@ -176,12 +182,13 @@ describe('skip-settings (#69)', () => {
     it('keeps the last known good value on transient read error after a successful read', async () => {
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-        const okLoader = vi.fn(async () => [{ Key: 'dataSharingLevel', Value: 'schema-and-profiles' }]);
+        const okLoader = vi.fn(async () => [{ Key: 'includeAgentNotes', Value: 'false' }]);
         const initial = await LoadSkipClientSettings(FAKE_SYSTEM_USER, {
             RunViewFn: okLoader,
             CacheTtlMs: 0,
         });
-        expect(initial.DataSharingLevel).toBe(SkipDataSharingLevel.SchemaAndProfiles);
+        expect(initial.IncludeAgentNotes).toBe(false);
+        expect(initial.DataSharingLevel).toBe(SkipDataSharingLevel.SchemaProfilesAndSampleRows);
 
         const failingLoader = vi.fn(async () => {
             throw new Error('Transient DB timeout');
@@ -190,7 +197,7 @@ describe('skip-settings (#69)', () => {
             RunViewFn: failingLoader,
             CacheTtlMs: 0,
         });
-        expect(afterTransientFailure.DataSharingLevel).toBe(SkipDataSharingLevel.SchemaAndProfiles);
+        expect(afterTransientFailure.IncludeAgentNotes).toBe(false);
 
         void LogError;
         errSpy.mockRestore();
