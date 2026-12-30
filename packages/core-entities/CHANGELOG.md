@@ -1,5 +1,11 @@
 # @askskip/core-entities
 
+## 0.4.2
+
+### Patch Changes
+
+- @askskip/settings@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes
