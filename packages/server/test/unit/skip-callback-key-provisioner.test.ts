@@ -23,8 +23,8 @@ interface ScopeRow {
 
 const ALL_SCOPE_PATHS = [
     'view:run', 'view:batch', 'query:run', 'query:create', 'query:update', 'query:delete',
-    'query:test', 'query:profile', 'search:execute', 'prompt:execute', 'agent:execute',
-    'embedding:generate', 'entity:read', 'entity:create', 'entity:update', 'entity:delete',
+    'query:test', 'query:profile', 'search:execute', 'prompt:execute',
+    'embedding:generate', 'entity:read',
 ];
 
 function buildAllScopes(): ScopeRow[] {

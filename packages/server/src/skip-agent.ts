@@ -22,6 +22,7 @@ import {
     SkipRequestPhase
 } from "@askskip/types";
 import { isValidUUID, requireValidUUID } from "./uuid-guard.js";
+import { AssertUserCanAccessConversation } from "./conversation-access.js";
 import { buildConversationHistoryFilter, resolveConversationHistoryCapabilities } from "./conversation-history-filter.js";
 import { SkipSDK, SkipCallOptions } from "./skip-sdk.js";
 import { DataContext } from "@memberjunction/data-context";
@@ -333,6 +334,7 @@ export class SkipProxyAgent extends BaseAgent {
         try {
             // conversationId is caller-supplied — a validated UUID cannot carry SQL injection payloads
             const safeConversationId = requireValidUUID(conversationId, 'SkipProxyAgent conversationId');
+            await AssertUserCanAccessConversation(safeConversationId, contextUser);
 
             // On MJ 6.2+ this drops rows a rerun replaced and rows on other branches, as MJ's own
             // agent-history loader does; on 6.1 it is the conversation filter alone.

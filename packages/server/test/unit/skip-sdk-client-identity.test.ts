@@ -4,6 +4,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../../src/conversation-access.js', () => ({
+    AssertUserCanAccessConversation: vi.fn(async () => undefined),
+    ConversationAccessDeniedError: class ConversationAccessDeniedError extends Error {},
+}));
 import { readFileSync } from 'node:fs';
 import { SkipAPIRequest, SkipClientCapability, SkipResponsePhase } from '@askskip/types';
 
