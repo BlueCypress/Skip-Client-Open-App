@@ -27,6 +27,7 @@ import {
 import * as catalogRulesModule from '../../src/entity-catalog-rules.js';
 import * as serviceUserModule from '../../src/skip-service-user.js';
 import { SkipMiddleware } from '../../src/skip-middleware.js';
+import { GetSkipCatalogItemsResolver } from '../../src/resolvers/GetSkipCatalogItemsResolver.js';
 import { TestAndProfileQuerySQLResolver } from '../../src/resolvers/TestAndProfileQuerySQLResolver.js';
 import { TestQuerySQLBatchResolver } from '../../src/resolvers/TestQuerySQLBatchResolver.js';
 import type { EntityCatalogRuleSet } from '../../src/entity-catalog-rules.js';
@@ -600,7 +601,7 @@ describe('Resolver call-site enforcement without mocking the catalog guard (#81)
 
         const provider = { PlatformKey: 'sqlserver' };
         const fakeCtx = {
-            userPayload: { userRecord: SERVICE_USER },
+            userPayload: { apiKeyHash: 'svc-key-hash', userRecord: SERVICE_USER },
             providers: [{ type: 'Read-Only', provider }],
         };
 
@@ -626,7 +627,7 @@ describe('Resolver call-site enforcement without mocking the catalog guard (#81)
 
         const provider = { PlatformKey: 'sqlserver' };
         const fakeCtx = {
-            userPayload: { userRecord: SERVICE_USER },
+            userPayload: { apiKeyHash: 'svc-key-hash', userRecord: SERVICE_USER },
             providers: [{ type: 'Read-Only', provider }],
         };
 
@@ -644,5 +645,112 @@ describe('Resolver call-site enforcement without mocking the catalog guard (#81)
         expect(batch.Results[1].Success).toBe(false);
         expect(batch.Results[1].ErrorMessage).toContain('Salary');
         expect(innerMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('blocks non-read-only, cross-database, and TVF SQL, denies per-entity Query fields, and enforces Mutation allowlist even with no exclusions', async () => {
+        ResetCatalogExclusionIndexCache();
+        vi.spyOn(catalogRulesModule, 'LoadEntityCatalogRules').mockResolvedValue({
+            SchemaRules: [],
+            EntityRules: [],
+            FieldRules: [],
+        });
+
+        const schema = CreateSkipCatalogEnforcementSchemaTransformer()(
+            new GraphQLSchema({
+                query: new GraphQLObjectType({
+                    name: 'Query',
+                    fields: {
+                        AllEmployees: { type: GraphQLString, resolve: () => 'ok' },
+                        TestQuerySQL: {
+                            type: new GraphQLObjectType({
+                                name: 'TRes',
+                                fields: {
+                                    Success: { type: GraphQLBoolean },
+                                    RowCount: { type: GraphQLInt },
+                                    ExecutionTime: { type: GraphQLInt },
+                                    ErrorMessage: { type: GraphQLString },
+                                },
+                            }),
+                            args: {
+                                input: {
+                                    type: new GraphQLInputObjectType({
+                                        name: 'TIn',
+                                        fields: { SQL: { type: new GraphQLNonNull(GraphQLString) } },
+                                    }),
+                                },
+                            },
+                            resolve: () => ({ Success: true, RowCount: 1, ExecutionTime: 1 }),
+                        },
+                    },
+                }),
+                mutation: new GraphQLObjectType({
+                    name: 'Mutation',
+                    fields: {
+                        CreateQueryExtended: { type: GraphQLString, resolve: () => 'created' },
+                        CreateMJUser: { type: GraphQLString, resolve: () => 'user-created' },
+                    },
+                }),
+            }),
+        );
+
+        const svcCtx = { userPayload: { apiKeyHash: 'h', userRecord: SERVICE_USER }, providers: [{ provider: { PlatformKey: 'sqlserver' } }] };
+        const userCtx = { userPayload: { userRecord: NORMAL_USER }, providers: [{ provider: { PlatformKey: 'sqlserver' } }] };
+
+        // Per-entity Query field denied for Skip service account even with zero exclusions
+        const deniedQuery = await graphql({ schema, source: '{ AllEmployees }', contextValue: svcCtx });
+        expect(deniedQuery.errors?.[0]?.message).toContain('not permitted for the Skip Service Account');
+
+        // Structural SQL check (cross-database ref) blocked even with zero exclusions
+        const crossDb = await graphql({
+            schema,
+            source: '{ TestQuerySQL(input: { SQL: "SELECT * FROM OtherDB.dbo.Users" }) { Success ErrorMessage } }',
+            contextValue: svcCtx,
+        });
+        expect((crossDb.data?.TestQuerySQL as { Success: boolean }).Success).toBe(false);
+        expect((crossDb.data?.TestQuerySQL as { ErrorMessage: string }).ErrorMessage).toContain('Cross-database');
+
+        // Mutation allowlist: CreateQueryExtended allowed, CreateMJUser denied for Skip service account; normal user unaffected
+        const allowedMut = await graphql({ schema, source: 'mutation { CreateQueryExtended }', contextValue: svcCtx });
+        expect(allowedMut.errors).toBeUndefined();
+        expect(allowedMut.data?.CreateQueryExtended).toBe('created');
+
+        const deniedMut = await graphql({ schema, source: 'mutation { CreateMJUser }', contextValue: svcCtx });
+        expect(deniedMut.errors?.[0]?.message).toContain('not permitted for the Skip Service Account');
+
+        const normalUserMut = await graphql({ schema, source: 'mutation { CreateMJUser }', contextValue: userCtx });
+        expect(normalUserMut.errors).toBeUndefined();
+        expect(normalUserMut.data?.CreateMJUser).toBe('user-created');
+    });
+
+    it('GetSkipCatalogItems omits queries whose SQL references excluded entities or fields', async () => {
+        Object.defineProperty(QueryEngine.Instance, 'Queries', {
+            configurable: true,
+            get: () => [
+                makeSavedQuery({ ID: 'q-safe', Name: 'Safe', CategoryID: 'cat-1', CategoryPath: 'Safe', SQL: 'SELECT ID, Name FROM hr.vwEmployees' }),
+                makeSavedQuery({ ID: 'q-secret', Name: 'Secret', CategoryID: 'cat-1', CategoryPath: 'Safe', SQL: 'SELECT ID, Salary FROM hr.vwEmployees' }),
+            ],
+        });
+        Object.defineProperty(QueryEngine.Instance, 'Categories', {
+            configurable: true,
+            get: () => [{ ID: 'cat-1', Name: 'Safe', ParentID: null }],
+        });
+        vi.spyOn(QueryEngine.Instance, 'GetQueryFields').mockReturnValue([]);
+        vi.spyOn(QueryEngine.Instance, 'GetQueryParameters').mockReturnValue([]);
+
+        const resolver = new GetSkipCatalogItemsResolver();
+        vi.spyOn(
+            resolver as unknown as { CheckAPIKeyScopeAuthorization: () => Promise<boolean> },
+            'CheckAPIKeyScopeAuthorization',
+        ).mockResolvedValue(true);
+
+        const res = await resolver.GetSkipCatalogItems(
+            { Requests: [{ ID: 'q-safe' }, { ID: 'q-secret' }] },
+            { userPayload: { apiKeyHash: 'h', userRecord: SERVICE_USER }, providers: [{ provider: { PlatformKey: 'sqlserver' } }] } as never,
+        );
+        expect(res.Success).toBe(true);
+        const items = JSON.parse(res.Items ?? '[]') as Array<{ id: string }>;
+        const notFound = JSON.parse(res.NotFound ?? '[]') as Array<{ ID?: string }>;
+        expect(items.map((i) => i.id)).toEqual(['q-safe']);
+        expect(notFound).toContainEqual({ ID: 'q-secret' });
     });
 });

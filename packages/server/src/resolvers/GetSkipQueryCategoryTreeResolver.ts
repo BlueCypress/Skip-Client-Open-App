@@ -20,6 +20,7 @@ import type {
     GetSkipQueryCategoryTreeResult as GetSkipQueryCategoryTreeResultContract,
 } from '@askskip/types';
 import { CategoriesUnderPath } from '../query-catalog.js';
+import { RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
 
 @InputType()
 export class GetSkipQueryCategoryTreeInput implements GetSkipQueryCategoryTreeInputContract {
@@ -52,6 +53,7 @@ export class GetSkipQueryCategoryTreeResolver extends ResolverBase {
             return { Success: false, ErrorMessage: 'GetSkipQueryCategoryTree needs a RootPath, for example Skip.' };
         }
         try {
+            RefuseUnlessSkipCallerOrAdmin(context, 'GetSkipQueryCategoryTree');
             await this.CheckAPIKeyScopeAuthorization('entity:read', 'MJ: Queries', context.userPayload);
             await QueryEngine.Instance.Config(false, context.userPayload.userRecord);
             return { Success: true, Categories: JSON.stringify(CategoriesUnderPath(QueryEngine.Instance, input.RootPath)) };

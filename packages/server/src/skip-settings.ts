@@ -66,17 +66,27 @@ export function ResetSkipClientSettingsForTests(): void {
 }
 
 /**
- * Reads `skip_client.Setting` rows into the settings in effect: the stored values, with Run Ad-hoc Query and
- * Execute Code off unless Skip Local is on and the data-sharing level allows rows (#67 L3). Rows that can't be
- * read as written are logged.
+ * Reads `skip_client.Setting` rows into the settings in effect.
+ *
+ * Reduced data-sharing modes are temporarily disabled until reduced-sharing quality parity and
+ * full client-side enforcement are ready, so `DataSharingLevel` always resolves to
+ * `SkipDataSharingLevel.SchemaProfilesAndSampleRows`. Rows that can't be read as written are logged.
  */
 export function ParseSkipClientSettings(rows: readonly SkipClientSettingRow[]): ResolvedSkipClientSettings {
     const parsed = ParseSkipClientSettingRows(rows);
     for (const warning of parsed.Warnings) {
         LogError(`[SkipSettings] ${SKIP_CLIENT_SETTING_ENTITY_NAME}: ${warning}`);
     }
-    return ApplySkipLocalToolDependencies(parsed.Settings);
+    return ApplySkipLocalToolDependencies({
+        ...parsed.Settings,
+        DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
+    });
 }
+
+const EFFECTIVE_FAIL_CLOSED_SETTINGS: ResolvedSkipClientSettings = {
+    ...FAIL_CLOSED_SKIP_CLIENT_SETTINGS,
+    DataSharingLevel: SkipDataSharingLevel.SchemaProfilesAndSampleRows,
+};
 
 export interface LoadSkipClientSettingsOptions {
     /** Override cache TTL in ms (set `0` to bypass cache). */
@@ -126,9 +136,9 @@ export async function LoadSkipClientSettings(
     if (!serviceUser) {
         LogError(
             `[SkipSettings] Cannot read ${SKIP_CLIENT_SETTING_ENTITY_NAME}: the Skip service account is unavailable; ` +
-            `using ${lastKnownGoodSettings ? 'last known good settings' : `fail-closed level "${SkipDataSharingLevel.Schema}"`}.`,
+            `using ${lastKnownGoodSettings ? 'last known good settings' : 'fail-closed settings'}.`,
         );
-        return lastKnownGoodSettings ?? FAIL_CLOSED_SKIP_CLIENT_SETTINGS;
+        return lastKnownGoodSettings ?? EFFECTIVE_FAIL_CLOSED_SETTINGS;
     }
 
     try {
@@ -145,9 +155,9 @@ export async function LoadSkipClientSettings(
         const message = error instanceof Error ? error.message : String(error);
         LogError(
             `[SkipSettings] Failed to load ${SKIP_CLIENT_SETTING_ENTITY_NAME}: ${message}; ` +
-            `using ${lastKnownGoodSettings ? 'last known good settings' : `fail-closed level "${SkipDataSharingLevel.Schema}"`}.`,
+            `using ${lastKnownGoodSettings ? 'last known good settings' : 'fail-closed settings'}.`,
         );
-        return lastKnownGoodSettings ?? FAIL_CLOSED_SKIP_CLIENT_SETTINGS;
+        return lastKnownGoodSettings ?? EFFECTIVE_FAIL_CLOSED_SETTINGS;
     }
 }
 

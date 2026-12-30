@@ -17,6 +17,7 @@ vi.mock('../../src/skip-settings.js', async (importOriginal) => {
 });
 
 vi.mock('../../src/skip-service-user.js', () => ({
+    SKIP_SERVICE_EMAIL: 'skip-service@skip.internal',
     FindSkipServiceUser: vi.fn(() => ({ ID: 'svc-1', Email: 'skip-service@skip.internal' }) as unknown as UserInfo),
 }));
 
@@ -78,7 +79,22 @@ import { TestAndProfileQuerySQLResolver } from '../../src/resolvers/TestAndProfi
 
 const FAKE_CONTEXT = {
     userPayload: {
-        userRecord: { ID: 'u-1', Email: 'user@example.com' } as unknown as UserInfo,
+        apiKeyHash: 'svc-key-hash',
+        userRecord: { ID: 'svc-1', Email: 'skip-service@skip.internal' } as unknown as UserInfo,
+    },
+    providers: [],
+};
+
+const ORDINARY_USER_CONTEXT = {
+    userPayload: {
+        userRecord: { ID: 'u-1', Email: 'user@example.com', UserRoles: [{ Role: 'UI' }] } as unknown as UserInfo,
+    },
+    providers: [],
+};
+
+const SKIP_ADMIN_CONTEXT = {
+    userPayload: {
+        userRecord: { ID: 'admin-1', Email: 'admin@example.com', UserRoles: [{ Role: 'Skip Administrator' }] } as unknown as UserInfo,
     },
     providers: [],
 };
@@ -205,5 +221,45 @@ describe('dataSharingLevel enforcement in client profile resolvers (#69)', () =>
         expect(res.Results).toContain('"Total":100');
         expect(res.RowCount).toBe(1);
         expect(res.Profile).toBeDefined();
+    });
+
+    it('refuses ordinary signed-in users on ProfileEntityFields and TestAndProfileQuerySQL', async () => {
+        const profileRes = await new ProfileEntityFieldsResolver().ProfileEntityFields(
+            { EntityName: 'Orders' },
+            ORDINARY_USER_CONTEXT as never,
+        );
+        expect(profileRes.Success).toBe(false);
+        expect(profileRes.UnavailableReason).toBe('not-authorized');
+        expect(mockGetProfile).not.toHaveBeenCalled();
+
+        const queryRes = await new TestAndProfileQuerySQLResolver().TestAndProfileQuerySQL(
+            { SQL: 'SELECT 1' },
+            ORDINARY_USER_CONTEXT as never,
+        );
+        expect(queryRes.Success).toBe(false);
+        expect(queryRes.ErrorMessage).toContain('Skip service account or Skip Administrators');
+        expect(mockExecuteFromSpec).not.toHaveBeenCalled();
+    });
+
+    it('allows Skip Administrators on ProfileEntityFields and clamps MaxRows to 1..1000 on TestAndProfileQuerySQL', async () => {
+        mockGetProfile.mockResolvedValue({ EntityName: 'Orders', RowCount: 1, Columns: [{ Name: 'ID' }] });
+        const adminProfile = await new ProfileEntityFieldsResolver().ProfileEntityFields(
+            { EntityName: 'Orders' },
+            SKIP_ADMIN_CONTEXT as never,
+        );
+        expect(adminProfile.Success).toBe(true);
+
+        mockExecuteFromSpec.mockResolvedValue({ Success: true, Results: [], RowCount: 0, ExecutionTime: 1 });
+        await new TestAndProfileQuerySQLResolver().TestAndProfileQuerySQL(
+            { SQL: 'SELECT 1', MaxRows: 99999 },
+            FAKE_CONTEXT as never,
+        );
+        expect(mockExecuteFromSpec.mock.calls[0][0].MaxRows).toBe(1000);
+
+        await new TestAndProfileQuerySQLResolver().TestAndProfileQuerySQL(
+            { SQL: 'SELECT 1', MaxRows: 0 },
+            FAKE_CONTEXT as never,
+        );
+        expect(mockExecuteFromSpec.mock.calls[1][0].MaxRows).toBe(100);
     });
 });

@@ -33,7 +33,7 @@ vi.mock('../../src/skip-callback-key-provisioner.js', () => ({
 
 vi.mock('@askskip/core', () => ({
     getSkipConfig: () => ({
-        skipURL: 'http://test.askskip.local',
+        skipURL: 'http://localhost:8000',
         apiKey: 'test-api-key',
         baseUrl: 'http://localhost',
         graphqlPort: 4000,
@@ -119,9 +119,9 @@ async function startRequest(headers: Record<string, string> = {}): Promise<{
         return req;
     });
 
-    const sdk = new SkipSDK({ apiUrl: 'http://test.askskip.local', apiKey: 'k' });
+    const sdk = new SkipSDK({ apiUrl: 'http://localhost:8000', apiKey: 'k' });
     const promise = (sdk as unknown as SendSSERequestAccess)
-        .sendSSERequest('http://test.askskip.local/chat', {}, {});
+        .sendSSERequest('http://localhost:8000/chat', {}, {});
 
     // Wait for the (async) gzip of the request body + request dispatch
     await vi.waitFor(() => expect(mockHttpRequest).toHaveBeenCalled());
