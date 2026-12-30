@@ -21,6 +21,8 @@ import type {
     SkipCatalogItemRequest as SkipCatalogItemRequestContract,
 } from '@askskip/types';
 import { FindCatalogItems, MAX_CATALOG_ITEM_REQUESTS } from '../query-catalog.js';
+import { RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
+import { CheckSavedQueryAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
 
 @InputType()
 export class SkipCatalogItemRequestInput implements SkipCatalogItemRequestContract {
@@ -69,10 +71,26 @@ export class GetSkipCatalogItemsResolver extends ResolverBase {
             return { Success: false, ErrorMessage: `GetSkipCatalogItems accepts at most ${MAX_CATALOG_ITEM_REQUESTS} requests per call; received ${count}.` };
         }
         try {
+            RefuseUnlessSkipCallerOrAdmin(context, 'GetSkipCatalogItems');
             await this.CheckAPIKeyScopeAuthorization('entity:read', 'MJ: Queries', context.userPayload);
             await QueryEngine.Instance.Config(false, context.userPayload.userRecord);
             const { Items, NotFound } = FindCatalogItems(QueryEngine.Instance, input.Requests ?? []);
-            return { Success: true, Items: JSON.stringify(Items), NotFound: JSON.stringify(NotFound) };
+            const platform = context.providers?.[0]?.provider?.PlatformKey;
+            const allowedItems = [];
+            const excludedNotFound = [...NotFound];
+            for (const item of Items) {
+                const check = await CheckSavedQueryAgainstSkipCatalogRules(
+                    { QueryID: item.id },
+                    platform,
+                    context.userPayload.userRecord,
+                );
+                if (check.Allowed) {
+                    allowedItems.push(item);
+                } else {
+                    excludedNotFound.push({ ID: item.id });
+                }
+            }
+            return { Success: true, Items: JSON.stringify(allowedItems), NotFound: JSON.stringify(excludedNotFound) };
         } catch (error: unknown) {
             LogError(error);
             return { Success: false, ErrorMessage: `GetSkipCatalogItems failed: ${error instanceof Error ? error.message : String(error)}` };

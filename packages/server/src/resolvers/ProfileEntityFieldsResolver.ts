@@ -39,6 +39,7 @@ import {
 } from '@askskip/types';
 import { LoadSkipClientSettings } from '../skip-settings.js';
 import { FindSkipServiceUser } from '../skip-service-user.js';
+import { RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
 import { EntityProfileService } from './entity-profile/entityProfileService.js';
 import { GetFieldsExcludedFromSkipCatalog, IsEntityAllowedInSkipCatalog } from '../entity-catalog-rules.js';
 
@@ -78,6 +79,11 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
         @Arg('input', () => ProfileEntityFieldsInput) input: ProfileEntityFieldsInput,
         @Ctx() context: AppContext,
     ): Promise<ProfileEntityFieldsResult> {
+        try {
+            RefuseUnlessSkipCallerOrAdmin(context, 'ProfileEntityFields');
+        } catch (error: unknown) {
+            return unavailable('not-authorized', error instanceof Error ? error.message : String(error));
+        }
         try {
             await this.CheckAPIKeyScopeAuthorization('query:profile', '*', context.userPayload);
         } catch {

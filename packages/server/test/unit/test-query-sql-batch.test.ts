@@ -51,7 +51,10 @@ vi.mock('type-graphql', () => {
 
 vi.mock('graphql-type-json', () => ({ GraphQLJSONObject: {} }));
 
-vi.mock('@memberjunction/core', () => ({ LogError: vi.fn(), LogStatus: vi.fn() }));
+vi.mock('@memberjunction/core', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@memberjunction/core')>();
+    return { ...actual, LogError: vi.fn(), LogStatus: vi.fn() };
+});
 
 vi.mock('../../src/resolvers/TestAndProfileQuerySQLResolver.js', () => ({
     ProfileQueryDependencySpecInput: class {},
@@ -82,7 +85,13 @@ const { TEST_QUERY_SQL_BATCH_MAX_ITEMS } = await import('@askskip/types');
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-const context = { userPayload: { apiKeyHash: 'hash' }, providers: [] } as unknown as AppContext;
+const context = {
+    userPayload: {
+        apiKeyHash: 'hash',
+        userRecord: { ID: 'svc-1', Email: 'skip-service@skip.internal' },
+    },
+    providers: [],
+} as unknown as AppContext;
 
 function items(count: number): TestQuerySQLInput[] {
     return Array.from({ length: count }, (_, i) => ({ SQL: `SELECT ${i}`, MaxRows: 10 }));
@@ -110,9 +119,9 @@ describe('TestQuerySQLBatch', () => {
 
         expect(result.Success).toBe(true);
         expect(state.itemCalls).toHaveLength(2);
-        expect(state.itemCalls[0].input).toBe(input);
+        expect(state.itemCalls[0].input).toEqual(input);
         expect(state.itemCalls[0].context).toBe(context);
-        expect(state.itemCalls[1].input).toEqual({ SQL: 'SELECT 2' });
+        expect(state.itemCalls[1].input).toEqual({ SQL: 'SELECT 2', MaxRows: 100 });
     });
 
     it('returns one result per item, in input order, passing each result through unchanged', async () => {
@@ -227,5 +236,31 @@ describe('TestQuerySQLBatch', () => {
         const result = await runBatch([]);
 
         expect(result).toEqual({ Success: true, Results: [] });
+    });
+
+    it('refuses an ordinary signed-in user without Skip Administrator role or Skip service key', async () => {
+        const userCtx = {
+            userPayload: {
+                userRecord: { ID: 'u-1', Email: 'user@example.com', UserRoles: [{ Role: 'UI' }] },
+            },
+            providers: [],
+        } as unknown as AppContext;
+
+        const result = await new TestQuerySQLBatchResolver().TestQuerySQLBatch({ Items: items(1) }, userCtx);
+
+        expect(result.Success).toBe(false);
+        expect(result.ErrorMessage).toContain('Skip service account or Skip Administrators');
+        expect(state.itemCalls).toHaveLength(0);
+    });
+
+    it('clamps MaxRows to 1..1000 and defaults <= 0 or omitted to 100', async () => {
+        const result = await runBatch([
+            { SQL: 'SELECT 1', MaxRows: 50000 },
+            { SQL: 'SELECT 2', MaxRows: -5 },
+            { SQL: 'SELECT 3' },
+        ]);
+
+        expect(result.Success).toBe(true);
+        expect(state.itemCalls.map((c) => c.input.MaxRows)).toEqual([1000, 100, 100]);
     });
 });
