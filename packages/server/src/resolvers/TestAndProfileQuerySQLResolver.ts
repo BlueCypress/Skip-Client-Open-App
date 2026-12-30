@@ -73,6 +73,7 @@ import {
 } from '@askskip/types';
 import { LoadSkipClientSettings } from '../skip-settings.js';
 import { FindSkipServiceUser } from '../skip-service-user.js';
+import { ClampTestQueryMaxRows, RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
 import { CheckSQLAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
 import { applyWidthCap, classifyColumns, type ProfileColumn } from './profile/columnTypes.js';
 import { buildProfileSQL, planProfileAggregates } from './profile/buildProfileSQL.js';
@@ -189,6 +190,7 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
         @Ctx() context: AppContext,
     ): Promise<TestAndProfileQuerySQLResult> {
         try {
+            RefuseUnlessSkipCallerOrAdmin(context, 'TestAndProfileQuerySQL');
             // The call itself authorizes against `query:test`, exactly as MJ's
             // TestQuerySQL does — this operation is a superset of it.
             await this.CheckAPIKeyScopeAuthorization('query:test', '*', context.userPayload);
@@ -444,7 +446,7 @@ function buildSpec(input: TestAndProfileQuerySQLInput): QueryExecutionSpec {
         Parameters: input.Parameters,
         UsesTemplate: input.UsesTemplate,
         Dependencies: input.Dependencies,
-        MaxRows: input.MaxRows ?? 100,
+        MaxRows: ClampTestQueryMaxRows(input.MaxRows),
     };
 }
 

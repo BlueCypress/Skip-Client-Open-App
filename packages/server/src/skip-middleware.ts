@@ -32,7 +32,9 @@ import {
     getSkipRegistryURI,
     resolveSkipApiKey,
 } from '@askskip/core';
+import { HasSkipAdministratorRole } from '@askskip/core-entities';
 import { SkipSDK } from './skip-sdk.js';
+import { AssertSafeSkipURL } from './skip-url-guard.js';
 import { APP_OWNED_SCOPE_PATHS, REQUIRED_SCOPE_PATHS } from './skip-callback-key-provisioner.js';
 import { markRegistryReconciled } from './registry-reconciler.js';
 import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
@@ -170,13 +172,17 @@ export class SkipMiddleware extends BaseServerMiddleware {
         }
 
         const evalRouter = Router();
-        evalRouter.use(jsonBodyParser({ limit: '50mb' }));
+        evalRouter.use(jsonBodyParser({ limit: '10mb' }));
 
         evalRouter.post('/eval/run', async (req: Request, res: Response) => {
             try {
                 const userRecord = (req as unknown as Record<string, unknown>)['mjUser'] as UserInfo | undefined;
                 if (!userRecord) {
                     res.status(401).json({ success: false, error: 'Authentication required' });
+                    return;
+                }
+                if (!HasSkipAdministratorRole(userRecord)) {
+                    res.status(403).json({ success: false, error: 'Skip Administrator role required' });
                     return;
                 }
 
@@ -211,6 +217,10 @@ export class SkipMiddleware extends BaseServerMiddleware {
                 const userRecord = (req as unknown as Record<string, unknown>)['mjUser'] as UserInfo | undefined;
                 if (!userRecord) {
                     res.status(401).json({ success: false, error: 'Authentication required' });
+                    return;
+                }
+                if (!HasSkipAdministratorRole(userRecord)) {
+                    res.status(403).json({ success: false, error: 'Skip Administrator role required' });
                     return;
                 }
 
@@ -390,6 +400,13 @@ export class SkipMiddleware extends BaseServerMiddleware {
             if (systemUser) {
                 apiKey = await resolveSkipApiKey(systemUser);
             }
+        }
+
+        try {
+            AssertSafeSkipURL(config.skipURL);
+        } catch (error: unknown) {
+            LogError(`[skip-client] ${error instanceof Error ? error.message : String(error)}`);
+            return null;
         }
 
         const reported = await fetchSkipRegistryName({ skipURL: config.skipURL, apiKey });

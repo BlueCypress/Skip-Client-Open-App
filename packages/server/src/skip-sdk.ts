@@ -49,6 +49,8 @@ import { gzip as gzipCompress, createGunzip } from 'zlib';
 import { buildSkipCallbackURL, getSkipConfig, getDbType, resolveSkipApiKey, DEFAULT_EVAL_RUN_AGENT_TIMEOUT_MS } from '@askskip/core';
 import type { Agent } from 'undici';
 import { getEvalDispatcher, describeEvalError } from './eval-transport.js';
+import { AssertSafeSkipURL } from './skip-url-guard.js';
+import { AssertUserCanAccessConversation, ConversationAccessDeniedError } from './conversation-access.js';
 import { SkipCatalogNegotiator } from './catalog-negotiation.js';
 import {
     InvalidateExposedQueryCategoriesCache,
@@ -1012,6 +1014,9 @@ export class SkipSDK {
      * to get artifacts that were outputs from Skip agent's conversation details
      */
     private async buildArtifacts(contextUser: UserInfo, dataSource: mssql.ConnectionPool, conversationId: string): Promise<SkipAPIArtifact[]> {
+        if (conversationId) {
+            await AssertUserCanAccessConversation(conversationId, contextUser);
+        }
         try {
             const rq = new RunQuery();
 
@@ -1121,6 +1126,9 @@ export class SkipSDK {
 
             return artifacts;
         } catch (error) {
+            if (error instanceof ConversationAccessDeniedError) {
+                throw error;
+            }
             LogError(`Failed to build artifacts for conversation ${conversationId}: ${error}`);
             return [];
         }
@@ -1303,7 +1311,7 @@ export class SkipSDK {
 
         return new Promise((resolve, reject) => {
             try {
-                const parsedUrl = new URL(url);
+                const parsedUrl = AssertSafeSkipURL(url);
                 const options = {
                     hostname: parsedUrl.hostname,
                     port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
@@ -1602,6 +1610,7 @@ export class SkipSDK {
                 dataSharingLevel: baseRequest.dataSharingLevel,
             };
 
+            AssertSafeSkipURL(evalUrl);
             const response = await fetch(evalUrl, {
                 method: 'POST',
                 headers: this.buildHeaders(),
@@ -1652,6 +1661,7 @@ export class SkipSDK {
                 scoring: options.scoring,
             };
 
+            AssertSafeSkipURL(evalUrl);
             const response = await fetch(evalUrl, {
                 method: 'POST',
                 headers: this.buildHeaders(),

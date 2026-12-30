@@ -4,6 +4,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../../src/conversation-access.js', () => ({
+    AssertUserCanAccessConversation: vi.fn(async () => undefined),
+    ConversationAccessDeniedError: class ConversationAccessDeniedError extends Error {},
+}));
 import { SkipAPIRequest, SkipResponsePhase } from '@askskip/types';
 
 const state = vi.hoisted(() => ({ catalogByReference: true as boolean | undefined }));

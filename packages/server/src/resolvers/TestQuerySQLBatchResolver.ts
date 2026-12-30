@@ -48,6 +48,7 @@ import {
 } from '@askskip/types';
 import { ProfileQueryDependencySpecInput } from './TestAndProfileQuerySQLResolver.js';
 import { CheckSQLAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
+import { ClampTestQueryMaxRows, RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
 
 // ════════════════════════════════════════════════════════════════════
 // GraphQL types
@@ -161,6 +162,12 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
      * MJ's resolver repeats the scope and read-only checks on every item.
      */
     private async reasonBatchCannotRun(input: TestQuerySQLBatchInput, context: AppContext): Promise<string | null> {
+        try {
+            RefuseUnlessSkipCallerOrAdmin(context, 'TestQuerySQLBatch');
+        } catch (error: unknown) {
+            return describe(error);
+        }
+
         const count = input.Items?.length ?? 0;
         if (count > TEST_QUERY_SQL_BATCH_MAX_ITEMS) {
             return `TestQuerySQLBatch accepts at most ${TEST_QUERY_SQL_BATCH_MAX_ITEMS} items per call; received ${count}. `
@@ -202,7 +209,11 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
                     ErrorMessage: catalogCheck.ErrorMessage || 'Query blocked by Skip Data Access exclusion rules.',
                 };
             }
-            return await this.testQuerySQL.TestQuerySQL(item, context);
+            const clampedItem: TestQuerySQLBatchItemInput = {
+                ...item,
+                MaxRows: ClampTestQueryMaxRows(item.MaxRows),
+            };
+            return await this.testQuerySQL.TestQuerySQL(clampedItem, context);
         } catch (error: unknown) {
             LogError(error);
             return {

@@ -3,9 +3,13 @@
  * header timeout, and the error message an eval caller receives when the run times out.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Agent } from 'undici';
+import express from 'express';
+import http from 'node:http';
+import * as skipCore from '@askskip/core';
 import { getEvalDispatcher, isEvalTimeout, describeEvalError } from '../../src/eval-transport.js';
+import { SkipMiddleware } from '../../src/skip-middleware.js';
 
 /** Builds the error shape fetch throws when undici gives up: TypeError('fetch failed') with a coded cause. */
 function undiciFailure(code: string): Error {
@@ -53,5 +57,45 @@ describe('describeEvalError', () => {
         expect(describeEvalError(new Error('Skip eval API returned 500: boom'), 600_000))
             .toBe('Skip eval API returned 500: boom');
         expect(describeEvalError('plain string', 600_000)).toBe('plain string');
+    });
+});
+
+describe('eval middleware authorization (2.3)', () => {
+    it('returns 403 on /eval/run and /eval/run-prompt for signed-in users without Skip Administrator role', async () => {
+        const cfgSpy = vi.spyOn(skipCore, 'getSkipConfig').mockReturnValue({
+            enableEval: true,
+        } as ReturnType<typeof skipCore.getSkipConfig>);
+
+        const middleware = new SkipMiddleware();
+        const handlers = middleware.GetPostAuthMiddleware();
+        expect(handlers).toHaveLength(1);
+
+        const app = express();
+        app.use((req, _res, next) => {
+            (req as unknown as Record<string, unknown>)['mjUser'] = {
+                ID: 'u-1',
+                Email: 'user@example.com',
+                UserRoles: [{ Role: 'UI' }],
+            };
+            next();
+        });
+        app.use(handlers[0]);
+
+        const server = http.createServer(app);
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+            const port = (server.address() as { port: number }).port;
+            for (const route of ['/eval/run', '/eval/run-prompt']) {
+                const res = await fetch(`http://127.0.0.1:${port}${route}`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({}),
+                });
+                expect(res.status).toBe(403);
+            }
+        } finally {
+            server.close();
+            cfgSpy.mockRestore();
+        }
     });
 });

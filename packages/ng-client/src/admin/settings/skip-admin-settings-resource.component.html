@@ -85,18 +85,28 @@
             Lowering this setting reduces what Skip can inspect and may lower Data Expert accuracy.
           </p>
 
+          @if (IsDataSharingLocked) {
+            <div class="skip-admin-banner skip-admin-banner-info" role="status">
+              <i class="fa-solid fa-circle-info"></i>
+              <div>
+                <strong>Full data sharing is currently required.</strong>
+                Reduced data-sharing modes are temporarily disabled until full client-side enforcement and quality parity are ready.
+              </div>
+            </div>
+          }
+
           <div class="skip-admin-radio-group" role="radiogroup" aria-label="Data-sharing level">
             @for (opt of DataSharingOptions; track opt.Value) {
               <label
                 class="skip-admin-radio-card"
-                [class.skip-admin-radio-card-selected]="FormState.DataSharingLevel === opt.Value"
+                [class.skip-admin-radio-card-selected]="IsDataSharingLocked ? opt.Value === FullDataSharingLevel : FormState.DataSharingLevel === opt.Value"
               >
                 <input
                   type="radio"
                   name="dataSharingLevel"
                   [value]="opt.Value"
-                  [checked]="FormState.DataSharingLevel === opt.Value"
-                  [disabled]="!Capabilities.CanSave || IsSaving"
+                  [checked]="IsDataSharingLocked ? opt.Value === FullDataSharingLevel : FormState.DataSharingLevel === opt.Value"
+                  [disabled]="IsDataSharingLocked || !Capabilities.CanSave || IsSaving"
                   (change)="OnDataSharingLevelChange(opt.Value)"
                 />
                 <div class="skip-admin-radio-body">

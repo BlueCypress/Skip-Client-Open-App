@@ -64,16 +64,12 @@ const REQUIRED_SCOPES: RequiredScope[] = [
     { path: 'query:profile' },
     { path: 'search:execute' },
     { path: 'prompt:execute' },
-    { path: 'agent:execute' },
     // Seeded by this app — guards GetSkipArtifactContent for large (> 5 MB) conversation attachments.
     { path: 'agent:artifact_read' },
     { path: 'embedding:generate' },
-    // Narrowly scoped entity CRUD — only for query-family entities that
-    // the CreateClientQuery/UpdateClientQuery/DeleteClientQuery actions need.
+    // Read-only entity access for query-family metadata (GetSkipCatalogItems / GetSkipQueryCategoryTree).
+    // Mutations use CreateQueryExtended / UpdateQueryExtended / DeleteQueryExtended (query:create/update/delete).
     { path: 'entity:read',   resourcePattern: 'MJ: Quer*' },
-    { path: 'entity:create', resourcePattern: 'MJ: Quer*' },
-    { path: 'entity:update', resourcePattern: 'MJ: Quer*' },
-    { path: 'entity:delete', resourcePattern: 'MJ: Quer*' },
 ];
 
 /**

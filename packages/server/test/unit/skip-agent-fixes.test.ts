@@ -49,6 +49,10 @@ vi.mock('@memberjunction/core', () => ({
 vi.mock('@memberjunction/core-entities', () => ({ ConversationEngine: class {} }));
 
 vi.mock('@memberjunction/data-context', () => ({ DataContext: class {} }));
+vi.mock('../../src/conversation-access.js', () => ({
+    AssertUserCanAccessConversation: vi.fn(async () => undefined),
+    ConversationAccessDeniedError: class ConversationAccessDeniedError extends Error {},
+}));
 
 import { SkipProxyAgent } from '../../src/skip-agent.js';
 

@@ -391,9 +391,6 @@ export function ValidateSQLAgainstCatalogRules(
     index: CatalogExclusionIndex,
     options: SQLCatalogValidationOptions = {},
 ): SQLCatalogValidationResult {
-    if (!index.HasAnyExclusions) {
-        return ALLOWED_RESULT;
-    }
     const trimmed = (sql ?? '').trim();
     if (!trimmed) {
         return ALLOWED_RESULT;
@@ -407,8 +404,10 @@ export function ValidateSQLAgainstCatalogRules(
     const violations = new Set<string>();
     checkReadOnly(reads.ReadOnly, violations);
     checkTableReferences(reads.Tables, index, options, violations);
-    checkColumnReferences(reads, index, violations);
-    checkWholeRowConstructs(reads, index, violations);
+    if (index.HasAnyExclusions) {
+        checkColumnReferences(reads, index, violations);
+        checkWholeRowConstructs(reads, index, violations);
+    }
     return toValidationResult(violations);
 }
 
@@ -468,6 +467,9 @@ function checkTableReferences(
         }
         if (ref.Name.Parts.length > 2) {
             violations.add(`Cross-database reference "${display}" is not permitted under Skip Data Access policy.`);
+            continue;
+        }
+        if (!index.HasAnyExclusions) {
             continue;
         }
         const matched = entitiesForObjectName(ref.Name.Parts, index);
@@ -793,9 +795,6 @@ export async function CheckSQLAgainstSkipCatalogRules(
 ): Promise<SQLCatalogValidationResult> {
     try {
         const index = await loadExclusionIndex();
-        if (!index.HasAnyExclusions) {
-            return { Allowed: true, Violations: [] };
-        }
 
         const rawSQL = (input.SQL ?? '').trim();
         if (!rawSQL) {
@@ -1211,15 +1210,35 @@ type QueryFieldResolver = GraphQLFieldResolver<unknown, Record<string, unknown>>
  * - Denies all other Query fields (including generated per-entity `<Entity>(ID)` / `All<Entity>`
  *   and typed per-entity `Run<Entity>View*` resolvers) while exclusions are active.
  */
+/** The seven Mutation fields Skip-Brain legitimately invokes via the Skip Service Account. */
+export const SKIP_ALLOWED_MUTATION_FIELDS: ReadonlySet<string> = new Set([
+    'CreateQueryExtended',
+    'UpdateQueryExtended',
+    'DeleteQueryExtended',
+    'SearchKnowledge',
+    'PreviewSearch',
+    'ExecuteSimplePrompt',
+    'EmbedText',
+]);
+
 export function CreateSkipCatalogEnforcementSchemaTransformer(): (schema: GraphQLSchema) => GraphQLSchema {
     return (schema: GraphQLSchema): GraphQLSchema => {
         const queryType = schema.getQueryType();
-        if (!queryType) return schema;
+        if (queryType) {
+            for (const [fieldName, fieldDef] of Object.entries(queryType.getFields())) {
+                const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
+                if (!origResolve || SKIP_ALLOWED_OTHER_QUERY_FIELDS.has(fieldName)) continue;
+                fieldDef.resolve = wrapQueryField(fieldName, origResolve);
+            }
+        }
 
-        for (const [fieldName, fieldDef] of Object.entries(queryType.getFields())) {
-            const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
-            if (!origResolve || SKIP_ALLOWED_OTHER_QUERY_FIELDS.has(fieldName)) continue;
-            fieldDef.resolve = wrapQueryField(fieldName, origResolve);
+        const mutationType = schema.getMutationType();
+        if (mutationType) {
+            for (const [fieldName, fieldDef] of Object.entries(mutationType.getFields())) {
+                const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
+                if (!origResolve || SKIP_ALLOWED_MUTATION_FIELDS.has(fieldName)) continue;
+                fieldDef.resolve = wrapDeniedMutationField(fieldName, origResolve);
+            }
         }
         return schema;
     };
@@ -1311,23 +1330,23 @@ function wrapRunViewField(origResolve: QueryFieldResolver): QueryFieldResolver {
     };
 }
 
-/** Any other Query field (generated per-entity `<Entity>(ID)`, `All<Entity>`, etc.) is refused for the Skip Service Account. */
+/** Any other Query field (generated per-entity `<Entity>(ID)`, `All<Entity>`, etc.) is always refused for the Skip Service Account. */
 function wrapDeniedField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
     return async (source, args, context, info) => {
         const user = getContextUser(context);
         if (user && IsSkipServiceUser(user)) {
-            let index: CatalogExclusionIndex;
-            try {
-                index = await loadExclusionIndex();
-            } catch (err: unknown) {
-                const detail = err instanceof Error ? err.message : String(err);
-                throw new Error(`Query "${fieldName}" blocked: unable to load Skip Data Access exclusion rules (fail closed): ${detail}`);
-            }
-            if (index.HasAnyExclusions) {
-                throw new Error(
-                    `Query field "${fieldName}" is not permitted for the Skip Service Account while Skip Data Access exclusions are active.`,
-                );
-            }
+            throw new Error(`Query field "${fieldName}" is not permitted for the Skip Service Account.`);
+        }
+        return origResolve(source, args, context, info);
+    };
+}
+
+/** Any Mutation field outside `SKIP_ALLOWED_MUTATION_FIELDS` is refused for the Skip Service Account. */
+function wrapDeniedMutationField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
+    return async (source, args, context, info) => {
+        const user = getContextUser(context);
+        if (user && IsSkipServiceUser(user)) {
+            throw new Error(`Mutation field "${fieldName}" is not permitted for the Skip Service Account.`);
         }
         return origResolve(source, args, context, info);
     };
