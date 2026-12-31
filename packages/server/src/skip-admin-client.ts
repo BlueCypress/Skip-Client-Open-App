@@ -3,10 +3,13 @@
  * from `@askskip/server` Remote Operations and membership lifecycle hooks.
  *
  * Every request carries:
- *  - `X-API-Key`: the organization's single Skip API key (`resolveSkipApiKey`)
- *  - `x-skip-admin-token`: a short-lived ES256 JWT signed by this install's P-256 private key (`C4` / Q2 Option A)
- *  - `x-skip-signing-public-key` (base64url JSON): sent on initial bootstrap/rotation or when Skip API
- *    responds `428` (`missing_signing_key`), pinning this install's P-256 public key ring in Skip Brain.
+ *  - `X-API-Key`: the organization's Skip API key (`resolveSkipApiKey`)
+ *  - `x-skip-admin-token`: a short-lived ES256 JWT (`iss: 'askskip-admin'`, `aud: apiKeyID`) signed
+ *    by this client's P-256 private key (`C4`, `3.10`).
+ *
+ * Signing public keys are registered exclusively through `POST /callback/v1/register` (`3.1`, `3.2`);
+ * if `/admin/v1` responds `428` (`missing_signing_key`), this client runs
+ * {@link EnsureSkipCallbackRegistered} and retries once.
  */
 import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import type { UserInfo } from '@memberjunction/core';
@@ -32,15 +35,9 @@ import {
     type SkipAdminUpsertCredentialRequest,
     type SkipAdminVendorCredentialStatus,
 } from '@askskip/types';
-import {
-    ConfirmSigningPublicKeyDelivered,
-    GetActiveSigningPublicKey,
-    GetUnconfirmedSigningPublicKey,
-    MarkSigningPublicKeyUnconfirmed,
-    MintSkipAdminToken,
-} from './skip-callback-tokens.js';
-
-export const SKIP_SIGNING_PUBLIC_KEY_HEADER = 'x-skip-signing-public-key';
+import { EnsureSkipCallbackRegistered } from './skip-callback-registration.js';
+import { GetRegisteredSkipApiKeyID, MintSkipAdminToken } from './skip-callback-tokens.js';
+import { AssertSafeSkipURL } from './skip-url-guard.js';
 
 export class SkipAdminAPIError extends Error {
     public readonly StatusCode: number;
@@ -74,19 +71,29 @@ export async function CallSkipAdminAPI<TResponse>(options: SkipAdminRequestOptio
         );
     }
 
-    const unconfirmedKey = await GetUnconfirmedSigningPublicKey(sysUser);
+    const baseUrl = (getSkipConfig().skipURL || DEFAULT_SKIP_BASE_URL).replace(/\/+$/, '');
+    AssertSafeSkipURL(baseUrl);
+
+    let apiKeyID = GetRegisteredSkipApiKeyID(apiKey);
+    if (!apiKeyID) {
+        apiKeyID = await EnsureSkipCallbackRegistered({
+            skipURL: baseUrl,
+            apiKey,
+            systemUser: sysUser,
+        });
+    }
+
     try {
-        const res = await sendOnce<TResponse>(options, apiKey, sysUser, unconfirmedKey !== undefined);
-        if (unconfirmedKey) {
-            ConfirmSigningPublicKeyDelivered();
-        }
-        return res;
+        return await sendOnce<TResponse>(options, baseUrl, apiKey, apiKeyID, sysUser);
     } catch (error: unknown) {
         if (error instanceof SkipAdminAPIError && (error.StatusCode === 428 || error.Code === SkipErrorCode.missing_signing_key)) {
-            MarkSigningPublicKeyUnconfirmed();
-            const retried = await sendOnce<TResponse>(options, apiKey, sysUser, true);
-            ConfirmSigningPublicKeyDelivered();
-            return retried;
+            const refreshedApiKeyID = await EnsureSkipCallbackRegistered({
+                skipURL: baseUrl,
+                apiKey,
+                systemUser: sysUser,
+                forceRefresh: true,
+            });
+            return sendOnce<TResponse>(options, baseUrl, apiKey, refreshedApiKeyID, sysUser);
         }
         throw error;
     }
@@ -94,16 +101,17 @@ export async function CallSkipAdminAPI<TResponse>(options: SkipAdminRequestOptio
 
 async function sendOnce<TResponse>(
     options: SkipAdminRequestOptions,
+    baseUrl: string,
     apiKey: string,
+    apiKeyID: string,
     sysUser: UserInfo | undefined,
-    includePublicKeyHeader: boolean,
 ): Promise<TResponse> {
-    const baseUrl = (getSkipConfig().skipURL || DEFAULT_SKIP_BASE_URL).replace(/\/+$/, '');
     const normalizedPath = options.path.startsWith('/') ? options.path : `/${options.path}`;
     const url = `${baseUrl}/admin/v1${normalizedPath}`;
 
     const adminToken = await MintSkipAdminToken({
         actingUser: options.actingUser,
+        apiKeyID,
         systemUser: sysUser,
     });
 
@@ -114,10 +122,6 @@ async function sendOnce<TResponse>(
     };
     if (options.body !== undefined) {
         headers['Content-Type'] = 'application/json';
-    }
-    if (includePublicKeyHeader) {
-        const pub = await GetActiveSigningPublicKey(sysUser);
-        headers[SKIP_SIGNING_PUBLIC_KEY_HEADER] = Buffer.from(JSON.stringify(pub), 'utf8').toString('base64url');
     }
 
     const response = await fetch(url, {

@@ -191,7 +191,7 @@ export class TestAndProfileQuerySQLResolver extends ResolverBase {
         @Ctx() context: AppContext,
     ): Promise<TestAndProfileQuerySQLResult> {
         try {
-            RefuseUnlessSkipCallerOrAdmin(context, 'TestAndProfileQuerySQL');
+            RefuseUnlessSkipCallerOrAdmin(context, 'TestAndProfileQuerySQL', { allowUserTokenCallback: true });
             // The call itself authorizes against `query:test`, exactly as MJ's
             // TestQuerySQL does — this operation is a superset of it.
             // On user-token callbacks (`C3.5`), CheckAPIKeyScopeAuthorization is a no-op because

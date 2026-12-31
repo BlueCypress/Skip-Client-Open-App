@@ -296,8 +296,8 @@ export class SkipAPIRequest {
     canonSnapshot?: SkipCanonSnapshot;
 
     /**
-     * Optional P-256 public key ring advertised by the client MJAPI on initial provisioning or key rotation
-     * so Skip Brain can verify `x-skip-admin-token` ES256 assertions on `/admin/v1`.
+     * @deprecated Rejected on `/chat` as of SDK 1.0.0 (`3.1`, `3.2`). Register P-256 signing public keys
+     * explicitly via `POST /callback/v1/register` instead.
      */
     callingServerSigningPublicKey?: SkipSigningPublicKey;
 

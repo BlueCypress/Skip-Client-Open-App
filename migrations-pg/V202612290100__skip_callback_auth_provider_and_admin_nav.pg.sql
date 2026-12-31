@@ -18,6 +18,7 @@ BEGIN
       "Description",
       "DriverClass",
       "Issuer",
+      "Audience",
       "JWKSUri",
       "Status",
       "IsDefault",
@@ -29,6 +30,7 @@ BEGIN
       'Verifies per-request ES256 user callback JWTs minted by the Skip Client Open App.',
       'skip-callback',
       'askskip-callback',
+      'unregistered-skip-callback-audience',
       'https://callback.askskip.invalid/.well-known/jwks.json',
       'Active',
       FALSE,
@@ -43,3 +45,11 @@ SET "DefaultNavItems" = '[{"Label":"Data Access","Icon":"fa-solid fa-database","
 WHERE
   "ID" = 'B4E9D2C1-7F3A-48E5-9A12-6C8D0E4F1B20'
   AND "DefaultNavItems" NOT LIKE '%"DriverClass":"SkipAdminAIConfigResource"%';
+
+DELETE FROM "${mjSchema}"."UserRole"
+WHERE
+  "ID" = '65BC9077-D7B9-49BE-B610-90CA037217DC'
+  OR (
+    "UserID" = '0199FC9E-1468-57FC-8A4E-EF1131DA76EB'
+    AND "RoleID" IN (SELECT "ID" FROM "${mjSchema}"."Role" WHERE "Name" = 'UI')
+  );

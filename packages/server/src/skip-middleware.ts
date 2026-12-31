@@ -216,11 +216,20 @@ export class SkipMiddleware extends BaseServerMiddleware {
                     return;
                 }
 
-                // When `enableEval: true` (`Q4` Option A), allow RLS/FLS eval cases to specify a target
-                // `evalUserEmail` from `UserCache` so `evalRunAgent` mints that user's callback token.
+                // When `enableEval: true` (`Q4` Option A, `3.6`), allow Skip Administrators to specify a target
+                // `evalUserEmail` from `UserCache` so `evalRunAgent` mints that user's callback token, while refusing
+                // impersonation of the Skip Service Account or MJ system user.
                 let effectiveEvalUser: UserInfo = userRecord;
                 if (typeof evalUserEmail === 'string' && evalUserEmail.trim()) {
                     const requestedEmail = evalUserEmail.trim().toLowerCase();
+                    const sysEmail = (UserCache.Instance.GetSystemUser()?.Email ?? '').trim().toLowerCase();
+                    if (requestedEmail === SKIP_SERVICE_EMAIL.toLowerCase() || (sysEmail && requestedEmail === sysEmail)) {
+                        res.status(403).json({
+                            success: false,
+                            error: 'evalUserEmail cannot impersonate the Skip Service Account or system user.',
+                        });
+                        return;
+                    }
                     const found = UserCache.Instance.Users?.find(
                         u => u.IsActive && (u.Email ?? '').trim().toLowerCase() === requestedEmail,
                     );

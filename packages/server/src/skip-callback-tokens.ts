@@ -1,11 +1,13 @@
 /**
- * Per-install P-256 ES256 signing key ring, user callback JWT minting (`askskip-callback`),
- * and `/admin/v1` assertion minting (`askskip-admin`).
+ * P-256 ES256 signing key ring, callback registration proof minting (`askskip-callback-register`),
+ * user callback JWT minting (`askskip-callback`), and `/admin/v1` assertion minting (`askskip-admin`).
  *
- * Uses Node's built-in `node:crypto` with IEEE-P1363 ECDSA encoding so ES256 JWTs verify
- * identically under `jsonwebtoken` (RFC 7518) with zero extra runtime dependencies.
+ * No `installId` exists (`3.1`, `3.10`): both `askskip-callback` user tokens and `askskip-admin`
+ * assertions bind `aud` to the registered Skip API key ID (`apiKeyID`, returned by
+ * `POST /callback/v1/register`).
  */
 import {
+    createHash,
     createPrivateKey,
     createPublicKey,
     createSign,
@@ -17,13 +19,16 @@ import {
 import { LogError, LogStatus, type UserInfo } from '@memberjunction/core';
 import { CredentialEngine } from '@memberjunction/credentials';
 import { getSkipConfig } from '@askskip/core';
+import { HasSkipAdministratorRole } from '@askskip/core-entities/skip-admin';
 import {
     SKIP_ADMIN_TOKEN_ISSUER,
     SKIP_CALLBACK_READ_SCOPE,
+    SKIP_CALLBACK_REGISTER_TOKEN_ISSUER,
     SKIP_CALLBACK_SESSION_PREFIX,
     SKIP_CALLBACK_TOKEN_ISSUER,
     type SkipAdminActingUser,
     type SkipAdminTokenClaims,
+    type SkipCallbackRegistrationProofClaims,
     type SkipCallbackTokenClaims,
     type SkipPublicJwk,
     type SkipSigningPublicKey,
@@ -48,15 +53,18 @@ export interface StoredSigningKeyEntry {
 
 export interface StoredPreviousKeyEntry {
     kid: string;
+    /** Retained during overlap so `POST /callback/v1/register` rotation requests are signed by the currently pinned key (`3.1`, `3.2`). */
+    privateKeyPem?: string;
     publicKeyPem: string;
     publicJwk: SkipPublicJwk;
     expiresAt: string;
 }
 
 export interface StoredSigningKeyRing {
-    installId: string;
     activeKey: StoredSigningKeyEntry;
     previousKey?: StoredPreviousKeyEntry;
+    /** Maps Skip API key SHA-256 fingerprint (first 16 hex chars) -> registered Skip `apiKeyID` (`3.10`). */
+    registeredApiKeyIDs?: Record<string, string>;
 }
 
 export interface DecodedUnverifiedJwt {
@@ -65,8 +73,14 @@ export interface DecodedUnverifiedJwt {
 }
 
 let inMemoryRing: StoredSigningKeyRing | null = null;
+let currentRegisteredApiKeyID: string | null = null;
 let signingKeyDeliveryConfirmed = false;
 let initPromise: Promise<StoredSigningKeyRing> | null = null;
+
+/** Computes a short non-secret fingerprint for a raw Skip API key to index per-key registrations. */
+export function FingerprintSkipApiKey(rawSkipApiKey: string): string {
+    return createHash('sha256').update(rawSkipApiKey.trim()).digest('hex').slice(0, 16);
+}
 
 /** Generates a fresh P-256 ES256 key entry. */
 export function GenerateP256SigningKeyEntry(now = new Date()): StoredSigningKeyEntry {
@@ -90,7 +104,7 @@ export function GenerateP256SigningKeyEntry(now = new Date()): StoredSigningKeyE
     return { kid, privateKeyPem, publicKeyPem, publicJwk, createdAt: now.toISOString() };
 }
 
-/** Loads or creates the per-install P-256 signing key ring in `MJ: Credentials` (falling back to in-memory if encryption is unconfigured in unit tests). */
+/** Loads or creates the P-256 signing key ring in `MJ: Credentials` (falling back to in-memory if encryption is unconfigured in unit tests). */
 export async function EnsureSkipCallbackSigningKeyRing(systemUser?: UserInfo): Promise<StoredSigningKeyRing> {
     if (inMemoryRing) return inMemoryRing;
     if (initPromise) return initPromise;
@@ -116,32 +130,19 @@ async function loadOrCreateKeyRing(systemUser?: UserInfo): Promise<StoredSigning
                 const parsed = parseStoredRing(loaded?.values?.apiKey);
                 if (parsed) {
                     inMemoryRing = parsed;
-                    signingKeyDeliveryConfirmed = true;
+                    hydrateActiveApiKeyIDFromRing(parsed);
+                    signingKeyDeliveryConfirmed = Boolean(currentRegisteredApiKeyID);
                     return parsed;
                 }
             }
             const created: StoredSigningKeyRing = {
-                installId: randomUUID().toUpperCase(),
                 activeKey: GenerateP256SigningKeyEntry(),
+                registeredApiKeyIDs: {},
             };
-            const payload = JSON.stringify(created);
-            if (existing) {
-                await CredentialEngine.Instance.updateCredential(existing.ID, { apiKey: payload }, systemUser);
-            } else {
-                await CredentialEngine.Instance.storeCredential(
-                    API_KEY_CREDENTIAL_TYPE,
-                    SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME,
-                    { apiKey: payload },
-                    {
-                        description:
-                            'Per-install P-256 ES256 signing keypair and installId used to sign short-lived user callback and Skip Admin tokens.',
-                    },
-                    systemUser,
-                );
-            }
+            await persistKeyRingInCredentialStore(created, existing?.ID, systemUser);
             inMemoryRing = created;
             signingKeyDeliveryConfirmed = false;
-            LogStatus(`[skip-client] Initialized P-256 callback signing key ring (installId=${created.installId}, kid=${created.activeKey.kid}).`);
+            LogStatus(`[skip-client] Initialized P-256 callback signing key ring (kid=${created.activeKey.kid}).`);
             return created;
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
@@ -150,15 +151,53 @@ async function loadOrCreateKeyRing(systemUser?: UserInfo): Promise<StoredSigning
     }
 
     const ephemeral: StoredSigningKeyRing = {
-        installId: randomUUID().toUpperCase(),
         activeKey: GenerateP256SigningKeyEntry(),
+        registeredApiKeyIDs: {},
     };
     inMemoryRing = ephemeral;
     signingKeyDeliveryConfirmed = false;
     return ephemeral;
 }
 
-/** Rotates the active P-256 key and retains the previous public key for `overlapSeconds` (default 1 token lifetime). */
+async function persistKeyRingInCredentialStore(
+    ring: StoredSigningKeyRing,
+    existingCredentialID: string | undefined,
+    systemUser: UserInfo,
+): Promise<void> {
+    const payload = JSON.stringify(ring);
+    if (existingCredentialID) {
+        await CredentialEngine.Instance.updateCredential(existingCredentialID, { apiKey: payload }, systemUser);
+        return;
+    }
+    await CredentialEngine.Instance.storeCredential(
+        API_KEY_CREDENTIAL_TYPE,
+        SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME,
+        { apiKey: payload },
+        {
+            description:
+                'P-256 ES256 signing keypair used to sign short-lived user callback, callback registration, and Skip Admin tokens.',
+        },
+        systemUser,
+    );
+}
+
+function hydrateActiveApiKeyIDFromRing(ring: StoredSigningKeyRing): void {
+    if (currentRegisteredApiKeyID) return;
+    const configuredKey = typeof getSkipConfig === 'function' ? getSkipConfig()?.apiKey?.trim() : undefined;
+    if (configuredKey && ring.registeredApiKeyIDs) {
+        const match = ring.registeredApiKeyIDs[FingerprintSkipApiKey(configuredKey)];
+        if (match) {
+            currentRegisteredApiKeyID = match;
+            return;
+        }
+    }
+    const entries = Object.values(ring.registeredApiKeyIDs ?? {});
+    if (entries.length === 1) {
+        currentRegisteredApiKeyID = entries[0];
+    }
+}
+
+/** Rotates the active P-256 key and retains the previous keypair for `overlapSeconds` (default 1 token lifetime). */
 export async function RotateSkipCallbackSigningKey(
     systemUser?: UserInfo,
     overlapSeconds?: number,
@@ -167,14 +206,15 @@ export async function RotateSkipCallbackSigningKey(
     const lifetime = overlapSeconds ?? configuredCallbackTokenLifetime();
     const expiresAt = new Date(Date.now() + lifetime * 1000).toISOString();
     const rotated: StoredSigningKeyRing = {
-        installId: current.installId,
         activeKey: GenerateP256SigningKeyEntry(),
         previousKey: {
             kid: current.activeKey.kid,
+            privateKeyPem: current.activeKey.privateKeyPem,
             publicKeyPem: current.activeKey.publicKeyPem,
             publicJwk: { ...current.activeKey.publicJwk, expiresAt },
             expiresAt,
         },
+        registeredApiKeyIDs: { ...(current.registeredApiKeyIDs ?? {}) },
     };
     inMemoryRing = rotated;
     signingKeyDeliveryConfirmed = false;
@@ -186,14 +226,58 @@ export async function RotateSkipCallbackSigningKey(
             SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME,
         );
         if (existing) {
-            await CredentialEngine.Instance.updateCredential(
-                existing.ID,
-                { apiKey: JSON.stringify(rotated) },
-                systemUser,
-            );
+            await persistKeyRingInCredentialStore(rotated, existing.ID, systemUser);
         }
     }
     return rotated;
+}
+
+/** Records the canonical Skip `apiKeyID` returned by `POST /callback/v1/register` (`3.10`). */
+export function SetRegisteredSkipApiKeyID(apiKeyID: string, rawSkipApiKey?: string): void {
+    const trimmed = apiKeyID.trim();
+    if (!trimmed) return;
+    currentRegisteredApiKeyID = trimmed;
+    if (inMemoryRing) {
+        const map = { ...(inMemoryRing.registeredApiKeyIDs ?? {}) };
+        if (rawSkipApiKey?.trim()) {
+            map[FingerprintSkipApiKey(rawSkipApiKey)] = trimmed;
+        }
+        inMemoryRing = { ...inMemoryRing, registeredApiKeyIDs: map };
+    }
+}
+
+/** Persists the updated `registeredApiKeyIDs` mapping into `MJ: Credentials` when encryption is active. */
+export async function PersistRegisteredSkipApiKeyID(
+    apiKeyID: string,
+    rawSkipApiKey: string,
+    systemUser?: UserInfo,
+): Promise<void> {
+    await EnsureSkipCallbackSigningKeyRing(systemUser);
+    SetRegisteredSkipApiKeyID(apiKeyID, rawSkipApiKey);
+    if (inMemoryRing && systemUser && process.env.MJ_BASE_ENCRYPTION_KEY) {
+        try {
+            await CredentialEngine.Instance.Config(false, systemUser);
+            const existing = CredentialEngine.Instance.getCredentialByName(
+                API_KEY_CREDENTIAL_TYPE,
+                SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME,
+            );
+            if (existing) {
+                await persistKeyRingInCredentialStore(inMemoryRing, existing.ID, systemUser);
+            }
+        } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error);
+            LogError(`[skip-client] Could not persist registered apiKeyID in "${SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME}": ${msg}`);
+        }
+    }
+}
+
+/** Returns the registered Skip `apiKeyID` for `rawSkipApiKey` (or the active registered `apiKeyID`). */
+export function GetRegisteredSkipApiKeyID(rawSkipApiKey?: string): string | null {
+    if (rawSkipApiKey?.trim() && inMemoryRing?.registeredApiKeyIDs) {
+        const byFp = inMemoryRing.registeredApiKeyIDs[FingerprintSkipApiKey(rawSkipApiKey)];
+        if (byFp) return byFp;
+    }
+    return currentRegisteredApiKeyID;
 }
 
 /** Returns the PEM public key for `kid` if it matches the active key or a non-expired `previousKey`. */
@@ -210,11 +294,7 @@ export function GetSkipCallbackPublicKeyPem(kid: string | undefined, nowMs = Dat
     return null;
 }
 
-export function GetCurrentInstallId(): string | null {
-    return inMemoryRing?.installId ?? null;
-}
-
-/** Public key ring payload to send to Skip Brain (`callingServerSigningPublicKey` / `signingPublicKey`). */
+/** Public key ring payload to register with Skip Brain (`signingPublicKey`, with no `installId`). */
 export function BuildPublicSigningKeyPayload(ring: StoredSigningKeyRing, nowMs = Date.now()): SkipSigningPublicKey {
     const keys: SkipPublicJwk[] = [ring.activeKey.publicJwk];
     if (ring.previousKey) {
@@ -223,20 +303,80 @@ export function BuildPublicSigningKeyPayload(ring: StoredSigningKeyRing, nowMs =
             keys.push(ring.previousKey.publicJwk);
         }
     }
-    return { installId: ring.installId, keys };
+    return { keys };
 }
 
-/** Returns the public key ring only when newly generated/rotated and not yet confirmed delivered to Skip Brain. */
+/** Canonical SHA-256 digest over a `POST /callback/v1/register` payload (`3.1`, `3.2`). */
+export function ComputeCallbackRegistrationBodySha256(input: {
+    callingServerURL: string;
+    callingServerAPIKey?: string;
+    signingPublicKey: { keys: ReadonlyArray<{ kid: string }> };
+}): string {
+    const canonical = JSON.stringify({
+        callingServerURL: input.callingServerURL.trim(),
+        callingServerAPIKey: input.callingServerAPIKey ?? '',
+        kids: input.signingPublicKey.keys.map(k => k.kid),
+    });
+    return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+/**
+ * Mints the short-lived ES256 `x-skip-registration-proof` header for `POST /callback/v1/register`.
+ * When `signWithPreviousKey` is true (key rotation), signs with `ring.previousKey` so Skip Brain can
+ * verify the rotation against the currently pinned public key (`3.1`, `3.2`).
+ */
+export async function MintSkipCallbackRegistrationProof(options: {
+    callingServerURL: string;
+    callingServerAPIKey?: string;
+    signingPublicKey: { keys: ReadonlyArray<{ kid: string }> };
+    apiKeyID?: string;
+    signWithPreviousKey?: boolean;
+    lifetimeSeconds?: number;
+    nowSeconds?: number;
+    systemUser?: UserInfo;
+}): Promise<string> {
+    const ring = await EnsureSkipCallbackSigningKeyRing(options.systemUser);
+    const iat = options.nowSeconds ?? Math.floor(Date.now() / 1000);
+    const lifetime = options.lifetimeSeconds ?? 300;
+    const signerKey = resolveRegistrationSignerKey(ring, options.signWithPreviousKey === true);
+    const claims: SkipCallbackRegistrationProofClaims = {
+        iss: SKIP_CALLBACK_REGISTER_TOKEN_ISSUER,
+        sub: 'callback-register',
+        ...(options.apiKeyID ? { aud: options.apiKeyID } : {}),
+        bodySha256: ComputeCallbackRegistrationBodySha256(options),
+        iat,
+        exp: iat + lifetime,
+        jti: randomUUID(),
+    };
+    return signEs256Jwt(claims as unknown as Record<string, unknown>, signerKey);
+}
+
+function resolveRegistrationSignerKey(
+    ring: StoredSigningKeyRing,
+    signWithPreviousKey: boolean,
+): Pick<StoredSigningKeyEntry, 'kid' | 'privateKeyPem'> {
+    if (signWithPreviousKey) {
+        if (!ring.previousKey?.privateKeyPem) {
+            throw new Error('Cannot sign rotation proof with previous key: no previous private key is retained.');
+        }
+        return { kid: ring.previousKey.kid, privateKeyPem: ring.previousKey.privateKeyPem };
+    }
+    return ring.activeKey;
+}
+
 export async function GetUnconfirmedSigningPublicKey(systemUser?: UserInfo): Promise<SkipSigningPublicKey | undefined> {
     const ring = await EnsureSkipCallbackSigningKeyRing(systemUser);
     if (signingKeyDeliveryConfirmed) return undefined;
     return BuildPublicSigningKeyPayload(ring);
 }
 
-/** Always returns the current public key ring (used on initial `/admin/v1` bootstrap/retry). */
 export async function GetActiveSigningPublicKey(systemUser?: UserInfo): Promise<SkipSigningPublicKey> {
     const ring = await EnsureSkipCallbackSigningKeyRing(systemUser);
     return BuildPublicSigningKeyPayload(ring);
+}
+
+export function IsSigningPublicKeyConfirmed(): boolean {
+    return signingKeyDeliveryConfirmed;
 }
 
 export function ConfirmSigningPublicKeyDelivered(): void {
@@ -247,30 +387,37 @@ export function MarkSigningPublicKeyUnconfirmed(): void {
     signingKeyDeliveryConfirmed = false;
 }
 
-/** Test helper: resets in-memory key ring state between unit tests. */
+/** Test helper: resets in-memory key ring and registered `apiKeyID` state between unit tests. */
 export function ResetSkipCallbackSigningKeyRingForTests(ring: StoredSigningKeyRing | null = null): void {
     inMemoryRing = ring;
+    currentRegisteredApiKeyID = null;
     signingKeyDeliveryConfirmed = false;
     initPromise = null;
 }
 
-/** Mints an ES256 `askskip-callback` JWT for `contextUser`. */
+/** Mints an ES256 `askskip-callback` JWT for `contextUser` (`aud = apiKeyID`, signed `isSkipAdministrator`). */
 export async function MintSkipCallbackUserToken(options: {
     contextUser: UserInfo;
+    apiKeyID?: string;
     requestId?: string;
     lifetimeSeconds?: number;
     nowSeconds?: number;
     systemUser?: UserInfo;
 }): Promise<string> {
     const ring = await EnsureSkipCallbackSigningKeyRing(options.systemUser);
+    const aud = (options.apiKeyID ?? currentRegisteredApiKeyID ?? '').trim();
+    if (!aud) {
+        throw new Error('Cannot mint Skip callback user token before callback registration assigns apiKeyID.');
+    }
     const reqId = options.requestId ?? randomUUID();
     const iat = options.nowSeconds ?? Math.floor(Date.now() / 1000);
     const lifetime = options.lifetimeSeconds ?? configuredCallbackTokenLifetime();
     const claims: SkipCallbackTokenClaims = {
         iss: SKIP_CALLBACK_TOKEN_ISSUER,
-        aud: ring.installId,
+        aud,
         sub: options.contextUser.ID,
         email: options.contextUser.Email,
+        isSkipAdministrator: HasSkipAdministratorRole(options.contextUser),
         sessionId: `${SKIP_CALLBACK_SESSION_PREFIX}${reqId}`,
         jti: reqId,
         scope: SKIP_CALLBACK_READ_SCOPE,
@@ -280,19 +427,24 @@ export async function MintSkipCallbackUserToken(options: {
     return signEs256Jwt(claims as unknown as Record<string, unknown>, ring.activeKey);
 }
 
-/** Mints a short-lived (5-minute) ES256 `askskip-admin` JWT for `/admin/v1` requests (`x-skip-admin-token`). */
+/** Mints a short-lived (5-minute) ES256 `askskip-admin` JWT for `/admin/v1` requests (`aud = apiKeyID`). */
 export async function MintSkipAdminToken(options: {
     actingUser?: SkipAdminActingUser;
+    apiKeyID?: string;
     lifetimeSeconds?: number;
     nowSeconds?: number;
     systemUser?: UserInfo;
 }): Promise<string> {
     const ring = await EnsureSkipCallbackSigningKeyRing(options.systemUser);
+    const aud = (options.apiKeyID ?? currentRegisteredApiKeyID ?? '').trim();
+    if (!aud) {
+        throw new Error('Cannot mint Skip admin assertion before callback registration assigns apiKeyID.');
+    }
     const iat = options.nowSeconds ?? Math.floor(Date.now() / 1000);
     const lifetime = options.lifetimeSeconds ?? 300;
     const claims: SkipAdminTokenClaims = {
         iss: SKIP_ADMIN_TOKEN_ISSUER,
-        aud: ring.installId,
+        aud,
         sub: options.actingUser?.mjUserID ?? 'system-hook',
         ...(options.actingUser?.email ? { email: options.actingUser.email } : {}),
         isSkipAdministrator: true,
@@ -344,7 +496,10 @@ export function VerifyEs256JwtSignature(token: string, key: string | SkipPublicJ
     }
 }
 
-function signEs256Jwt(payload: Record<string, unknown>, key: StoredSigningKeyEntry): string {
+function signEs256Jwt(
+    payload: Record<string, unknown>,
+    key: Pick<StoredSigningKeyEntry, 'kid' | 'privateKeyPem'>,
+): string {
     const headerSegment = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT', kid: key.kid })).toString('base64url');
     const payloadSegment = Buffer.from(JSON.stringify(payload)).toString('base64url');
     const signingInput = `${headerSegment}.${payloadSegment}`;
@@ -361,14 +516,19 @@ function parseStoredRing(raw: string | undefined): StoredSigningKeyRing | null {
     try {
         const parsed = JSON.parse(raw) as Partial<StoredSigningKeyRing>;
         if (
-            typeof parsed?.installId === 'string' &&
-            parsed.installId.length > 0 &&
-            typeof parsed.activeKey?.kid === 'string' &&
+            typeof parsed?.activeKey?.kid === 'string' &&
             typeof parsed.activeKey?.privateKeyPem === 'string' &&
             typeof parsed.activeKey?.publicKeyPem === 'string' &&
             parsed.activeKey?.publicJwk
         ) {
-            return parsed as StoredSigningKeyRing;
+            return {
+                activeKey: parsed.activeKey,
+                ...(parsed.previousKey ? { previousKey: parsed.previousKey } : {}),
+                registeredApiKeyIDs:
+                    parsed.registeredApiKeyIDs && typeof parsed.registeredApiKeyIDs === 'object'
+                        ? parsed.registeredApiKeyIDs
+                        : {},
+            };
         }
     } catch {
         return null;

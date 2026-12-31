@@ -64,9 +64,10 @@ import {
 } from './skip-settings.js';
 import { BuildClientCanonSnapshot, EvaluateCallerKnowledgePermissions } from './knowledge-permissions.js';
 import { EvaluateCallerEntityAccess } from './caller-entity-access.js';
+import { EnsureSkipCallbackRegistered } from './skip-callback-registration.js';
 import {
     ConfirmSigningPublicKeyDelivered,
-    GetUnconfirmedSigningPublicKey,
+    GetRegisteredSkipApiKeyID,
     MarkSigningPublicKeyUnconfirmed,
     MintSkipCallbackUserToken,
 } from './skip-callback-tokens.js';
@@ -87,6 +88,7 @@ import {
     discardUnconfirmedCallbackKey,
 } from './skip-callback-key-provisioner.js';
 import { AIEngine } from '@memberjunction/aiengine';
+import { UserCache } from '@memberjunction/sqlserver-dataprovider';
 import { CopyScalarsAndArrays, UUIDsEqual, MJGlobal, MJEvent, MJEventType } from '@memberjunction/global';
 import mssql from 'mssql';
 
@@ -543,10 +545,12 @@ export class SkipSDK {
                 // key is invalid and suggests re-provisioning, reset the provisioner
                 // state and retry exactly once. The retry flag on options prevents
                 // infinite loops.
-                if (detail?.code === SkipErrorCode.invalid_callback_key
-                    && detail.retryAction === SkipRetryAction.reprovision_and_retry
-                    && !options._isCallbackKeyRetry) {
-                    LogStatus('[SkipSDK] Callback key invalid — revoking old key and re-provisioning');
+                if (
+                    (detail?.code === SkipErrorCode.invalid_callback_key || detail?.code === SkipErrorCode.missing_signing_key)
+                    && (detail.retryAction === SkipRetryAction.reprovision_and_retry || detail.retryAction === SkipRetryAction.register_signing_key_and_retry)
+                    && !options._isCallbackKeyRetry
+                ) {
+                    LogStatus('[SkipSDK] Callback registration or key invalid — re-provisioning and retrying once');
                     await resetCallbackKeyProvisioning();
                     MarkSigningPublicKeyUnconfirmed();
                     return this.chat({ ...options, _isCallbackKeyRetry: true });
@@ -681,7 +685,8 @@ export class SkipSDK {
             includeNotes,
             includeRequests,
             forceEntityRefresh,
-            includeCallbackAuth
+            includeCallbackAuth,
+            options._isCallbackKeyRetry === true,
         );
 
         // Below full data sharing, the client never sends row data: missing settings fail closed.
@@ -716,14 +721,14 @@ export class SkipSDK {
             notes: baseRequest.notes,
             noteTypes: baseRequest.noteTypes,
             userEmail: baseRequest.userEmail,
-            callingServerURL: baseRequest.callingServerURL,
-            callingServerAPIKey: baseRequest.callingServerAPIKey,
+            callingServerAccessToken: baseRequest.callingServerAccessToken,
             externalReferenceID,
             databasePlatform: baseRequest.databasePlatform,
             clientCapabilities: [...CLIENT_CAPABILITIES],
             skipSDKVersion: SKIP_SDK_VERSION,
             dataSharingLevel: baseRequest.dataSharingLevel,
             callerPermissions: baseRequest.callerPermissions,
+            callerEntityAccess: baseRequest.callerEntityAccess,
             canonSnapshot: baseRequest.canonSnapshot,
         };
 
@@ -783,10 +788,12 @@ export class SkipSDK {
         includeNotes: boolean,
         includeRequests: boolean,
         forceEntityRefresh: boolean,
-        includeCallbackAuth: boolean
+        includeCallbackAuth: boolean,
+        forceCallbackRegistrationRefresh = false,
     ): Promise<Partial<SkipAPIRequest>> {
         const serviceUser = FindSkipServiceUser();
-        const metadataUser = serviceUser ?? contextUser;
+        const systemUser = this.safeGetSystemUser();
+        const metadataUser = systemUser ?? serviceUser ?? contextUser;
         const clientSettings = await LoadSkipClientSettings(serviceUser);
         const catalogRules = includeEntities ? await LoadEntityCatalogRules() : EMPTY_ENTITY_CATALOG_RULES;
         const entities = includeEntities ? this.buildEntities(forceEntityRefresh, catalogRules) : [];
@@ -796,32 +803,35 @@ export class SkipSDK {
             : { notes: [], noteTypes: [] };
         // Note: requests would be built here if includeRequests is true
 
-        // Setup callback auth for Skip→client callbacks if needed
-        let callingServerURL: string | undefined;
-        let callingServerAPIKey: string | undefined;
+        // Register callback URL, callback key, and P-256 signing public keys via `POST /callback/v1/register`
+        // (`3.1`, `3.2`), and omit `callingServerURL`, `callingServerAPIKey`, and `callingServerSigningPublicKey`
+        // from `/chat` bodies. Use MJ's system user (`systemUser`) rather than `Skip Service Account` (`3.8`)
+        // because `Skip Service Account` does not hold `UI` or permissions on `MJ: Credentials` / `MJ: Authentication Providers`.
         let callingServerAccessToken: string | undefined;
-        let callingServerSigningPublicKey: SkipAPIRequest['callingServerSigningPublicKey'];
         if (includeCallbackAuth) {
-            callingServerURL = await this.resolveCallbackServerURL();
-
-            // Auto-provisioned scoped API key. Returns the raw key ONLY when
-            // a new key was just created (first time connecting to this Skip host).
-            // Returns null when key already exists — Skip already has it stored
-            // in its credential store from the initial request.
-            const newlyCreatedKey = await getSkipCallbackKey();
-            if (newlyCreatedKey) {
-                // First time: send raw key so Skip can persist it
-                callingServerAPIKey = newlyCreatedKey;
+            const resolvedCallbackUrl = await this.resolveCallbackServerURL();
+            let apiKeyID = GetRegisteredSkipApiKeyID(this.config.apiKey);
+            try {
+                apiKeyID = await EnsureSkipCallbackRegistered({
+                    skipURL: this.config.apiUrl,
+                    apiKey: this.config.apiKey,
+                    callingServerURL: resolvedCallbackUrl,
+                    systemUser,
+                    provider: this.Provider,
+                    forceRefresh: forceCallbackRegistrationRefresh,
+                });
+            } catch (regErr: unknown) {
+                const msg = regErr instanceof Error ? regErr.message : String(regErr);
+                LogError(`[SkipSDK] Callback registration warning: ${msg}`);
             }
-            // else: provisioningComplete=true, key exists in DB, Skip already has it — omit callingServerAPIKey
 
-            if (contextUser?.ID && contextUser?.Email) {
+            if (apiKeyID && contextUser?.ID && contextUser?.Email) {
                 callingServerAccessToken = await MintSkipCallbackUserToken({
                     contextUser,
-                    systemUser: serviceUser ?? undefined,
+                    apiKeyID,
+                    systemUser,
                 });
             }
-            callingServerSigningPublicKey = await GetUnconfirmedSigningPublicKey(serviceUser ?? undefined);
         }
 
         const callerPermissions = EvaluateCallerKnowledgePermissions(contextUser);
@@ -834,10 +844,7 @@ export class SkipSDK {
             notes,
             noteTypes,
             userEmail: contextUser.Email,
-            callingServerURL,
-            callingServerAPIKey,
             callingServerAccessToken,
-            callingServerSigningPublicKey,
             databasePlatform: getDbType(),
             dataSharingLevel: clientSettings.DataSharingLevel,
             allowUploadedFileReads: clientSettings.AllowUploadedFileReads,
@@ -845,6 +852,14 @@ export class SkipSDK {
             callerEntityAccess,
             canonSnapshot,
         };
+    }
+
+    private safeGetSystemUser(): UserInfo | undefined {
+        try {
+            return UserCache.Instance?.GetSystemUser?.() ?? undefined;
+        } catch {
+            return undefined;
+        }
     }
 
     /**
@@ -1626,10 +1641,7 @@ export class SkipSDK {
                 entityCatalog: baseRequest.entities || [],
                 queryCatalog: baseRequest.queries || [],
                 connection: {
-                    callingServerURL: baseRequest.callingServerURL,
-                    callingServerAPIKey: baseRequest.callingServerAPIKey,
                     callingServerAccessToken: baseRequest.callingServerAccessToken,
-                    callingServerSigningPublicKey: baseRequest.callingServerSigningPublicKey,
                 },
                 userEmail: baseRequest.userEmail,
                 callerEntityAccess: baseRequest.callerEntityAccess,

@@ -240,9 +240,12 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
         isUserCallback = false,
     ): Promise<Outcome<ConversationScope>> {
         const rv = new RunView();
-        // When `caller` is an end-user (`isUserCallback`), verify conversation & message visibility as `caller`,
-        // while checking `MJ: AI Agent Runs` as `FindSkipServiceUser() ?? caller` (end-users often lack CanRead on Agent Runs).
-        const runCheckUser = isUserCallback ? (FindSkipServiceUser() ?? caller) : caller;
+        // When `caller` is an end-user (`isUserCallback`), verify conversation & message visibility as `caller`.
+        // `Skip Service Account` does not hold MJ's `UI` role (`3.8`), so internal provenance checks on
+        // `MJ: AI Agent Runs` (and legacy service-key scope checks) use MJ's system user when available.
+        const systemUser = UserCache.Instance?.GetSystemUser?.() ?? undefined;
+        const scopeReader = isUserCallback ? caller : (systemUser ?? caller);
+        const runCheckUser = systemUser ?? FindSkipServiceUser() ?? caller;
         const [[conversation, details, links], activeRuns] = await Promise.all([
             rv.RunViews<ScopeRow>([
                 { EntityName: 'MJ: Conversations', ExtraFilter: `ID='${ids.ConversationID}'`, Fields: ['ID', 'UserID'], ResultType: 'simple' },
@@ -253,7 +256,7 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
                     Fields: ['ConversationDetailID', 'ArtifactVersionID', 'Direction'],
                     ResultType: 'simple',
                 },
-            ], caller),
+            ], scopeReader),
             rv.RunView<ScopeRow>({
                 EntityName: 'MJ: AI Agent Runs',
                 ExtraFilter: `ConversationID='${ids.ConversationID}' AND AgentID='${SKIP_AGENT_ID}' AND Status='Running'`,

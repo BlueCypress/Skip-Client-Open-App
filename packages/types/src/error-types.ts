@@ -60,8 +60,10 @@ export const SkipErrorCode = {
     token_expired: 'token_expired',
     /** The per-request user callback JWT (`callingServerAccessToken`) expired mid-run */
     callback_token_expired: 'callback_token_expired',
-    /** Skip Brain does not yet hold the client's P-256 signing public key ring for `/admin/v1` verification */
+    /** Skip Brain does not yet hold a registered callback credential / P-256 signing key ring for this `(OrganizationID, APIKeyID)` */
     missing_signing_key: 'missing_signing_key',
+    /** Optimistic concurrency conflict (`expectedUpdatedAt` did not match current record) */
+    concurrency_conflict: 'concurrency_conflict',
     /** User lacks required permissions for the requested operation */
     insufficient_permissions: 'insufficient_permissions',
     /** User lacks read permission on an entity required to answer the request */

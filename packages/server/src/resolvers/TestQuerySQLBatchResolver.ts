@@ -164,7 +164,7 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
      */
     private async reasonBatchCannotRun(input: TestQuerySQLBatchInput, context: AppContext): Promise<string | null> {
         try {
-            RefuseUnlessSkipCallerOrAdmin(context, 'TestQuerySQLBatch');
+            RefuseUnlessSkipCallerOrAdmin(context, 'TestQuerySQLBatch', { allowUserTokenCallback: true });
         } catch (error: unknown) {
             return describe(error);
         }

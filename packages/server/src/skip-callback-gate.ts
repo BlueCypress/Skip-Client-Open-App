@@ -26,7 +26,7 @@ import {
 import { RunWithSkipCallbackContext } from './skip-callback-context.js';
 import {
     DecodeUnverifiedJwt,
-    GetCurrentInstallId,
+    GetRegisteredSkipApiKeyID,
     GetSkipCallbackPublicKeyPem,
 } from './skip-callback-tokens.js';
 import { FindSkipServiceUser } from './skip-service-user.js';
@@ -140,9 +140,10 @@ function validateCallbackTokenClaims(decoded: {
     if (!GetSkipCallbackPublicKeyPem(decoded.header.kid)) {
         return 'Callback token signing key (kid) is unknown or expired.';
     }
-    const expectedAud = GetCurrentInstallId();
-    if (!expectedAud || decoded.payload['aud'] !== expectedAud) {
-        return 'Callback token audience does not match this MemberJunction installation.';
+    const expectedAud = GetRegisteredSkipApiKeyID();
+    const tokenAud = typeof decoded.payload['aud'] === 'string' ? decoded.payload['aud'].trim() : '';
+    if (!expectedAud || !tokenAud || !UUIDsEqual(tokenAud, expectedAud)) {
+        return 'Callback token audience does not match the registered Skip API key ID.';
     }
     if (decoded.payload['scope'] !== SKIP_CALLBACK_READ_SCOPE) {
         return `Callback token scope must be "${SKIP_CALLBACK_READ_SCOPE}".`;

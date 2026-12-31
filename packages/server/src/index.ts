@@ -53,6 +53,7 @@ export * from './skip-callback-context.js';
 export * from './skip-callback-tokens.js';
 export * from './skip-callback-auth-provider.js';
 export * from './skip-callback-gate.js';
+export * from './skip-callback-registration.js';
 export * from './skip-admin-client.js';
 export * from './skip-membership-sync.js';
 export * from './skip-settings.js';

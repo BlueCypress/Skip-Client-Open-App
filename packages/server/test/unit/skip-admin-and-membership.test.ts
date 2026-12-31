@@ -5,11 +5,11 @@ import {
     HandleSkipEntityLifecycleEventSync,
     WithExponentialBackoff,
 } from '../../src/skip-membership-sync.js';
+import { SKIP_REGISTRATION_PROOF_HEADER } from '@askskip/types';
+import { CallSkipAdminAPI } from '../../src/skip-admin-client.js';
+import { ResetSkipCallbackRegistrationForTests } from '../../src/skip-callback-registration.js';
 import {
-    CallSkipAdminAPI,
-    SKIP_SIGNING_PUBLIC_KEY_HEADER,
-} from '../../src/skip-admin-client.js';
-import {
+    DecodeUnverifiedJwt,
     EnsureSkipCallbackSigningKeyRing,
     ResetSkipCallbackSigningKeyRingForTests,
 } from '../../src/skip-callback-tokens.js';
@@ -102,6 +102,7 @@ describe('CallSkipAdminAPI (`C4` / Q2 Option A)', () => {
 
     beforeEach(async () => {
         ResetSkipCallbackSigningKeyRingForTests(null);
+        ResetSkipCallbackRegistrationForTests();
         await EnsureSkipCallbackSigningKeyRing();
     });
 
@@ -109,16 +110,28 @@ describe('CallSkipAdminAPI (`C4` / Q2 Option A)', () => {
         globalThis.fetch = originalFetch;
     });
 
-    it('attaches X-API-Key, ES256 x-skip-admin-token, and retries once with x-skip-signing-public-key on HTTP 428', async () => {
-        const seenHeaders: Array<Record<string, string>> = [];
-        let callCount = 0;
-        globalThis.fetch = vi.fn(async (_url, init) => {
-            callCount += 1;
-            const hdrs = (init?.headers ?? {}) as Record<string, string>;
-            seenHeaders.push({ ...hdrs });
-            if (callCount === 1) {
-                // Confirm first unconfirmed call sends public key header, then simulate 428 on a second unpinned replica
-                return new Response(JSON.stringify({ code: 'missing_signing_key', message: 'Send public key' }), {
+    it('registers via POST /callback/v1/register on first call and re-registers on HTTP 428, binding aud to apiKeyID without x-skip-signing-public-key on /admin/v1', async () => {
+        const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+        let adminAttempt = 0;
+        globalThis.fetch = vi.fn(async (input, init) => {
+            const url = String(input);
+            const hdrs = { ...((init?.headers ?? {}) as Record<string, string>) };
+            calls.push({ url, headers: hdrs });
+
+            if (url.endsWith('/callback/v1/register')) {
+                return new Response(
+                    JSON.stringify({
+                        apiKeyID: 'AAAA1111-2222-4333-8444-555555555555',
+                        callbackUrl: 'http://localhost:4000/',
+                        activeKid: 'kid-1',
+                    }),
+                    { status: 200 },
+                );
+            }
+
+            adminAttempt += 1;
+            if (adminAttempt === 1) {
+                return new Response(JSON.stringify({ code: 'missing_signing_key', message: 'Register callback key' }), {
                     status: 428,
                 });
             }
@@ -133,9 +146,15 @@ describe('CallSkipAdminAPI (`C4` / Q2 Option A)', () => {
         });
 
         expect(out).toEqual({ members: [] });
-        expect(callCount).toBe(2);
-        expect(seenHeaders[1]['X-API-Key']).toBe('skip-test-key');
-        expect(seenHeaders[1]['x-skip-admin-token']).toMatch(/^eyJ/);
-        expect(seenHeaders[1][SKIP_SIGNING_PUBLIC_KEY_HEADER]).toBeTruthy();
+        // 1: initial /callback/v1/register, 2: /admin/v1/members (428), 3: re-register /callback/v1/register, 4: /admin/v1/members (200)
+        expect(calls).toHaveLength(4);
+        expect(calls[0].url).toContain('/callback/v1/register');
+        expect(calls[0].headers[SKIP_REGISTRATION_PROOF_HEADER]).toMatch(/^eyJ/);
+
+        expect(calls[3].url).toContain('/admin/v1/members');
+        expect(calls[3].headers['X-API-Key']).toBe('skip-test-key');
+        expect(calls[3].headers['x-skip-signing-public-key']).toBeUndefined();
+        const adminJwt = DecodeUnverifiedJwt(calls[3].headers['x-skip-admin-token']);
+        expect(adminJwt?.payload['aud']).toBe('AAAA1111-2222-4333-8444-555555555555');
     });
 });

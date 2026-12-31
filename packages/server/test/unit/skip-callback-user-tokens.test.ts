@@ -19,9 +19,12 @@ import {
     MintSkipCallbackUserToken,
     ResetSkipCallbackSigningKeyRingForTests,
     RotateSkipCallbackSigningKey,
+    SetRegisteredSkipApiKeyID,
     VerifyEs256JwtSignature,
 } from '../../src/skip-callback-tokens.js';
 import { CreateSkipCatalogEnforcementSchemaTransformer } from '../../src/sql-catalog-guard.js';
+
+const TEST_API_KEY_ID = '11111111-2222-4333-8444-555555555555';
 
 const mockApiKeyEngine = {
     ValidateAPIKey: vi.fn(),
@@ -57,6 +60,7 @@ describe('SkipCallbackTokens & SkipCallbackAuthProvider', () => {
 
     it('mints ES256 callback and admin JWTs with expected claims and verifies signatures via PEM and JWK', async () => {
         const ring = await EnsureSkipCallbackSigningKeyRing();
+        SetRegisteredSkipApiKeyID(TEST_API_KEY_ID);
         const token = await MintSkipCallbackUserToken({
             contextUser: makeUser('USER-1', 'alice@acme.org'),
             requestId: 'req-42',
@@ -71,9 +75,10 @@ describe('SkipCallbackTokens & SkipCallbackAuthProvider', () => {
         expect(verifiedPem?.header).toEqual({ alg: 'ES256', typ: 'JWT', kid: ring.activeKey.kid });
         expect(verifiedPem?.payload).toMatchObject({
             iss: SKIP_CALLBACK_TOKEN_ISSUER,
-            aud: ring.installId,
+            aud: TEST_API_KEY_ID,
             sub: 'USER-1',
             email: 'alice@acme.org',
+            isSkipAdministrator: false,
             sessionId: `${SKIP_CALLBACK_SESSION_PREFIX}req-42`,
             jti: 'req-42',
             scope: SKIP_CALLBACK_READ_SCOPE,
@@ -88,7 +93,7 @@ describe('SkipCallbackTokens & SkipCallbackAuthProvider', () => {
         const verifiedAdmin = VerifyEs256JwtSignature(adminToken, ring.activeKey.publicJwk);
         expect(verifiedAdmin?.payload).toMatchObject({
             iss: 'askskip-admin',
-            aud: ring.installId,
+            aud: TEST_API_KEY_ID,
             sub: 'ADMIN-1',
             email: 'admin@acme.org',
             isSkipAdministrator: true,
@@ -97,6 +102,7 @@ describe('SkipCallbackTokens & SkipCallbackAuthProvider', () => {
 
     it('accepts rotated previous key during overlap window and rejects unknown kid, HMAC alg, and missing JWKSUri crash', async () => {
         const initial = await EnsureSkipCallbackSigningKeyRing();
+        SetRegisteredSkipApiKeyID(TEST_API_KEY_ID);
         const oldToken = await MintSkipCallbackUserToken({ contextUser: makeUser() });
         const rotated = await RotateSkipCallbackSigningKey(undefined, 3600);
         expect(rotated.activeKey.kid).not.toBe(initial.activeKey.kid);
@@ -106,7 +112,7 @@ describe('SkipCallbackTokens & SkipCallbackAuthProvider', () => {
             name: 'Skip Callback',
             type: 'skip-callback',
             issuer: SKIP_CALLBACK_TOKEN_ISSUER,
-            audience: rotated.installId,
+            audience: TEST_API_KEY_ID,
         });
         expect(provider.jwksUri).toBe(SKIP_CALLBACK_PLACEHOLDER_JWKS_URI);
         expect(provider.validateConfig()).toBe(true);
@@ -143,6 +149,7 @@ describe('CreateSkipCallbackPreAuthMiddleware & GraphQL root-field gate (`C3`, `
     beforeEach(async () => {
         ResetSkipCallbackSigningKeyRingForTests(null);
         await EnsureSkipCallbackSigningKeyRing();
+        SetRegisteredSkipApiKeyID(TEST_API_KEY_ID);
         mockApiKeyEngine.ValidateAPIKey.mockResolvedValue({
             IsValid: true,
             APIKeyHash: 'hash-1',
