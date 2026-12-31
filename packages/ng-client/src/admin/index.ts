@@ -122,3 +122,15 @@ export {
     type DataAccessPageCapabilities,
     type DataAccessSectionTabsInput,
 } from './data-access/skip-data-access.logic.js';
+export { SkipAdminAIConfigResourceComponent } from './ai-config/skip-admin-ai-config-resource.component.js';
+export { BuildAIConfigViewState, type AIConfigViewState } from './ai-config/skip-ai-config.logic.js';
+export { SkipAdminCredentialsResourceComponent } from './credentials/skip-admin-credentials-resource.component.js';
+export { ValidateVendorCredentialDraft, type VendorCredentialDraft } from './credentials/skip-credentials.logic.js';
+export { SkipAdminAPIKeysResourceComponent } from './api-keys/skip-admin-api-keys-resource.component.js';
+export { CanRevokeAPIKeyItem, FilterAllowedGrantableScopes } from './api-keys/skip-api-keys.logic.js';
+export { SkipAdminMembersResourceComponent } from './members/skip-admin-members-resource.component.js';
+export {
+    CanToggleMemberAdminRole,
+    DescribeMemberSource,
+    FilterAddableLocalAdmins,
+} from './members/skip-members.logic.js';

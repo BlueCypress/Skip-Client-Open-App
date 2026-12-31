@@ -513,6 +513,9 @@ async function assignScopes(apiKeyID: string, contextUser: UserInfo, engine: Ret
 
     if (allSaved) {
         LogStatus(`[SkipCallbackKeyProvisioner] Assigned ${REQUIRED_SCOPES.length} scopes to callback key`);
+        // Force-refresh APIKeysEngineBase immediately so synchronous `/callback/v1/register` reachability
+        // probes see the newly saved scope rows before BaseEngine's AutoRefresh debounce fires.
+        await APIKeysEngineBase.Instance.Config(true, contextUser);
     }
 
     return allSaved;

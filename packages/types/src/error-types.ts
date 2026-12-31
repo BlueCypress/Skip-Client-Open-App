@@ -58,8 +58,16 @@ export const SkipErrorCode = {
     invalid_api_key: 'invalid_api_key',
     /** The access token (JWT) has expired */
     token_expired: 'token_expired',
+    /** The per-request user callback JWT (`callingServerAccessToken`) expired mid-run */
+    callback_token_expired: 'callback_token_expired',
+    /** Skip Brain does not yet hold a registered callback credential / P-256 signing key ring for this `(OrganizationID, APIKeyID)` */
+    missing_signing_key: 'missing_signing_key',
+    /** Optimistic concurrency conflict (`expectedUpdatedAt` did not match current record) */
+    concurrency_conflict: 'concurrency_conflict',
     /** User lacks required permissions for the requested operation */
     insufficient_permissions: 'insufficient_permissions',
+    /** User lacks read permission on an entity required to answer the request */
+    entity_access_denied: 'entity_access_denied',
 
     // ── server_unreachable ──────────────────────────────────────────────
     /** MJAPI server URL or API key is not configured */
@@ -70,6 +78,8 @@ export const SkipErrorCode = {
     endpoint_offline: 'endpoint_offline',
 
     // ── validation ──────────────────────────────────────────────────────
+    /** The calling Skip Client SDK version is below `SKIP_MIN_SDK_VERSION` (HTTP 426) */
+    upgrade_required: 'upgrade_required',
     /** A required request field is missing */
     missing_required_field: 'missing_required_field',
     /** A request field has an invalid format or value */
@@ -148,6 +158,8 @@ export const SkipRetryAction = {
     do_not_retry: 'do_not_retry',
     /** Resend the referenced catalogs' manifests and missing items (see `catalog_miss`) */
     resend_catalog: 'resend_catalog',
+    /** Resend the client's P-256 public key ring (`callingServerSigningPublicKey` / `signingPublicKey`) and retry */
+    register_signing_key_and_retry: 'register_signing_key_and_retry',
 } as const;
 export type SkipRetryAction = typeof SkipRetryAction[keyof typeof SkipRetryAction];
 

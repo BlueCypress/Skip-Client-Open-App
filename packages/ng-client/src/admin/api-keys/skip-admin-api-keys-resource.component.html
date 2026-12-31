@@ -1,0 +1,152 @@
+<mj-page-layout>
+  <mj-page-header
+    Title="Skip API Keys"
+    Icon="fa-solid fa-shield-halved"
+    Subtitle="Create, rotate, and revoke Skip API keys for your organization. New keys cannot exceed the scopes of this server's active key."
+  >
+    @if (IsSkipAdministrator) {
+      <div actions>
+        <mj-refresh-button [Loading]="IsLoading" [Disabled]="IsSaving" (Clicked)="LoadData()" />
+        <button mjButton variant="outline" [disabled]="IsLoading || IsSaving" (click)="RotateCurrentKey()">
+          <span class="action-btn-label">Rotate This Server's Key</span>
+        </button>
+      </div>
+    }
+  </mj-page-header>
+
+  <mj-page-body>
+    <div class="skip-admin-content">
+      @if (IsLoading) {
+        <div class="skip-admin-loading" role="status" aria-live="polite">
+          <mj-loading text="Loading organization API keys…" size="medium" />
+        </div>
+      } @else if (!IsSkipAdministrator) {
+        <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+          <i class="fa-solid fa-lock"></i>
+          <div>
+            <strong>Access denied.</strong>
+            Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+          </div>
+        </div>
+      } @else if (LoadError) {
+        <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <div><strong>Could not load API keys.</strong> {{ LoadError }}</div>
+        </div>
+      } @else {
+        @if (SaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>API key action failed.</strong> {{ SaveError }}</div>
+          </div>
+        }
+        @if (SaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ SaveSuccess }}</span>
+          </div>
+        }
+
+        @if (NewlyCreatedRawKey) {
+          <div class="skip-admin-banner skip-admin-banner-warning" role="alert">
+            <i class="fa-solid fa-key"></i>
+            <div class="skip-admin-raw-key-box">
+              <strong>Copy your new API key now (shown once):</strong>
+              <code class="skip-admin-raw-key">{{ NewlyCreatedRawKey }}</code>
+              <div>
+                <button mjButton size="sm" variant="secondary" (click)="DismissRawKey()">Dismiss</button>
+              </div>
+            </div>
+          </div>
+        }
+
+        <section class="skip-admin-card">
+          <h2 class="skip-admin-card-title">Create API Key</h2>
+          <div class="skip-admin-form-grid">
+            <label class="skip-admin-field">
+              <span>Label</span>
+              <input type="text" class="skip-admin-input" placeholder="e.g. Read-only Registry Key" [(ngModel)]="NewKeyLabel" />
+            </label>
+            <label class="skip-admin-field">
+              <span>Description (optional)</span>
+              <input type="text" class="skip-admin-input" [(ngModel)]="NewKeyDescription" />
+            </label>
+          </div>
+
+          @if (AvailableScopes.length > 0) {
+            <div class="skip-admin-scopes-list">
+              @for (scope of AvailableScopes; track scope.ID) {
+                <label class="skip-admin-scope-row">
+                  <input
+                    #scopeCb
+                    type="checkbox"
+                    [checked]="IsScopeSelected(scope.ScopePath)"
+                    [disabled]="IsSaving"
+                    (change)="ToggleScope(scope.ScopePath, scopeCb.checked)"
+                  />
+                  <span>
+                    <strong>{{ scope.DisplayName }}</strong>
+                    <span class="skip-admin-muted"> ({{ scope.ScopePath }})</span>
+                  </span>
+                </label>
+              }
+            </div>
+          }
+
+          <button
+            mjButton
+            variant="primary"
+            [disabled]="!NewKeyLabel.trim() || SelectedScopes.size === 0 || IsSaving"
+            (click)="CreateKey()"
+          >
+            Create API Key
+          </button>
+        </section>
+
+        <section class="skip-admin-card">
+          <h2 class="skip-admin-card-title">Organization API Keys</h2>
+          <table class="skip-admin-table">
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Status</th>
+                <th>Scopes</th>
+                <th>Last Used</th>
+                <th>Expires</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (key of Keys; track key.APIKeyID) {
+                <tr>
+                  <td>
+                    <div class="skip-admin-strong">
+                      {{ key.Label }}
+                      @if (key.IsCurrentKey) {
+                        <span class="skip-admin-badge skip-admin-badge-current">This Server</span>
+                      }
+                    </div>
+                    @if (key.Description) {
+                      <div class="skip-admin-muted">{{ key.Description }}</div>
+                    }
+                  </td>
+                  <td>{{ key.Status }}</td>
+                  <td>{{ key.ScopePaths.join(', ') || '&mdash;' }}</td>
+                  <td>{{ key.LastUsedAt ? (key.LastUsedAt | date:'short') : '&mdash;' }}</td>
+                  <td>{{ key.ExpiresAt ? (key.ExpiresAt | date:'short') : 'Never' }}</td>
+                  <td class="skip-admin-col-action">
+                    @if (CanRevoke(key)) {
+                      <button mjButton size="sm" variant="danger" [disabled]="IsSaving" (click)="RevokeKey(key)">
+                        Revoke
+                      </button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      }
+    </div>
+  </mj-page-body>
+</mj-page-layout>

@@ -40,6 +40,7 @@ const state = {
     runViewFilters: [] as string[],
     savedScopes: [] as Array<Record<string, unknown>>,
     deletedKeyIDs: [] as string[],
+    engineConfigCalls: [] as Array<boolean | undefined>,
 };
 
 function resetState(): void {
@@ -51,6 +52,7 @@ function resetState(): void {
     state.runViewFilters = [];
     state.savedScopes = [];
     state.deletedKeyIDs = [];
+    state.engineConfigCalls = [];
 }
 
 // ── Entity mocks ─────────────────────────────────────────────────────────────
@@ -111,7 +113,9 @@ vi.mock('@memberjunction/api-keys', () => ({
             return {
                 get Scopes() { return state.scopes; },
                 GetKeyScopesByKeyId: () => [],
-                Config: vi.fn(async () => undefined),
+                Config: vi.fn(async (forceRefresh?: boolean) => {
+                    state.engineConfigCalls.push(forceRefresh);
+                }),
             };
         },
     },
@@ -196,7 +200,7 @@ describe('skip-callback-key-provisioner', () => {
             expect(state.savedScopes).toHaveLength(ALL_SCOPE_PATHS.length - 1);
         });
 
-        it('returns the raw key when all scopes assign successfully', async () => {
+        it('returns the raw key and force-refreshes APIKeysEngineBase when all scopes assign successfully', async () => {
             const mod = await importFreshProvisioner();
 
             const key = await mod.getSkipCallbackKey();
@@ -204,6 +208,7 @@ describe('skip-callback-key-provisioner', () => {
             expect(key).toBe('raw-key-123');
             expect(state.deletedKeyIDs).toHaveLength(0);
             expect(state.savedScopes).toHaveLength(ALL_SCOPE_PATHS.length);
+            expect(state.engineConfigCalls).toContain(true);
         });
     });
 
