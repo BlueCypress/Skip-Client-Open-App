@@ -1,5 +1,13 @@
 # @askskip/settings
 
+## 1.0.0
+
+### Patch Changes
+
+- Updated dependencies [5672875]
+- Updated dependencies [c808299]
+  - @askskip/types@1.0.0
+
 ## 0.4.2
 
 ### Patch Changes

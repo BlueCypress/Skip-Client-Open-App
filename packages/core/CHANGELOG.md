@@ -1,5 +1,17 @@
 # @askskip/core
 
+## 1.0.0
+
+### Major Changes
+
+- c808299: Callbacks run as the requesting user (`callingServerAccessToken` ES256 user JWTs + `SkipCallbackAuthProvider` + HTTP POST/root-field allowlist gate + per-caller entity access metadata) and organization administration moves into Skip Admin (`AI Configuration`, `Credentials`, `API Keys`, and `Members` pages, Remote Operations, `x-skip-admin-token` client-signed assertions, role/deactivation hooks, and daily administrator reconcile).
+
+### Patch Changes
+
+- Updated dependencies [5672875]
+- Updated dependencies [c808299]
+  - @askskip/types@1.0.0
+
 ## 0.4.2
 
 ### Patch Changes
