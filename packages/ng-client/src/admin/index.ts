@@ -122,3 +122,35 @@ export {
     type DataAccessPageCapabilities,
     type DataAccessSectionTabsInput,
 } from './data-access/skip-data-access.logic.js';
+export { SkipAdminAIConfigResourceComponent } from './ai-config/skip-admin-ai-config-resource.component.js';
+export { BuildAIConfigViewState, type AIConfigViewState } from './ai-config/skip-ai-config.logic.js';
+export { SkipAdminCredentialsResourceComponent } from './credentials/skip-admin-credentials-resource.component.js';
+export { ValidateVendorCredentialDraft, type VendorCredentialDraft } from './credentials/skip-credentials.logic.js';
+export { SkipAdminAPIKeysResourceComponent } from './api-keys/skip-admin-api-keys-resource.component.js';
+export { CanRevokeAPIKeyItem, FilterAllowedGrantableScopes } from './api-keys/skip-api-keys.logic.js';
+export { SkipAdminMembersResourceComponent } from './members/skip-admin-members-resource.component.js';
+export {
+    CanToggleMemberAdminRole,
+    DescribeMemberSource,
+    FilterAddableLocalAdmins,
+} from './members/skip-members.logic.js';
+export { SkipAdminKnowledgeResourceComponent } from './knowledge-notes/skip-admin-knowledge-resource.component.js';
+export {
+    BuildDraftFromKnowledgeForm,
+    BuildEmptyKnowledgeForm,
+    BuildKnowledgeFormFromNote,
+    FilterKnowledgeNotes,
+    FilterLegacyNotes,
+    FindSupersededTargets,
+    FormatKnowledgeLink,
+    KNOWLEDGE_LINK_ROLE_OPTIONS,
+    KNOWLEDGE_NOTE_TYPE_OPTIONS,
+    KNOWLEDGE_STATUS_OPTIONS,
+    KNOWLEDGE_TARGET_PHASE_OPTIONS,
+    KNOWLEDGE_VERIFICATION_OPTIONS,
+    TabForKnowledgeStatus,
+    ValidateKnowledgeForm,
+    type KnowledgeNoteFormModel,
+    type KnowledgeSelectOption,
+    type KnowledgeTabKey,
+} from './knowledge-notes/skip-knowledge-notes.logic.js';

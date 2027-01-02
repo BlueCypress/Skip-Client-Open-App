@@ -281,10 +281,26 @@ export interface SkipClientConfig {
      * ```
      */
     exposedQueryCategories?: string[];
+    /**
+     * Lifetime in seconds for per-request user callback JWTs (`callingServerAccessToken`).
+     * Skip Brain cannot refresh a token mid-run, so this must outlast queue wait + pipeline execution.
+     *
+     * @default 3600 (1 hour)
+     */
+    callbackTokenLifetimeSeconds?: number;
 }
 
 /** Default for {@link SkipClientConfig.evalRunAgentTimeoutMs}: 10 minutes. */
 export const DEFAULT_EVAL_RUN_AGENT_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Default for {@link SkipClientConfig.callbackTokenLifetimeSeconds}: 1 hour. */
+export const DEFAULT_CALLBACK_TOKEN_LIFETIME_SECONDS = 60 * 60;
+
+/** MJ Credential name storing the per-install P-256 ES256 callback signing key ring and `installId`. */
+export const SKIP_CALLBACK_SIGNING_CREDENTIAL_NAME = 'Skip Callback Signing Keys';
+
+/** Stable ID of the seeded `MJ: Authentication Providers` row for `askskip-callback` user tokens. */
+export const SKIP_CALLBACK_AUTH_PROVIDER_ID = 'A5FEBB36-2D1E-4456-A8A2-E1FE95DD2A48';
 
 /**
  * Default entity-filtering config. Excludes internal MJ metadata schemas while

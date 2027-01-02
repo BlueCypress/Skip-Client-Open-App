@@ -49,6 +49,7 @@ import {
 import { ProfileQueryDependencySpecInput } from './TestAndProfileQuerySQLResolver.js';
 import { CheckSQLAgainstSkipCatalogRules } from '../sql-catalog-guard.js';
 import { ClampTestQueryMaxRows, RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
+import { GetSkipCallbackContext } from '../skip-callback-context.js';
 
 // ════════════════════════════════════════════════════════════════════
 // GraphQL types
@@ -163,7 +164,7 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
      */
     private async reasonBatchCannotRun(input: TestQuerySQLBatchInput, context: AppContext): Promise<string | null> {
         try {
-            RefuseUnlessSkipCallerOrAdmin(context, 'TestQuerySQLBatch');
+            RefuseUnlessSkipCallerOrAdmin(context, 'TestQuerySQLBatch', { allowUserTokenCallback: true });
         } catch (error: unknown) {
             return describe(error);
         }
@@ -175,6 +176,10 @@ export class TestQuerySQLBatchResolver extends ResolverBase {
         }
 
         try {
+            const cbCtx = GetSkipCallbackContext();
+            if (cbCtx && !cbCtx.GrantedScopes.has('query:test')) {
+                return 'Skip callback key lacks required scope "query:test".';
+            }
             await this.CheckAPIKeyScopeAuthorization('query:test', '*', context.userPayload);
         } catch (error: unknown) {
             return describe(error);
