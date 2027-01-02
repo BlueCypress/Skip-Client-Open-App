@@ -4,6 +4,7 @@ import { SkipAdminAIConfigResourceComponent } from './ai-config/skip-admin-ai-co
 import { SkipAdminAPIKeysResourceComponent } from './api-keys/skip-admin-api-keys-resource.component.js';
 import { SkipAdminCredentialsResourceComponent } from './credentials/skip-admin-credentials-resource.component.js';
 import { SkipAdminDataAccessResourceComponent } from './data-access/skip-admin-data-access-resource.component.js';
+import { SkipAdminKnowledgeResourceComponent } from './knowledge-notes/skip-admin-knowledge-resource.component.js';
 import { SkipAdminMembersResourceComponent } from './members/skip-admin-members-resource.component.js';
 import { SkipAdminQueriesResourceComponent } from './queries/skip-admin-queries-resource.component.js';
 import { SkipAdminSettingsResourceComponent } from './settings/skip-admin-settings-resource.component.js';
@@ -25,4 +26,5 @@ export function registerSkipAdmin(): void {
     void SkipAdminCredentialsResourceComponent;
     void SkipAdminAPIKeysResourceComponent;
     void SkipAdminMembersResourceComponent;
+    void SkipAdminKnowledgeResourceComponent;
 }

@@ -23,7 +23,8 @@ export interface SkipAdminNavTab {
         | 'ai-configuration'
         | 'credentials'
         | 'api-keys'
-        | 'members';
+        | 'members'
+        | 'knowledge-notes';
     readonly Label: string;
     readonly Icon: string;
     readonly DriverClass: string;
@@ -91,5 +92,12 @@ export const SKIP_ADMIN_NAV_TABS: readonly SkipAdminNavTab[] = [
         Icon: 'fa-solid fa-users',
         DriverClass: 'SkipAdminMembersResource',
         Description: 'View live Skip organization members and manage Skip Administrator assignments.',
+    },
+    {
+        Key: 'knowledge-notes',
+        Label: 'Knowledge Notes',
+        Icon: 'fa-solid fa-book-open',
+        DriverClass: 'SkipAdminKnowledgeResource',
+        Description: 'Review AI-proposed discoveries and manage verified domain rules for Skip.',
     },
 ] as const;

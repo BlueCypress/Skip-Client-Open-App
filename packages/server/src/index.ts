@@ -29,6 +29,7 @@ import { ManageSkipAIConfigurationOperationServer } from './operations/ManageSki
 import { ManageSkipCredentialsOperationServer } from './operations/ManageSkipCredentialsOperationServer.js';
 import { ManageSkipAPIKeysOperationServer } from './operations/ManageSkipAPIKeysOperationServer.js';
 import { ManageSkipMembersOperationServer } from './operations/ManageSkipMembersOperationServer.js';
+import { ManageSkipKnowledgeNotesOperationServer } from './operations/ManageSkipKnowledgeNotesOperationServer.js';
 import { SkipCallbackAuthProvider } from './skip-callback-auth-provider.js';
 
 export * from '@askskip/core';
@@ -47,6 +48,7 @@ export * from './operations/ManageSkipAIConfigurationOperationServer.js';
 export * from './operations/ManageSkipCredentialsOperationServer.js';
 export * from './operations/ManageSkipAPIKeysOperationServer.js';
 export * from './operations/ManageSkipMembersOperationServer.js';
+export * from './operations/ManageSkipKnowledgeNotesOperationServer.js';
 export * from './knowledge-permissions.js';
 export * from './caller-entity-access.js';
 export * from './skip-callback-context.js';
@@ -91,6 +93,7 @@ export function registerSkip(): void {
     void ManageSkipCredentialsOperationServer;
     void ManageSkipAPIKeysOperationServer;
     void ManageSkipMembersOperationServer;
+    void ManageSkipKnowledgeNotesOperationServer;
     void SkipCallbackAuthProvider;
     LogStatus('[skip-client] Skip Client Open App server package registered (SkipProxyAgent + middleware).');
 }

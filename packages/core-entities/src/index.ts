@@ -17,4 +17,5 @@ export * from './operations/ManageSkipAIConfigurationOperation.js';
 export * from './operations/ManageSkipCredentialsOperation.js';
 export * from './operations/ManageSkipAPIKeysOperation.js';
 export * from './operations/ManageSkipMembersOperation.js';
+export * from './operations/ManageSkipKnowledgeNotesOperation.js';
 export * from './skip-admin.js';

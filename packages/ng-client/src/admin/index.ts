@@ -134,3 +134,23 @@ export {
     DescribeMemberSource,
     FilterAddableLocalAdmins,
 } from './members/skip-members.logic.js';
+export { SkipAdminKnowledgeResourceComponent } from './knowledge-notes/skip-admin-knowledge-resource.component.js';
+export {
+    BuildDraftFromKnowledgeForm,
+    BuildEmptyKnowledgeForm,
+    BuildKnowledgeFormFromNote,
+    FilterKnowledgeNotes,
+    FilterLegacyNotes,
+    FindSupersededTargets,
+    FormatKnowledgeLink,
+    KNOWLEDGE_LINK_ROLE_OPTIONS,
+    KNOWLEDGE_NOTE_TYPE_OPTIONS,
+    KNOWLEDGE_STATUS_OPTIONS,
+    KNOWLEDGE_TARGET_PHASE_OPTIONS,
+    KNOWLEDGE_VERIFICATION_OPTIONS,
+    TabForKnowledgeStatus,
+    ValidateKnowledgeForm,
+    type KnowledgeNoteFormModel,
+    type KnowledgeSelectOption,
+    type KnowledgeTabKey,
+} from './knowledge-notes/skip-knowledge-notes.logic.js';
