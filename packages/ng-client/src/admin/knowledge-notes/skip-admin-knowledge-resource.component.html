@@ -1,0 +1,540 @@
+<mj-page-layout>
+@if (EditorVisible) {
+    <mj-page-header
+      [Title]="EditingNote ? 'Edit Knowledge Note' : 'New Knowledge Note'"
+      Icon="fa-solid fa-pen-to-square"
+      [Subtitle]="EditingNote ? 'Update this verified rule, status, or entity links.' : 'Create a new verified domain rule or guidance note for Skip.'">
+      <div actions>
+        <button mjButton Variant="primary" type="button" [disabled]="IsSaving" (click)="SaveEditor()">
+          <i class="fa-solid fa-check"></i>
+          <span class="action-btn-label">{{ EditingNote ? 'Save Changes' : 'Create Note' }}</span>
+        </button>
+        <button mjButton Variant="secondary" type="button" [disabled]="IsSaving" (click)="CloseEditor()">
+          <i class="fa-solid fa-arrow-left"></i>
+          <span class="action-btn-label">Cancel</span>
+        </button>
+      </div>
+    </mj-page-header>
+
+    <mj-page-body>
+      @if (EditorError) {
+        <div class="sk-banner">
+          <mj-alert
+            Variant="error"
+            Title="Unable to Save Knowledge Note"
+            [Message]="EditorError"
+            [Dismissible]="true"
+            (Dismissed)="EditorError = null">
+          </mj-alert>
+        </div>
+      }
+
+      <div class="sk-editor-grid">
+        <section class="sk-card">
+          <h3 class="sk-section-title"><i class="fa-solid fa-align-left"></i> Rule Definition</h3>
+          <div class="sk-field">
+            <label for="sk-title-input">Title *</label>
+            <input
+              id="sk-title-input"
+              type="text"
+              class="mj-input sk-title-input"
+              maxlength="255"
+              placeholder="e.g. Active Member Definition"
+              [(ngModel)]="Form.Title" />
+          </div>
+          <div class="sk-field">
+            <label for="sk-body-textarea">Rule Body *</label>
+            <textarea
+              id="sk-body-textarea"
+              class="mj-textarea sk-body-textarea"
+              rows="8"
+              placeholder="State the exact business rule, filter condition, or metric formula..."
+              [(ngModel)]="Form.Body"></textarea>
+          </div>
+          <div class="sk-field">
+            <label for="sk-synonyms-input">Synonyms (comma-separated)</label>
+            <input
+              id="sk-synonyms-input"
+              type="text"
+              class="mj-input"
+              placeholder="e.g. active member, current member, dues-paying"
+              [(ngModel)]="Form.SynonymsText" />
+          </div>
+        </section>
+
+        <section class="sk-card">
+          <h3 class="sk-section-title"><i class="fa-solid fa-sliders"></i> Classification &amp; Scope</h3>
+          <div class="sk-field">
+            <label>Status</label>
+            <mj-dropdown
+              [Data]="StatusOptions"
+              TextField="Text"
+              ValueField="Value"
+              [ValuePrimitive]="true"
+              [(ngModel)]="Form.Status">
+            </mj-dropdown>
+          </div>
+          <div class="sk-field">
+            <label>Note Type</label>
+            <mj-dropdown
+              [Data]="NoteTypeOptions"
+              TextField="Text"
+              ValueField="Value"
+              [ValuePrimitive]="true"
+              [(ngModel)]="Form.NoteType">
+            </mj-dropdown>
+          </div>
+          @if (Form.NoteType === 'AgentBehavior') {
+            <div class="sk-field">
+              <label>Target Phase</label>
+              <mj-dropdown
+                [Data]="TargetPhaseOptions"
+                TextField="Text"
+                ValueField="Value"
+                [ValuePrimitive]="true"
+                [(ngModel)]="Form.TargetPhase">
+              </mj-dropdown>
+            </div>
+          }
+          <div class="sk-field sk-switch-row">
+            <mj-switch [(ngModel)]="Form.IsGlobalPin"></mj-switch>
+            <div>
+              <div class="sk-switch-title">Global Pin (Tier 1)</div>
+              <div class="sk-muted-copy">Always injected into prompts for every question. Reserve for true org-wide rules.</div>
+            </div>
+          </div>
+          <div class="sk-field">
+            <label>Verification Method</label>
+            <mj-dropdown
+              [Data]="VerificationOptions"
+              TextField="Text"
+              ValueField="Value"
+              [ValuePrimitive]="true"
+              [(ngModel)]="Form.VerificationMethod">
+            </mj-dropdown>
+          </div>
+          <div class="sk-field">
+            <label for="sk-verif-summary">Verification Summary</label>
+            <input
+              id="sk-verif-summary"
+              type="text"
+              class="mj-input"
+              placeholder="How this rule was verified..."
+              [(ngModel)]="Form.VerificationSummary" />
+          </div>
+          <div class="sk-field">
+            <label for="sk-proving-sql">Proving SQL</label>
+            <textarea
+              id="sk-proving-sql"
+              class="mj-textarea sk-mono"
+              rows="4"
+              placeholder="Optional read-only SQL verifying this rule..."
+              [(ngModel)]="Form.ProvingSQL"></textarea>
+          </div>
+        </section>
+
+        <section class="sk-card sk-card--full">
+          <div class="sk-card-header">
+            <h3 class="sk-section-title"><i class="fa-solid fa-link"></i> Entity &amp; Schema Links ({{ Form.Links.length }})</h3>
+            <button mjButton Variant="outline" Size="sm" type="button" (click)="AddLinkRow()">
+              <i class="fa-solid fa-plus"></i> Add Link
+            </button>
+          </div>
+          @if (Form.Links.length === 0) {
+            <p class="sk-muted-copy">No links added. Leave empty for an organization-wide rule, or link specific entities/schemas.</p>
+          } @else {
+            <div class="sk-link-editor-list">
+              @for (link of Form.Links; track $index) {
+                <div class="sk-link-editor-row">
+                  <mj-dropdown
+                    [Data]="LinkRoleOptions"
+                    TextField="Text"
+                    ValueField="Value"
+                    [ValuePrimitive]="true"
+                    [(ngModel)]="link.linkRole">
+                  </mj-dropdown>
+                  <input type="text" class="mj-input" placeholder="Entity Name" [(ngModel)]="link.entityName" />
+                  <input type="text" class="mj-input" placeholder="Schema Name" [(ngModel)]="link.schemaName" />
+                  <input type="text" class="mj-input" placeholder="Field Name" [(ngModel)]="link.fieldName" />
+                  <input type="text" class="mj-input" placeholder="Base View" [(ngModel)]="link.baseView" />
+                  <button
+                    mjButton
+                    Variant="icon"
+                    Size="sm"
+                    type="button"
+                    AriaLabel="Remove link"
+                    (click)="RemoveLinkRow($index)">
+                    <i class="fa-solid fa-trash"></i>
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        </section>
+      </div>
+    </mj-page-body>
+} @else {
+    <mj-page-header
+      Title="Skip Knowledge"
+      Icon="fa-solid fa-book-open"
+      Subtitle="Review AI-proposed discoveries and manage verified domain rules for Skip.">
+      <div meta>
+        @if (ActiveTabTotalCount > 0) {
+          <mj-stat-badge [Count]="VisibleCount" [Total]="ActiveTabTotalCount" Label="notes"></mj-stat-badge>
+        }
+        @if (ReviewQueueCount > 0) {
+          <mj-stat-badge
+            [Count]="ReviewQueueCount"
+            Label="pending review"
+            Variant="warning"
+            Icon="fa-solid fa-inbox">
+          </mj-stat-badge>
+        }
+        @if (GlobalPinCount > 0) {
+          <mj-stat-badge
+            [Count]="GlobalPinCount"
+            Label="global pins"
+            Variant="info"
+            Icon="fa-solid fa-thumbtack">
+          </mj-stat-badge>
+        }
+      </div>
+
+      <div actions>
+        <mj-refresh-button [Loading]="IsLoading" (Clicked)="LoadData()"></mj-refresh-button>
+        @if (IsSkipAdministrator) {
+          <button mjButton Variant="primary" type="button" (click)="OpenCreateEditor()">
+            <i class="fa-solid fa-plus"></i>
+            <span class="action-btn-label">New Note</span>
+          </button>
+        }
+      </div>
+
+      <div toolbar>
+        <mj-tab-nav [Tabs]="Tabs" [ActiveKey]="ActiveTab" (TabChange)="OnTabChange($event)"></mj-tab-nav>
+        <mj-page-search
+          Placeholder="Search title, body, synonyms, or entity..."
+          [Value]="SearchTerm"
+          (ValueChange)="OnSearchChange($event)">
+        </mj-page-search>
+      </div>
+    </mj-page-header>
+
+    <mj-page-body [Padding]="false" [Flex]="true">
+      @if (!IsLoading && !IsSkipAdministrator) {
+        <div class="sk-banner">
+          <mj-alert
+            Variant="warning"
+            Title="Skip Administrator Access Required"
+            Message="You need the Skip Administrator role to view and manage Skip Knowledge Notes.">
+          </mj-alert>
+        </div>
+      } @else {
+        @if (LoadError) {
+          <div class="sk-banner">
+            <mj-alert Variant="error" Title="Unable to Load Knowledge Notes" [Message]="LoadError" [Dismissible]="true" (Dismissed)="LoadError = null"></mj-alert>
+          </div>
+        }
+        @if (ActionError) {
+          <div class="sk-banner">
+            <mj-alert Variant="error" Title="Action Failed" [Message]="ActionError" [Dismissible]="true" (Dismissed)="ActionError = null"></mj-alert>
+          </div>
+        }
+        @if (ActionSuccess) {
+          <div class="sk-banner">
+            <mj-alert Variant="success" Title="Saved" [Message]="ActionSuccess" [Dismissible]="true" (Dismissed)="ActionSuccess = null"></mj-alert>
+          </div>
+        }
+
+        @if (IsLoading) {
+          <div class="sk-loading">
+            <mj-loading text="Loading Skip Knowledge..."></mj-loading>
+          </div>
+        } @else if (ActiveTab === 'legacy') {
+          <div class="sk-legacy-scroll">
+            <mj-alert
+              Variant="info"
+              Size="sm"
+              Title="Read-Only Legacy Archive"
+              Message="Legacy Notes (Skip.Note) are preserved for historical reference. Active retrieval uses structured Skip Knowledge Notes.">
+            </mj-alert>
+
+            @if (FilteredLegacyNotes.length === 0) {
+              <mj-empty-state
+                Icon="fa-solid fa-clock-rotate-left"
+                [Title]="SearchTerm ? 'No Matching Legacy Notes' : 'No Legacy Notes'"
+                [Message]="SearchTerm ? 'Try adjusting your search query.' : 'This organization has no legacy notes.'"
+                [Variant]="SearchTerm ? 'no-results' : 'empty'">
+              </mj-empty-state>
+            } @else {
+              <div class="sk-legacy-grid">
+                @for (legacy of FilteredLegacyNotes; track legacy.id) {
+                  <article class="sk-legacy-card">
+                    <div class="sk-pill-row">
+                      <span class="sk-chip sk-chip--type">{{ legacy.phase }}</span>
+                      <span class="sk-chip">{{ legacy.status }}</span>
+                      <span class="sk-chip">{{ legacy.source }}</span>
+                    </div>
+                    <pre class="sk-legacy-pre">{{ legacy.note }}</pre>
+                  </article>
+                }
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="sk-split">
+            <aside class="sk-list-pane">
+              @if (VisibleNotes.length === 0) {
+                <div class="sk-list-empty">
+                  <mj-empty-state
+                    [Icon]="SearchTerm ? 'fa-solid fa-filter-circle-xmark' : 'fa-solid fa-book-open'"
+                    [Title]="SearchTerm ? 'No Matching Notes' : 'No Notes Here Yet'"
+                    [Message]="SearchTerm ? 'No knowledge notes match your search.' : 'Notes created by admins or proposed by Skip Note Taker will appear here.'"
+                    [Variant]="SearchTerm ? 'no-results' : 'empty'"
+                    [ActionText]="SearchTerm ? 'Clear Search' : 'New Note'"
+                    [ActionIcon]="SearchTerm ? 'fa-solid fa-rotate-left' : 'fa-solid fa-plus'"
+                    Size="compact"
+                    (Action)="SearchTerm ? OnSearchChange('') : OpenCreateEditor()">
+                  </mj-empty-state>
+                </div>
+              } @else {
+                <div class="sk-note-list">
+                  @for (note of VisibleNotes; track note.id) {
+                    <div
+                      class="sk-note-card"
+                      [class.sk-note-card--selected]="SelectedNote?.id === note.id"
+                      [mjClickable]="note.title"
+                      (click)="SelectNote(note)">
+                      <div class="sk-pill-row">
+                        <span class="sk-chip sk-chip--type">{{ note.noteType }}</span>
+                        <span
+                          class="sk-chip"
+                          [class.sk-chip--success]="note.status === 'Approved'"
+                          [class.sk-chip--warning]="note.status === 'Candidate' || note.status === 'Proposed' || note.status === 'Deprecated'"
+                          [class.sk-chip--error]="note.status === 'Rejected'">
+                          {{ note.status }}
+                        </span>
+                        @if (note.isGlobalPin) {
+                          <span class="sk-chip sk-chip--brand"><i class="fa-solid fa-thumbtack"></i> Pin</span>
+                        }
+                        @if (note.status === 'Candidate') {
+                          <span class="sk-chip">Seen {{ note.seenCount }}&times;</span>
+                        }
+                      </div>
+                      <div class="sk-note-card-title">{{ note.title }}</div>
+                      <div class="sk-note-card-preview">{{ note.body }}</div>
+                      <div class="sk-note-card-footer">
+                        <span><i class="fa-solid fa-link"></i> {{ LinksForNote(note.id).length }}</span>
+                        <span><i class="fa-solid fa-cubes"></i> {{ ImpactedForNote(note.id).length }}</span>
+                        @if (note.verificationMethod === 'Query' || note.verificationMethod === 'Reconcile') {
+                          <span class="sk-verified-tag"><i class="fa-solid fa-shield-check"></i> {{ note.verificationMethod }}</span>
+                        }
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+            </aside>
+
+            <section class="sk-detail-pane">
+              @if (!SelectedNote) {
+                <div class="sk-detail-empty">
+                  <mj-empty-state
+                    Icon="fa-solid fa-book-open"
+                    Title="Select a Knowledge Note"
+                    Message="Choose a note from the list to inspect its rule body, entity links, verification receipt, lineage, and impacted components.">
+                  </mj-empty-state>
+                </div>
+              } @else {
+                <div class="sk-detail">
+                  <header class="sk-detail-header">
+                    <div class="sk-detail-identity">
+                      <div class="sk-pill-row">
+                        <span class="sk-chip sk-chip--type">{{ SelectedNote.noteType }}</span>
+                        <span
+                          class="sk-chip"
+                          [class.sk-chip--success]="SelectedNote.status === 'Approved'"
+                          [class.sk-chip--warning]="SelectedNote.status === 'Candidate' || SelectedNote.status === 'Proposed' || SelectedNote.status === 'Deprecated'"
+                          [class.sk-chip--error]="SelectedNote.status === 'Rejected'">
+                          {{ SelectedNote.status }}
+                        </span>
+                        @if (SelectedNote.targetPhase) {
+                          <span class="sk-chip">Phase: {{ SelectedNote.targetPhase }}</span>
+                        }
+                        @if (SelectedNote.isGlobalPin) {
+                          <span class="sk-chip sk-chip--brand"><i class="fa-solid fa-thumbtack"></i> Global Pin</span>
+                        }
+                        <span class="sk-chip"><i class="fa-solid fa-shield-check"></i> {{ SelectedNote.verificationMethod }}</span>
+                      </div>
+                      <h2 class="sk-detail-title">{{ SelectedNote.title }}</h2>
+                    </div>
+
+                    <div class="sk-detail-actions">
+                      @if (SelectedNote.status === 'Candidate' || SelectedNote.status === 'Proposed') {
+                        <button mjButton Variant="primary" Size="sm" type="button" [disabled]="IsSaving" (click)="ChangeStatus(SelectedNote, 'Approved')">
+                          <i class="fa-solid fa-check"></i> Approve
+                        </button>
+                        <button mjButton Variant="danger" Size="sm" type="button" [disabled]="IsSaving" (click)="ChangeStatus(SelectedNote, 'Rejected')">
+                          <i class="fa-solid fa-xmark"></i> Reject
+                        </button>
+                      } @else if (SelectedNote.status === 'Approved') {
+                        <button mjButton Variant="outline" Size="sm" type="button" [disabled]="IsSaving" (click)="ChangeStatus(SelectedNote, 'Deprecated')">
+                          <i class="fa-solid fa-box-archive"></i> Deprecate
+                        </button>
+                      } @else {
+                        <button mjButton Variant="outline" Size="sm" type="button" [disabled]="IsSaving" (click)="ChangeStatus(SelectedNote, 'Approved')">
+                          <i class="fa-solid fa-rotate-left"></i> Restore
+                        </button>
+                      }
+                      <button mjButton Variant="secondary" Size="sm" type="button" [disabled]="IsSaving" (click)="OpenEditEditor(SelectedNote)">
+                        <i class="fa-solid fa-pen"></i> Edit
+                      </button>
+                      <button
+                        mjButton
+                        Variant="icon"
+                        Size="sm"
+                        type="button"
+                        AriaLabel="Delete note"
+                        [disabled]="IsSaving"
+                        (click)="DeleteNote(SelectedNote)">
+                        <i class="fa-solid fa-trash"></i>
+                      </button>
+                    </div>
+                  </header>
+
+                  <section class="sk-meta-grid">
+                    @if (SelectedNote.approvedByEmail) {
+                      <div class="sk-meta-item">
+                        <span class="sk-meta-label">Approved By</span>
+                        <span class="sk-meta-value">{{ SelectedNote.approvedByEmail }}</span>
+                      </div>
+                    }
+                    @if (SelectedNote.approvedAt) {
+                      <div class="sk-meta-item">
+                        <span class="sk-meta-label">Approved On</span>
+                        <span class="sk-meta-value">{{ FormatDate(SelectedNote.approvedAt) }}</span>
+                      </div>
+                    }
+                    @if (SelectedNote.proposedByEmail) {
+                      <div class="sk-meta-item">
+                        <span class="sk-meta-label">Proposed By</span>
+                        <span class="sk-meta-value">{{ SelectedNote.proposedByEmail }}</span>
+                      </div>
+                    }
+                    @if (SelectedNote.updatedAt) {
+                      <div class="sk-meta-item">
+                        <span class="sk-meta-label">Last Updated</span>
+                        <span class="sk-meta-value">{{ FormatDate(SelectedNote.updatedAt) }}</span>
+                      </div>
+                    }
+                  </section>
+
+                  <section class="sk-card">
+                    <h3 class="sk-section-title"><i class="fa-solid fa-align-left"></i> Rule Body</h3>
+                    <div class="sk-body-content">{{ SelectedNote.body }}</div>
+                    @if (SelectedNote.synonyms.length > 0) {
+                      <div class="sk-synonyms">
+                        <span class="sk-meta-label">Synonyms:</span>
+                        @for (syn of SelectedNote.synonyms; track syn) {
+                          <span class="sk-chip">{{ syn }}</span>
+                        }
+                      </div>
+                    }
+                  </section>
+
+                  <section class="sk-card">
+                    <h3 class="sk-section-title"><i class="fa-solid fa-link"></i> Entity &amp; Schema Links ({{ LinksForNote(SelectedNote.id).length }})</h3>
+                    @if (LinksForNote(SelectedNote.id).length === 0) {
+                      <p class="sk-muted-copy">Organization-wide rule (no specific entity or schema links).</p>
+                    } @else {
+                      <div class="sk-link-list">
+                        @for (link of LinksForNote(SelectedNote.id); track link.id) {
+                          <div class="sk-link-row">
+                            <span
+                              class="sk-chip"
+                              [class.sk-chip--error]="link.linkRole === 'Avoid'"
+                              [class.sk-chip--brand]="link.linkRole === 'PreferredOver'"
+                              [class.sk-chip--type]="link.linkRole === 'AppliesTo'">
+                              {{ link.linkRole }}
+                            </span>
+                            <span class="sk-link-target">{{ FormatLink(link) }}</span>
+                          </div>
+                        }
+                      </div>
+                    }
+                  </section>
+
+                  @if (SelectedNote.verificationSummary || SelectedNote.provingSQL || SelectedNote.groundTruthQueryName) {
+                    <section class="sk-card">
+                      <div class="sk-card-header">
+                        <h3 class="sk-section-title"><i class="fa-solid fa-flask-vial"></i> Verification &amp; Ground Truth</h3>
+                        @if (SelectedNote.provingSQL) {
+                          <button mjButton Variant="flat" Size="sm" type="button" (click)="CopyProvingSQL(SelectedNote.provingSQL)">
+                            <i class="fa-regular fa-copy"></i> Copy SQL
+                          </button>
+                        }
+                      </div>
+                      @if (SelectedNote.verificationSummary) {
+                        <p class="sk-verification-summary">{{ SelectedNote.verificationSummary }}</p>
+                      }
+                      @if (SelectedNote.provingSQL) {
+                        <pre class="sk-code-block">{{ SelectedNote.provingSQL }}</pre>
+                      }
+                      @if (SelectedNote.groundTruthQueryName) {
+                        <div class="sk-gt-row">
+                          <i class="fa-solid fa-circle-check"></i>
+                          <span>Linked Ground Truth Query:</span>
+                          <strong>{{ SelectedNote.groundTruthQueryCategoryPath }}/{{ SelectedNote.groundTruthQueryName }}</strong>
+                        </div>
+                      }
+                    </section>
+                  }
+
+                  <div class="sk-bottom-grid">
+                    <section class="sk-card">
+                      <h3 class="sk-section-title"><i class="fa-solid fa-code-branch"></i> Lineage History ({{ LineageForNote(SelectedNote.id).length }})</h3>
+                      @if (LineageForNote(SelectedNote.id).length === 0) {
+                        <p class="sk-muted-copy">No supersede, split, or merge lineage records.</p>
+                      } @else {
+                        <div class="sk-lineage-list">
+                          @for (lin of LineageForNote(SelectedNote.id); track lin.id) {
+                            <div class="sk-lineage-item">
+                              <span class="sk-chip">{{ lin.relationshipType }}</span>
+                              <button mjButton Variant="flat" Size="sm" type="button" (click)="SelectNoteByID(lin.sourceNoteID)">
+                                {{ NoteTitleByID(lin.sourceNoteID) }}
+                              </button>
+                              <i class="fa-solid fa-arrow-right sk-muted-copy"></i>
+                              <button mjButton Variant="flat" Size="sm" type="button" (click)="SelectNoteByID(lin.targetNoteID)">
+                                {{ NoteTitleByID(lin.targetNoteID) }}
+                              </button>
+                            </div>
+                          }
+                        </div>
+                      }
+                    </section>
+
+                    <section class="sk-card">
+                      <h3 class="sk-section-title"><i class="fa-solid fa-cubes"></i> Impacted Components ({{ ImpactedForNote(SelectedNote.id).length }})</h3>
+                      @if (ImpactedForNote(SelectedNote.id).length === 0) {
+                        <p class="sk-muted-copy">No saved component versions reference this note.</p>
+                      } @else {
+                        <div class="sk-component-list">
+                          @for (comp of ImpactedForNote(SelectedNote.id); track comp.id) {
+                            <div class="sk-component-item">
+                              <code class="sk-mono">{{ comp.userComponentVersionID }}</code>
+                              <span class="sk-chip">{{ comp.source }}</span>
+                            </div>
+                          }
+                        </div>
+                      }
+                    </section>
+                  </div>
+                </div>
+              }
+            </section>
+          </div>
+        }
+      }
+    </mj-page-body>
+}
+</mj-page-layout>

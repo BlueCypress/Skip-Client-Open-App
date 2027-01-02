@@ -17,6 +17,7 @@ import {
     SkipAdminAPIKeysResourceComponent,
     SkipAdminCredentialsResourceComponent,
     SkipAdminDataAccessResourceComponent,
+    SkipAdminKnowledgeResourceComponent,
     SkipAdminMembersResourceComponent,
     SkipAdminQueriesResourceComponent,
     SkipAdminSettingsResourceComponent,
@@ -47,11 +48,11 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
             expect(FindSkipAdminTab(tab.DriverClass)).toEqual(tab);
         }
         const v10Migration = readFileSync(
-            resolve(import.meta.dirname, '../../../../migrations/V202612290100__skip_callback_auth_provider_and_admin_nav.sql'),
+            resolve(import.meta.dirname, '../../../../migrations/V202701012230__skip_admin_knowledge_notes_tab.sql'),
             'utf8',
         );
         const v10PgMigration = readFileSync(
-            resolve(import.meta.dirname, '../../../../migrations-pg/V202612290100__skip_callback_auth_provider_and_admin_nav.pg.sql'),
+            resolve(import.meta.dirname, '../../../../migrations-pg/V202701012230__skip_admin_knowledge_notes_tab.pg.sql'),
             'utf8',
         );
         for (const tab of SKIP_ADMIN_NAV_TABS) {
@@ -61,6 +62,9 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
             expect(FindSkipAdminTab(tab.DriverClass)).toEqual(tab);
         }
         expect(() => registerSkipAdmin()).not.toThrow();
+        expect(MJGlobal.Instance.ClassFactory.GetRegistration(BaseResourceComponent, 'SkipAdminKnowledgeResource')?.SubClass).toBe(
+            SkipAdminKnowledgeResourceComponent,
+        );
     });
 
     it('detects Skip Administrator role by stable RoleID (with name fallback) and rejects non-admin users', () => {
@@ -124,7 +128,7 @@ describe('@askskip/ng-client — Skip Admin groundwork (#64)', () => {
         const adminDir = resolve(import.meta.dirname, '../../src/admin');
         const files = readdirSync(adminDir, { recursive: true, encoding: 'utf8' });
         const templates = files.filter((file) => file.endsWith('-resource.component.html'));
-        expect(templates).toHaveLength(8);
+        expect(templates).toHaveLength(9);
         for (const template of templates) {
             const html = readFileSync(resolve(adminDir, template), 'utf8');
             expect(html.trimStart().startsWith('<mj-page-layout>')).toBe(true);

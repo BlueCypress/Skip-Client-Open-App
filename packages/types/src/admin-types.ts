@@ -316,3 +316,157 @@ export interface SkipAdminRevokeAPIKeyResponse {
     revoked: boolean;
     expiresAt: string | null;
 }
+
+// ── Knowledge Notes (`/admin/v1/knowledge-notes`) ───────────────────────────
+
+export type SkipAdminKnowledgeNoteType =
+    | 'Domain'
+    | 'Metric'
+    | 'Policy'
+    | 'Term'
+    | 'Process'
+    | 'Role'
+    | 'AgentBehavior';
+
+export type SkipAdminKnowledgeTargetPhase = 'Requirements' | 'Data' | 'Design' | 'Code';
+
+export type SkipAdminKnowledgeNoteStatus =
+    | 'Candidate'
+    | 'Proposed'
+    | 'Approved'
+    | 'Deprecated'
+    | 'Rejected';
+
+export type SkipAdminKnowledgeVerificationMethod = 'Manual' | 'Query' | 'Reconcile' | 'None';
+
+export type SkipAdminKnowledgeLinkRole = 'AppliesTo' | 'Avoid' | 'PreferredOver';
+
+export type SkipAdminKnowledgeLineageType = 'Supersedes' | 'SplitFrom' | 'MergedInto' | 'Refines';
+
+export interface SkipAdminKnowledgeNoteItem {
+    id: string;
+    organizationID: string;
+    title: string;
+    body: string;
+    noteType: SkipAdminKnowledgeNoteType;
+    targetPhase: SkipAdminKnowledgeTargetPhase | null;
+    status: SkipAdminKnowledgeNoteStatus;
+    isGlobalPin: boolean;
+    synonyms: string[];
+    verificationMethod: SkipAdminKnowledgeVerificationMethod;
+    verificationSummary: string | null;
+    provingSQL: string | null;
+    groundTruthQueryCategoryPath: string | null;
+    groundTruthQueryName: string | null;
+    effectiveFrom: string | null;
+    effectiveTo: string | null;
+    claimHash: string;
+    seenCount: number;
+    proposedByEmail: string | null;
+    approvedByEmail: string | null;
+    approvedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface SkipAdminKnowledgeLinkItem {
+    id: string;
+    knowledgeNoteID: string;
+    linkRole: SkipAdminKnowledgeLinkRole;
+    entityName: string | null;
+    schemaName: string | null;
+    fieldName: string | null;
+    baseView: string | null;
+}
+
+export interface SkipAdminKnowledgeLinkDraft {
+    id?: string;
+    linkRole: SkipAdminKnowledgeLinkRole;
+    entityName: string;
+    schemaName: string;
+    fieldName: string;
+    baseView: string;
+}
+
+export interface SkipAdminKnowledgeLineageItem {
+    id: string;
+    sourceNoteID: string;
+    targetNoteID: string;
+    relationshipType: SkipAdminKnowledgeLineageType;
+    createdAt: string;
+}
+
+export interface SkipAdminImpactedComponentItem {
+    id: string;
+    knowledgeNoteID: string;
+    userComponentVersionID: string;
+    source: string;
+    createdAt: string;
+}
+
+export interface SkipAdminLegacyNoteItem {
+    id: string;
+    organizationID: string;
+    phase: string;
+    status: string;
+    source: string;
+    note: string;
+    updatedAt: string;
+}
+
+export interface SkipAdminKnowledgeSnapshotResponse {
+    notes: SkipAdminKnowledgeNoteItem[];
+    links: SkipAdminKnowledgeLinkItem[];
+    lineages: SkipAdminKnowledgeLineageItem[];
+    impacted: SkipAdminImpactedComponentItem[];
+    legacyNotes: SkipAdminLegacyNoteItem[];
+}
+
+export interface SkipAdminSaveKnowledgeNoteRequest {
+    actingUser: SkipAdminActingUser;
+    title: string;
+    body: string;
+    noteType: SkipAdminKnowledgeNoteType;
+    targetPhase: SkipAdminKnowledgeTargetPhase | null;
+    status: SkipAdminKnowledgeNoteStatus;
+    isGlobalPin: boolean;
+    synonyms: string[];
+    verificationMethod: SkipAdminKnowledgeVerificationMethod;
+    verificationSummary: string | null;
+    provingSQL: string | null;
+    groundTruthQueryCategoryPath: string | null;
+    groundTruthQueryName: string | null;
+    effectiveFrom: string | null;
+    effectiveTo: string | null;
+    links: SkipAdminKnowledgeLinkDraft[];
+    /** Set true after the user confirms saving a rule whose claim matches a previously Rejected note. */
+    forceCreateRejected?: boolean;
+    expectedUpdatedAt?: string | null;
+}
+
+export interface SkipAdminSaveKnowledgeNoteResponse {
+    noteID: string;
+    deprecatedNoteIDs: string[];
+    snapshot: SkipAdminKnowledgeSnapshotResponse;
+}
+
+export interface SkipAdminChangeKnowledgeNoteStatusRequest {
+    actingUser: SkipAdminActingUser;
+    nextStatus: SkipAdminKnowledgeNoteStatus;
+}
+
+export interface SkipAdminChangeKnowledgeNoteStatusResponse {
+    noteID: string;
+    status: SkipAdminKnowledgeNoteStatus;
+    deprecatedNoteIDs: string[];
+    snapshot: SkipAdminKnowledgeSnapshotResponse;
+}
+
+export interface SkipAdminDeleteKnowledgeNoteRequest {
+    actingUser: SkipAdminActingUser;
+}
+
+export interface SkipAdminDeleteKnowledgeNoteResponse {
+    deleted: boolean;
+    snapshot: SkipAdminKnowledgeSnapshotResponse;
+}

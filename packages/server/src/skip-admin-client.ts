@@ -19,10 +19,15 @@ import {
     SkipErrorCode,
     type SkipAdminAIConfigurationResponse,
     type SkipAdminActingUser,
+    type SkipAdminChangeKnowledgeNoteStatusRequest,
+    type SkipAdminChangeKnowledgeNoteStatusResponse,
     type SkipAdminCreateAPIKeyRequest,
     type SkipAdminCreateAPIKeyResponse,
     type SkipAdminDeactivateMemberResponse,
     type SkipAdminDeleteCredentialRequest,
+    type SkipAdminDeleteKnowledgeNoteRequest,
+    type SkipAdminDeleteKnowledgeNoteResponse,
+    type SkipAdminKnowledgeSnapshotResponse,
     type SkipAdminListAPIKeysResponse,
     type SkipAdminListCredentialsResponse,
     type SkipAdminListMembersResponse,
@@ -30,6 +35,8 @@ import {
     type SkipAdminReconcileResponse,
     type SkipAdminRevokeAPIKeyRequest,
     type SkipAdminRevokeAPIKeyResponse,
+    type SkipAdminSaveKnowledgeNoteRequest,
+    type SkipAdminSaveKnowledgeNoteResponse,
     type SkipAdminSetAdministratorResponse,
     type SkipAdminUpdateAIConfigurationRequest,
     type SkipAdminUpsertCredentialRequest,
@@ -42,17 +49,19 @@ import { AssertSafeSkipURL } from './skip-url-guard.js';
 export class SkipAdminAPIError extends Error {
     public readonly StatusCode: number;
     public readonly Code?: string;
+    public readonly Details?: Record<string, unknown>;
 
-    constructor(message: string, statusCode: number, code?: string) {
+    constructor(message: string, statusCode: number, code?: string, details?: Record<string, unknown>) {
         super(message);
         this.name = 'SkipAdminAPIError';
         this.StatusCode = statusCode;
         this.Code = code;
+        this.Details = details;
     }
 }
 
 export interface SkipAdminRequestOptions {
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     path: string;
     body?: unknown;
     actingUser?: SkipAdminActingUser;
@@ -144,14 +153,14 @@ async function sendOnce<TResponse>(
             const msg = typeof parsed?.['message'] === 'string' && parsed['message'].trim()
                 ? parsed['message']
                 : 'This was changed elsewhere. Reload to see the latest.';
-            throw new SkipAdminAPIError(msg, 409, code);
+            throw new SkipAdminAPIError(msg, 409, code, parsed ?? undefined);
         }
         const message = typeof parsed?.['message'] === 'string' && parsed['message'].trim()
             ? parsed['message']
             : typeof parsed?.['error'] === 'string' && parsed['error'].trim()
                 ? parsed['error']
                 : `Skip Admin API returned HTTP ${response.status}${rawText ? `: ${rawText.slice(0, 200)}` : ''}`;
-        throw new SkipAdminAPIError(message, response.status, code);
+        throw new SkipAdminAPIError(message, response.status, code, parsed ?? undefined);
     }
 
     return (parsed ?? ({} as Record<string, unknown>)) as TResponse;
@@ -332,5 +341,72 @@ export function AdminRevokeAPIKey(
         actingUser: body.actingUser,
         systemUser,
         apiKeyOverride,
+    });
+}
+
+export function AdminListKnowledgeNotes(
+    actingUser: SkipAdminActingUser,
+    systemUser?: UserInfo,
+): Promise<SkipAdminKnowledgeSnapshotResponse> {
+    return CallSkipAdminAPI({
+        method: 'GET',
+        path: '/knowledge-notes',
+        actingUser,
+        systemUser,
+    });
+}
+
+export function AdminCreateKnowledgeNote(
+    body: SkipAdminSaveKnowledgeNoteRequest,
+    systemUser?: UserInfo,
+): Promise<SkipAdminSaveKnowledgeNoteResponse> {
+    return CallSkipAdminAPI({
+        method: 'POST',
+        path: '/knowledge-notes',
+        body,
+        actingUser: body.actingUser,
+        systemUser,
+    });
+}
+
+export function AdminUpdateKnowledgeNote(
+    noteID: string,
+    body: SkipAdminSaveKnowledgeNoteRequest,
+    systemUser?: UserInfo,
+): Promise<SkipAdminSaveKnowledgeNoteResponse> {
+    return CallSkipAdminAPI({
+        method: 'PUT',
+        path: `/knowledge-notes/${encodeURIComponent(noteID)}`,
+        body,
+        actingUser: body.actingUser,
+        systemUser,
+    });
+}
+
+export function AdminChangeKnowledgeNoteStatus(
+    noteID: string,
+    body: SkipAdminChangeKnowledgeNoteStatusRequest,
+    systemUser?: UserInfo,
+): Promise<SkipAdminChangeKnowledgeNoteStatusResponse> {
+    return CallSkipAdminAPI({
+        method: 'PATCH',
+        path: `/knowledge-notes/${encodeURIComponent(noteID)}/status`,
+        body,
+        actingUser: body.actingUser,
+        systemUser,
+    });
+}
+
+export function AdminDeleteKnowledgeNote(
+    noteID: string,
+    body: SkipAdminDeleteKnowledgeNoteRequest,
+    systemUser?: UserInfo,
+): Promise<SkipAdminDeleteKnowledgeNoteResponse> {
+    return CallSkipAdminAPI({
+        method: 'DELETE',
+        path: `/knowledge-notes/${encodeURIComponent(noteID)}`,
+        body,
+        actingUser: body.actingUser,
+        systemUser,
     });
 }
