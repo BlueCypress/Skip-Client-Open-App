@@ -115,6 +115,10 @@ export function CreateSkipCallbackPreAuthMiddleware(): RequestHandler {
         }
 
         const grantedScopes = await resolveGrantedCallbackScopes(keyResult.APIKeyHash, systemUser);
+        // Stamp x-session-id from the verified JWT sessionId claim so MJServer's
+        // CreateUnifiedAuthMiddleware populates userPayload.sessionId with the
+        // `askskip-callback:` prefix required by IsVerifiedSkipUserCallbackCaller.
+        req.headers['x-session-id'] = String(decoded.payload['sessionId']);
         RunWithSkipCallbackContext(
             {
                 IsSkipCallback: true,

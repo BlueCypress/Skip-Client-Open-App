@@ -239,18 +239,21 @@ describe('CreateSkipCallbackPreAuthMiddleware & GraphQL root-field gate (`C3`, `
         expect(resBoth.statusCode).toBe(401);
 
         // 5. Valid POST /graphql with valid token + x-skip-callback-key -> calls next() inside callback context
+        //    and stamps x-session-id from the verified JWT sessionId claim so MJServer sets userPayload.sessionId.
         const resOk = mockRes();
+        const reqOk = {
+            method: 'POST',
+            path: '/graphql',
+            headers: { authorization: `Bearer ${validToken}`, [SKIP_CALLBACK_KEY_HEADER]: 'mj_sk_valid' } as Record<string, string>,
+        } as unknown as Request;
         const nextOk = vi.fn();
         await mw(
-            {
-                method: 'POST',
-                path: '/graphql',
-                headers: { authorization: `Bearer ${validToken}`, [SKIP_CALLBACK_KEY_HEADER]: 'mj_sk_valid' },
-            } as unknown as Request,
+            reqOk,
             resOk,
             nextOk,
         );
         expect(nextOk).toHaveBeenCalledTimes(1);
+        expect(String(reqOk.headers['x-session-id'] ?? '')).toMatch(/^askskip-callback:/);
     });
 
     it('enforces root-field allowlist even when operationName lies or fragments are used, and blocks WebSocket callbacks', async () => {
