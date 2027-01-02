@@ -39,7 +39,7 @@ import {
 } from '@askskip/types';
 import { LoadSkipClientSettings } from '../skip-settings.js';
 import { FindSkipServiceUser } from '../skip-service-user.js';
-import { RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
+import { IsSkipServiceKeyCaller, RefuseUnlessSkipCallerOrAdmin } from '../skip-caller-guard.js';
 import { EntityProfileService } from './entity-profile/entityProfileService.js';
 import { GetFieldsExcludedFromSkipCatalog, IsEntityAllowedInSkipCatalog } from '../entity-catalog-rules.js';
 
@@ -99,7 +99,8 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
                 );
             }
             const entity = new Metadata().EntityByName(input.EntityName);
-            const refusal = refusalFor(entity, input.EntityName, user);
+            const isServiceKey = IsSkipServiceKeyCaller(context.userPayload);
+            const refusal = refusalFor(entity, input.EntityName, user, isServiceKey);
             if (refusal) return refusal;
             if (!(await IsEntityAllowedInSkipCatalog(entity!))) {
                 return unavailable('not-authorized', `Entity "${input.EntityName}" is excluded from the Skip entity catalog.`);
@@ -121,9 +122,16 @@ export class ProfileEntityFieldsResolver extends ResolverBase {
     }
 }
 
-function refusalFor(entity: EntityInfo | undefined, name: string, user: AppContext['userPayload']['userRecord']): ProfileEntityFieldsResult | null {
+function refusalFor(
+    entity: EntityInfo | undefined,
+    name: string,
+    user: AppContext['userPayload']['userRecord'],
+    isServiceKey: boolean,
+): ProfileEntityFieldsResult | null {
     if (!entity) return unavailable('not-found', `Entity "${name}" was not found.`);
-    if (!entity.GetUserPermisions(user).CanRead) return unavailable('not-authorized', `The key's user cannot read "${name}".`);
+    if (!isServiceKey && !entity.GetUserPermisions(user).CanRead) {
+        return unavailable('not-authorized', `The key's user cannot read "${name}".`);
+    }
     if (entity.VirtualEntity || !entity.BaseTable || !entity.BaseView) return unavailable('no-base-table', `"${name}" has no base table and view to profile.`);
     return null;
 }

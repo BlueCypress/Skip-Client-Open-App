@@ -1,0 +1,121 @@
+<mj-page-layout>
+  <mj-page-header
+    Title="Skip Organization Members"
+    Icon="fa-solid fa-users"
+    Subtitle="Live organization members from Skip Brain. Client users with the Skip Administrator role are organization Admins; portal-added members and Owners are read-only here."
+  >
+    @if (IsSkipAdministrator) {
+      <div actions>
+        <mj-refresh-button [Loading]="IsLoading" [Disabled]="IsSaving" (Clicked)="LoadData()" />
+      </div>
+    }
+  </mj-page-header>
+
+  <mj-page-body>
+    <div class="skip-admin-content">
+      @if (IsLoading) {
+        <div class="skip-admin-loading" role="status" aria-live="polite">
+          <mj-loading text="Loading organization members…" size="medium" />
+        </div>
+      } @else if (!IsSkipAdministrator) {
+        <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+          <i class="fa-solid fa-lock"></i>
+          <div>
+            <strong>Access denied.</strong>
+            Skip Admin is restricted to users with the <code>Skip Administrator</code> role.
+          </div>
+        </div>
+      } @else if (LoadError) {
+        <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <div><strong>Could not load organization members.</strong> {{ LoadError }}</div>
+        </div>
+      } @else {
+        @if (SaveError) {
+          <div class="skip-admin-banner skip-admin-banner-error" role="alert">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <div><strong>Update failed.</strong> {{ SaveError }}</div>
+          </div>
+        }
+        @if (SaveSuccess) {
+          <div class="skip-admin-banner skip-admin-banner-success" role="status">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>{{ SaveSuccess }}</span>
+          </div>
+        }
+
+        @if (AddableLocalUsers.length > 0) {
+          <section class="skip-admin-card">
+            <h2 class="skip-admin-card-title">Grant Skip Administrator</h2>
+            <p class="skip-admin-muted skip-admin-section-desc">
+              Assigning <code>Skip Administrator</code> to an active MemberJunction user grants Skip Admin access
+              here and syncs them as an organization Admin in Skip Brain immediately.
+            </p>
+            <div class="skip-admin-promote-list">
+              @for (candidate of AddableLocalUsers; track candidate.UserID) {
+                <div class="skip-admin-candidate-row">
+                  <div>
+                    <span class="skip-admin-strong">{{ candidate.Name }}</span>
+                    <span class="skip-admin-muted"> ({{ candidate.Email }})</span>
+                  </div>
+                  <button
+                    mjButton
+                    size="sm"
+                    variant="outline"
+                    [disabled]="IsSaving"
+                    (click)="SelectedUserIDToPromote = candidate.UserID; PromoteSelectedLocalUser()"
+                  >
+                    Make Skip Administrator
+                  </button>
+                </div>
+              }
+            </div>
+          </section>
+        }
+
+        <section class="skip-admin-card">
+          <h2 class="skip-admin-card-title">Organization Members ({{ Members.length }})</h2>
+          <table class="skip-admin-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Role</th>
+                <th>Source</th>
+                <th>Last Seen</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (member of Members; track member.PersonID) {
+                <tr>
+                  <td>
+                    <div class="skip-admin-strong">{{ member.Name }}</div>
+                    <div class="skip-admin-muted">{{ member.Email }}</div>
+                  </td>
+                  <td>
+                    <span class="skip-admin-badge">{{ member.Role }}</span>
+                  </td>
+                  <td class="skip-admin-muted">{{ DescribeSource(member) }}</td>
+                  <td>{{ member.LastSeenAt ? (member.LastSeenAt | date:'short') : '&mdash;' }}</td>
+                  <td class="skip-admin-col-action">
+                    @if (CanToggleAdmin(member)) {
+                      <button
+                        mjButton
+                        size="sm"
+                        [variant]="member.LocalIsSkipAdministrator ? 'danger' : 'outline'"
+                        [disabled]="IsSaving"
+                        (click)="ToggleMemberAdmin(member)"
+                      >
+                        {{ member.LocalIsSkipAdministrator ? 'Remove Admin' : 'Make Admin' }}
+                      </button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      }
+    </div>
+  </mj-page-body>
+</mj-page-layout>

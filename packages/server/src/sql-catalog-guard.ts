@@ -65,7 +65,9 @@ import {
     type WholeRowConstruct,
     type WholeRowKind,
 } from '@memberjunction/sql-parser';
+import { RegisterClass, UUIDsEqual } from '@memberjunction/global';
 import { getSkipConfig, type SkipEntitiesToSendConfig } from '@askskip/core';
+import { SKIP_CALLBACK_SESSION_PREFIX } from '@askskip/types';
 import {
     EvaluateEntityInclusion,
     EvaluateFieldInclusion,
@@ -79,6 +81,7 @@ import {
     RunAsInternalSkipConfigRead,
     RunAsSkipRunViewRequest,
 } from './internal-skip-read-context.js';
+import { GetSkipCallbackContext, IsUserTokenSkipCallback } from './skip-callback-context.js';
 import { FindSkipServiceUser, SKIP_SERVICE_EMAIL } from './skip-service-user.js';
 
 export interface EntityCatalogAccessInfo {
@@ -214,6 +217,31 @@ const SKIP_ALLOWED_OTHER_QUERY_FIELDS = new Set([
     'GetSkipArtifactContent',
     'CheckEntityPermissionsSystemUser',
     'CurrentUser',
+]);
+
+/** Exact GraphQL `Query` root fields permitted on an `askskip-callback` user-token request (§3.3.4, §3.5). */
+export const USER_CALLBACK_ALLOWED_QUERY_FIELDS: ReadonlySet<string> = new Set([
+    'RunDynamicView',
+    'RunViewByName',
+    'RunViewByID',
+    'RunViews',
+    'RunViewsWithCacheCheck',
+    'GetQueryData',
+    'GetQueryDataByName',
+    'RunQueries',
+    'RunQueriesWithCacheCheck',
+    'TestQuerySQL',
+    'TestAndProfileQuerySQL',
+    'TestQuerySQLBatch',
+    'GetSkipArtifactContent',
+]);
+
+/** Exact GraphQL `Mutation` root fields permitted on an `askskip-callback` user-token request (`RemoteMJUtilities` search/AI helpers). */
+export const USER_CALLBACK_ALLOWED_MUTATION_FIELDS: ReadonlySet<string> = new Set([
+    'SearchKnowledge',
+    'PreviewSearch',
+    'ExecuteSimplePrompt',
+    'EmbedText',
 ]);
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -935,7 +963,12 @@ export const SKIP_QUERY_METADATA_ENTITIES: ReadonlySet<string> = new Set(['mj: q
 function queryMetadataExemption(
     entityName: string | null | undefined,
     index: CatalogExclusionIndex,
+    contextUser: UserInfo | undefined,
 ): SQLCatalogValidationOptions {
+    // Only the Skip Service Account (save-recovery check) gets the MJ: Queries exemption, never user-token callbacks.
+    if (!contextUser || !IsSkipServiceUser(contextUser)) {
+        return {};
+    }
     const entity = entityName ? index.ByEntityName.get(entityName.trim().toLowerCase()) : undefined;
     if (
         !entity ||
@@ -949,11 +982,17 @@ function queryMetadataExemption(
 }
 
 /**
- * Whether `PreRunView`/`PostRunView` enforce for this read: the Skip Service Account, inside one of
- * its GraphQL RunView requests ({@link RunAsSkipRunViewRequest}), and not an internal config read.
+ * Whether `PreRunView`/`PostRunView` enforce for this read: the Skip Service Account or a user-token
+ * Skip callback, inside one of its GraphQL RunView requests ({@link RunAsSkipRunViewRequest}), and not
+ * an internal config read.
  */
 function isEnforcedSkipRunView(contextUser: UserInfo | undefined): contextUser is UserInfo {
-    return Boolean(contextUser) && IsSkipServiceUser(contextUser) && IsSkipRunViewRequest() && !IsInternalSkipConfigRead();
+    return (
+        Boolean(contextUser) &&
+        (IsSkipServiceUser(contextUser) || IsUserTokenSkipCallback()) &&
+        IsSkipRunViewRequest() &&
+        !IsInternalSkipConfigRead()
+    );
 }
 
 async function loadExclusionIndexForRunView(): Promise<CatalogExclusionIndex> {
@@ -990,7 +1029,7 @@ export async function EnforceSkipRunViewCatalogRules(
         toRunViewGuardInput(params, entityName),
         index,
         dialect,
-        queryMetadataExemption(entityName, index),
+        queryMetadataExemption(entityName, index, contextUser),
     );
     if (!res.Allowed) {
         throw new Error(res.ErrorMessage || 'RunView blocked by Skip Data Access exclusion rules.');
@@ -1227,7 +1266,7 @@ export function CreateSkipCatalogEnforcementSchemaTransformer(): (schema: GraphQ
         if (queryType) {
             for (const [fieldName, fieldDef] of Object.entries(queryType.getFields())) {
                 const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
-                if (!origResolve || SKIP_ALLOWED_OTHER_QUERY_FIELDS.has(fieldName)) continue;
+                if (!origResolve) continue;
                 fieldDef.resolve = wrapQueryField(fieldName, origResolve);
             }
         }
@@ -1236,8 +1275,17 @@ export function CreateSkipCatalogEnforcementSchemaTransformer(): (schema: GraphQ
         if (mutationType) {
             for (const [fieldName, fieldDef] of Object.entries(mutationType.getFields())) {
                 const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
-                if (!origResolve || SKIP_ALLOWED_MUTATION_FIELDS.has(fieldName)) continue;
-                fieldDef.resolve = wrapDeniedMutationField(fieldName, origResolve);
+                if (!origResolve) continue;
+                fieldDef.resolve = wrapRootNonQueryField('Mutation', fieldName, origResolve);
+            }
+        }
+
+        const subscriptionType = schema.getSubscriptionType();
+        if (subscriptionType) {
+            for (const [fieldName, fieldDef] of Object.entries(subscriptionType.getFields())) {
+                const origResolve = fieldDef.resolve as QueryFieldResolver | undefined;
+                if (!origResolve) continue;
+                fieldDef.resolve = wrapRootNonQueryField('Subscription', fieldName, origResolve);
             }
         }
         return schema;
@@ -1245,10 +1293,92 @@ export function CreateSkipCatalogEnforcementSchemaTransformer(): (schema: GraphQ
 }
 
 function wrapQueryField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
-    if (SKIP_GUARDED_SQL_FIELDS.has(fieldName)) return wrapGuardedSQLField(fieldName, origResolve);
-    if (SKIP_GUARDED_SAVED_QUERY_FIELDS.has(fieldName)) return wrapSavedQueryField(fieldName, origResolve);
-    if (SKIP_GUARDED_RUN_VIEW_FIELDS.has(fieldName)) return wrapRunViewField(origResolve);
-    return wrapDeniedField(fieldName, origResolve);
+    const inner: QueryFieldResolver = SKIP_ALLOWED_OTHER_QUERY_FIELDS.has(fieldName)
+        ? origResolve
+        : SKIP_GUARDED_SQL_FIELDS.has(fieldName)
+            ? wrapGuardedSQLField(fieldName, origResolve)
+            : SKIP_GUARDED_SAVED_QUERY_FIELDS.has(fieldName)
+                ? wrapSavedQueryField(fieldName, origResolve)
+                : SKIP_GUARDED_RUN_VIEW_FIELDS.has(fieldName)
+                    ? wrapRunViewField(origResolve)
+                    : wrapDeniedField(fieldName, origResolve);
+
+    return async (source, args, context, info) => {
+        if (isUserTokenCallbackSession(context)) {
+            assertUserTokenCallbackFieldAllowed('Query', fieldName, context);
+        }
+        return inner(source, args, context, info);
+    };
+}
+
+function wrapRootNonQueryField(
+    rootKind: 'Mutation' | 'Subscription',
+    fieldName: string,
+    origResolve: QueryFieldResolver,
+): QueryFieldResolver {
+    return async (source, args, context, info) => {
+        if (isUserTokenCallbackSession(context)) {
+            assertUserTokenCallbackFieldAllowed(rootKind, fieldName, context);
+        } else if (rootKind === 'Mutation' && !SKIP_ALLOWED_MUTATION_FIELDS.has(fieldName)) {
+            const user = getContextUser(context);
+            if (user && IsSkipServiceUser(user)) {
+                throw new Error(`Mutation field "${fieldName}" is not permitted for the Skip Service Account.`);
+            }
+        }
+        return origResolve(source, args, context, info);
+    };
+}
+
+function isUserTokenCallbackSession(context: Record<string, unknown> | undefined): boolean {
+    if (IsUserTokenSkipCallback()) return true;
+    const payload = context?.['userPayload'];
+    if (!isRecord(payload)) return false;
+    const sessionId = payload['sessionId'];
+    return typeof sessionId === 'string' && sessionId.startsWith(SKIP_CALLBACK_SESSION_PREFIX);
+}
+
+function isEnforcedSkipCallbackCaller(
+    user: UserInfo | undefined,
+    context: Record<string, unknown> | undefined,
+): user is UserInfo {
+    return Boolean(user) && (IsSkipServiceUser(user) || isUserTokenCallbackSession(context));
+}
+
+function assertUserTokenCallbackFieldAllowed(
+    rootKind: 'Query' | 'Mutation' | 'Subscription',
+    fieldName: string,
+    context: Record<string, unknown> | undefined,
+): void {
+    const cbCtx = GetSkipCallbackContext();
+    if (!cbCtx || cbCtx.AuthMode !== 'user-token') {
+        throw new Error('Skip user-token callbacks are permitted only over authenticated HTTP POST GraphQL requests.');
+    }
+    const user = getContextUser(context);
+    if (!user?.ID || !UUIDsEqual(user.ID, cbCtx.ExpectedSub)) {
+        throw new Error('Skip user-token callback user identity mismatch (JWT sub does not match resolved MJ user).');
+    }
+
+    const allowed = rootKind === 'Query'
+        ? USER_CALLBACK_ALLOWED_QUERY_FIELDS.has(fieldName)
+        : rootKind === 'Mutation'
+            ? USER_CALLBACK_ALLOWED_MUTATION_FIELDS.has(fieldName)
+            : false;
+    if (!allowed) {
+        throw new Error(`GraphQL ${rootKind} field "${fieldName}" is not permitted on a Skip user-token callback.`);
+    }
+
+    if (rootKind === 'Query') {
+        const requiredScope = SKIP_GUARDED_SQL_FIELDS.has(fieldName)
+            ? 'query:test'
+            : SKIP_GUARDED_RUN_VIEW_FIELDS.has(fieldName)
+                ? 'view:run'
+                : SKIP_GUARDED_SAVED_QUERY_FIELDS.has(fieldName)
+                    ? 'query:run'
+                    : null;
+        if (requiredScope && !cbCtx.GrantedScopes.has(requiredScope)) {
+            throw new Error(`Skip callback key lacks required scope "${requiredScope}" for GraphQL field "${fieldName}".`);
+        }
+    }
 }
 
 function wrapGuardedSQLField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
@@ -1256,7 +1386,7 @@ function wrapGuardedSQLField(fieldName: string, origResolve: QueryFieldResolver)
         const user = getContextUser(context);
         const rawInput = isRecord(args) && isRecord(args['input']) ? args['input'] : undefined;
         const sql = typeof rawInput?.['SQL'] === 'string' ? rawInput['SQL'] : '';
-        if (user && IsSkipServiceUser(user) && rawInput && sql) {
+        if (isEnforcedSkipCallbackCaller(user, context) && rawInput && sql) {
             const check = await CheckSQLAgainstSkipCatalogRules(
                 {
                     SQL: sql,
@@ -1281,7 +1411,7 @@ function wrapGuardedSQLField(fieldName: string, origResolve: QueryFieldResolver)
 function wrapSavedQueryField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
     return async (source, args, context, info) => {
         const user = getContextUser(context);
-        if (user && IsSkipServiceUser(user)) {
+        if (isEnforcedSkipCallbackCaller(user, context)) {
             const platform = getContextPlatform(context);
             const a = isRecord(args) ? args : {};
             if (fieldName === 'GetQueryData' || fieldName === 'GetQueryDataByName') {
@@ -1319,11 +1449,11 @@ async function checkSavedQueryBatch(
     }
 }
 
-/** RunView fields run as usual; for the Skip Service Account, inside the scope the RunView hooks enforce in. */
+/** RunView fields run as usual; for Skip callbacks (Service Account or user-token), inside the scope the RunView hooks enforce in. */
 function wrapRunViewField(origResolve: QueryFieldResolver): QueryFieldResolver {
     return async (source, args, context, info) => {
         const user = getContextUser(context);
-        if (user && IsSkipServiceUser(user)) {
+        if (isEnforcedSkipCallbackCaller(user, context)) {
             return RunAsSkipRunViewRequest(async () => origResolve(source, args, context, info));
         }
         return origResolve(source, args, context, info);
@@ -1336,17 +1466,6 @@ function wrapDeniedField(fieldName: string, origResolve: QueryFieldResolver): Qu
         const user = getContextUser(context);
         if (user && IsSkipServiceUser(user)) {
             throw new Error(`Query field "${fieldName}" is not permitted for the Skip Service Account.`);
-        }
-        return origResolve(source, args, context, info);
-    };
-}
-
-/** Any Mutation field outside `SKIP_ALLOWED_MUTATION_FIELDS` is refused for the Skip Service Account. */
-function wrapDeniedMutationField(fieldName: string, origResolve: QueryFieldResolver): QueryFieldResolver {
-    return async (source, args, context, info) => {
-        const user = getContextUser(context);
-        if (user && IsSkipServiceUser(user)) {
-            throw new Error(`Mutation field "${fieldName}" is not permitted for the Skip Service Account.`);
         }
         return origResolve(source, args, context, info);
     };

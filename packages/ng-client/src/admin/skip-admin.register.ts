@@ -1,6 +1,11 @@
 import { SKIP_ADMIN_NAV_TABS } from '../shared/skip-client-ui.constants.js';
 import { SkipAdminAccessResourceComponent } from './access/skip-admin-access-resource.component.js';
+import { SkipAdminAIConfigResourceComponent } from './ai-config/skip-admin-ai-config-resource.component.js';
+import { SkipAdminAPIKeysResourceComponent } from './api-keys/skip-admin-api-keys-resource.component.js';
+import { SkipAdminCredentialsResourceComponent } from './credentials/skip-admin-credentials-resource.component.js';
 import { SkipAdminDataAccessResourceComponent } from './data-access/skip-admin-data-access-resource.component.js';
+import { SkipAdminKnowledgeResourceComponent } from './knowledge-notes/skip-admin-knowledge-resource.component.js';
+import { SkipAdminMembersResourceComponent } from './members/skip-admin-members-resource.component.js';
 import { SkipAdminQueriesResourceComponent } from './queries/skip-admin-queries-resource.component.js';
 import { SkipAdminSettingsResourceComponent } from './settings/skip-admin-settings-resource.component.js';
 
@@ -17,4 +22,9 @@ export function registerSkipAdmin(): void {
     void SkipAdminDataAccessResourceComponent;
     void SkipAdminQueriesResourceComponent;
     void SkipAdminSettingsResourceComponent;
+    void SkipAdminAIConfigResourceComponent;
+    void SkipAdminCredentialsResourceComponent;
+    void SkipAdminAPIKeysResourceComponent;
+    void SkipAdminMembersResourceComponent;
+    void SkipAdminKnowledgeResourceComponent;
 }

@@ -36,6 +36,7 @@ import {
     ParseBase64DataUrl,
 } from '../attachment-serializer.js';
 import { LoadSkipClientSettings } from '../skip-settings.js';
+import { GetSkipCallbackContext } from '../skip-callback-context.js';
 import { FindSkipServiceUser } from '../skip-service-user.js';
 import { isValidUUID } from '../uuid-guard.js';
 
@@ -153,10 +154,23 @@ function hasGatedFileResolution(engine: object): engine is GatedFileStorage {
 }
 
 /**
- * Only Skip's callback key may fetch: it needs an API key (MJ's scope check returns at once for a session login),
- * and the key must belong to the Skip service account, since any user can issue a key carrying the scope.
+ * Accepts either:
+ *  - an `askskip-callback` user-token callback (validated with `x-skip-callback-key` carrying `agent:artifact_read`),
+ *    reading the attachment under the requesting user's own permissions (`M3`), or
+ *  - the legacy Skip Service Account callback API key.
  */
 function callerRefusal(context: AppContext): string | null {
+    const cbCtx = GetSkipCallbackContext();
+    if (cbCtx?.AuthMode === 'user-token') {
+        if (!cbCtx.GrantedScopes.has('agent:artifact_read')) {
+            return 'Skip callback key lacks required scope "agent:artifact_read".';
+        }
+        if (!context.userPayload?.userRecord?.ID) {
+            return 'GetSkipArtifactContent requires an authenticated user.';
+        }
+        return null;
+    }
+
     if (!context.userPayload?.apiKeyHash) return 'GetSkipArtifactContent requires an API key.';
     const serviceUser = FindSkipServiceUser();
     if (!serviceUser || !UUIDsEqual(context.userPayload.userRecord?.ID, serviceUser.ID)) {
@@ -198,11 +212,17 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
      * returns the conversation's owner, the user every content read runs as.
      */
     private async resolveReadAs(ids: ValidatedIDs, caller: UserInfo): Promise<Outcome<UserInfo>> {
-        const scope = await this.loadConversationScope(ids, caller);
+        const isUserCallback = GetSkipCallbackContext()?.AuthMode === 'user-token';
+        const scope = await this.loadConversationScope(ids, caller, isUserCallback);
         if ('Error' in scope) return scope;
 
         const policyError = await this.checkContentPolicy(scope.Value.IsUserUpload);
         if (policyError) return { Error: policyError };
+
+        if (isUserCallback) {
+            // Under user-token callbacks (`M3`), read the file as the requesting user rather than escalating to the owner.
+            return { Value: caller };
+        }
 
         const owner = UserCache.Instance.Users.find((u) => UUIDsEqual(u.ID, scope.Value.OwnerUserID));
         if (!owner) return { Error: 'The conversation owner was not found.' };
@@ -214,24 +234,36 @@ export class GetSkipArtifactContentResolver extends ResolverBase {
      * the conversation, and checks the version is linked to one of its messages while Skip is answering in it.
      * The links also say whether the version is an upload.
      */
-    private async loadConversationScope(ids: ValidatedIDs, caller: UserInfo): Promise<Outcome<ConversationScope>> {
+    private async loadConversationScope(
+        ids: ValidatedIDs,
+        caller: UserInfo,
+        isUserCallback = false,
+    ): Promise<Outcome<ConversationScope>> {
         const rv = new RunView();
-        const [conversation, details, links, activeRuns] = await rv.RunViews<ScopeRow>([
-            { EntityName: 'MJ: Conversations', ExtraFilter: `ID='${ids.ConversationID}'`, Fields: ['ID', 'UserID'], ResultType: 'simple' },
-            { EntityName: 'MJ: Conversation Details', ExtraFilter: `ConversationID='${ids.ConversationID}'`, Fields: ['ID'], ResultType: 'simple' },
-            {
-                EntityName: 'MJ: Conversation Detail Artifacts',
-                ExtraFilter: `ArtifactVersionID='${ids.VersionID}'`,
-                Fields: ['ConversationDetailID', 'ArtifactVersionID', 'Direction'],
-                ResultType: 'simple',
-            },
-            {
+        // When `caller` is an end-user (`isUserCallback`), verify conversation & message visibility as `caller`.
+        // `Skip Service Account` does not hold MJ's `UI` role (`3.8`), so internal provenance checks on
+        // `MJ: AI Agent Runs` (and legacy service-key scope checks) use MJ's system user when available.
+        const systemUser = UserCache.Instance?.GetSystemUser?.() ?? undefined;
+        const scopeReader = isUserCallback ? caller : (systemUser ?? caller);
+        const runCheckUser = systemUser ?? FindSkipServiceUser() ?? caller;
+        const [[conversation, details, links], activeRuns] = await Promise.all([
+            rv.RunViews<ScopeRow>([
+                { EntityName: 'MJ: Conversations', ExtraFilter: `ID='${ids.ConversationID}'`, Fields: ['ID', 'UserID'], ResultType: 'simple' },
+                { EntityName: 'MJ: Conversation Details', ExtraFilter: `ConversationID='${ids.ConversationID}'`, Fields: ['ID'], ResultType: 'simple' },
+                {
+                    EntityName: 'MJ: Conversation Detail Artifacts',
+                    ExtraFilter: `ArtifactVersionID='${ids.VersionID}'`,
+                    Fields: ['ConversationDetailID', 'ArtifactVersionID', 'Direction'],
+                    ResultType: 'simple',
+                },
+            ], scopeReader),
+            rv.RunView<ScopeRow>({
                 EntityName: 'MJ: AI Agent Runs',
                 ExtraFilter: `ConversationID='${ids.ConversationID}' AND AgentID='${SKIP_AGENT_ID}' AND Status='Running'`,
                 Fields: ['ID'],
                 ResultType: 'simple',
-            },
-        ], caller);
+            }, runCheckUser),
+        ]);
 
         const failed = [conversation, details, links, activeRuns].find((r) => !r?.Success);
         if (failed) return { Error: `Could not verify the artifact's conversation: ${failed?.ErrorMessage ?? 'the lookup returned no result'}` };
